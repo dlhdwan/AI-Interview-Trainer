@@ -4,3 +4,8 @@ data/vector_db/
 *.pdf
 __pycache__/
 .env
+
+# Cấu hình AI cục bộ
+CLAUDE.md
+.claude/
+.agent/
