@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./data/reference_books/**)",
+      "Read(./.venv/**)",
+      "Read(./data/vector_db/**)"
+    ]
+  }
+}
