@@ -1,0 +1,6 @@
+.venv/
+data/reference_books/
+data/vector_db/
+*.pdf
+__pycache__/
+.env
