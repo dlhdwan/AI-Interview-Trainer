@@ -5,6 +5,10 @@ data/vector_db/
 __pycache__/
 .env
 
+# Script thu thập dữ liệu dùng một lần (giữ cục bộ, không đưa lên repo)
+data/interview_bank/source_notes_and_images/*.py
+
+
 # Cấu hình AI cục bộ
 CLAUDE.md
 .claude/
