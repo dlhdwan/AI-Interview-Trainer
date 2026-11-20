@@ -1,17 +1,18 @@
 # Quy ước dự án – AI Interview Trainer
 
-Tài liệu dùng chung cho mọi công cụ AI (Claude Code, Antigravity...). Thiết kế chi tiết nằm ở `AI_Interview_Trainer_Blueprint.md` (nguồn sự thật duy nhất, viết bằng tiếng Việt). Đọc file đó trước khi viết code.
+Tài liệu dùng chung cho mọi công cụ AI (Claude Code, Antigravity...). Thiết kế chi tiết nằm ở `AI_Interview_Trainer_Blueprint.md` (nguồn sự thật duy nhất, viết bằng tiếng Việt). Đọc file đó trước khi viết code. Cơ chế GenAI từng bước ở `docs/TECHNICAL_DESIGN.md`; kiến trúc triển khai, API, bảo mật, scale ở `docs/deployment.md`; quy ước code ở `docs/STYLE.md`; checklist review ở `docs/security_checklist.md`.
 
 ## 1. Trạng thái dự án
 
-**Chưa có code ứng dụng.** `src/`, `eval/`, `app.py`, `requirements.txt`, `Dockerfile` và các file JSON ngân hàng câu hỏi mới chỉ nằm trong kế hoạch. Cấu trúc thư mục dự kiến ở mục 6.2 và thứ tự thực hiện ở mục 7 của `AI_Interview_Trainer_Blueprint.md`.
+**Chưa có code ứng dụng.** `src/`, `frontend/`, `infra/`, `eval/`, `pyproject.toml`, `Dockerfile` và các file JSON ngân hàng câu hỏi mới chỉ nằm trong kế hoạch. Cấu trúc thư mục dự kiến ở mục 6.2 và thứ tự thực hiện ở mục 7 của `AI_Interview_Trainer_Blueprint.md`. Mục tiêu: sản phẩm deploy cho người dùng thật, ra MVP trước rồi cập nhật dần.
 
 - `docs/archive/AI_Interview_Trainer_Blueprint_v1_backup.md` là bản cũ, chỉ để tham khảo. Chỉ sửa `AI_Interview_Trainer_Blueprint.md`.
 
 ## 2. Môi trường
 
 - Python 3.12, virtualenv tại `.venv/` (tạo bằng `uv`), hiện chưa cài package nào.
-- Windows: kích hoạt bằng `.venv\Scripts\activate` (PowerShell) hoặc `source .venv/Scripts/activate` (Git Bash). Cài package bằng `uv pip install ...`.
+- Windows: kích hoạt bằng `.venv\Scripts\activate` (PowerShell) hoặc `source .venv/Scripts/activate` (Git Bash).
+- Quản lý dependency bằng `pyproject.toml` + `uv.lock`: thêm package bằng `uv add <tên>` (dev: `uv add --dev <tên>`), đồng bộ bằng `uv sync`. Không dùng `requirements.txt`.
 - Các script trong `data/interview_bank/source_notes_and_images/` (tải ảnh, ghép PDF) cần `Pillow` và `reportlab`. Đây là công cụ thu thập dữ liệu dùng một lần, không thuộc ứng dụng.
 
 ## 3. Hệ thống làm gì
@@ -22,7 +23,7 @@ Trình mô phỏng phỏng vấn agentic RAG cho vị trí AI/ML intern/fresher.
 
 - **Agent 1 – Planner, Rubric & Evaluator:** chạy trước và sau buổi phỏng vấn. Đọc JD và Project Pitch, tra RAG trên `interview_bank`, tạo `jd_requirements`, `stage_plan` (mục tiêu từng giai đoạn + câu seed), `probe_hints` và **rubric niêm phong theo chủ đề** (`core_technical_truth`, `common_misconceptions_traps`, `must_have_keys`, điểm các key của mỗi chủ đề chuẩn hóa về 10). Sau buổi phỏng vấn, nhận transcript, gán từng cặp hỏi–đáp (kể cả câu hỏi vặn) vào chủ đề rubric và **chấm từng chủ đề riêng**.
 - **Agent 2 – Isolated Interviewer:** chạy phỏng vấn trực tiếp qua 6 giai đoạn: Intro + Project (luôn bằng tiếng Anh), Đào sâu Project, Skills, Technical, Kiểm tra độ phủ JD, Tình huống. Hỏi xoáy **tối đa 2 lượt cho mỗi câu chính**. **Không bao giờ được thấy rubric** (keys, traps, truth, tiêu chí Product Thinking); chỉ nhận payload công khai.
-- Hai agent dùng hai kiểu state tách biệt (`AcademicPlannerEvaluatorState`, `IsolatedInterviewSessionState`). `schemas.py` phải tách payload công khai khỏi rubric niêm phong. `retriever.py` chỉ gắn cho Agent 1.
+- Hai agent dùng hai kiểu state tách biệt (`AcademicPlannerEvaluatorState`, `IsolatedInterviewSessionState`). `src/schemas/public.py` (payload công khai) tách khỏi `src/schemas/sealed.py` (rubric niêm phong). `retriever.py` chỉ gắn cho Agent 1. Agent 1 nằm ở `src/agent1_evaluator/` và chạy trong dịch vụ `worker`; Agent 2 nằm ở `src/agent2_interviewer/` và chạy trong dịch vụ `api`; luật phỏng vấn nằm ở `src/interview_flow.py`. Rubric lưu ở database Firestore `sealed` mà dịch vụ `api` không có quyền đọc.
 - `eval/leakage_test.py` kiểm tra Agent 2 không nhắc tới key/bẫy của rubric. Mọi thay đổi có truyền dữ liệu sang Agent 2 phải giữ được điều này.
 
 ### Quy tắc chấm điểm (blueprint mục 5.5)
@@ -47,8 +48,14 @@ Không cố định số câu. Dừng khi: mọi giai đoạn đã xong, mọi y
 
 ## 6. Quyền riêng tư và triển khai
 
-- Ẩn PII bằng `pii_redactor.py` **trước khi** dữ liệu tới LLM, log hoặc nơi lưu trữ.
+- Ẩn PII và thuộc tính nhạy cảm (tên trường, giới tính, tuổi, quê quán) bằng `pii_redactor.py` **trước khi** dữ liệu tới LLM, log hoặc nơi lưu trữ, trên mọi ô nhập và mọi transcript.
 - File CV và audio chỉ xử lý trong bộ nhớ, không ghi ra đĩa.
-- Log chỉ chứa ID phiên và số liệu kỹ thuật, không chứa nội dung JD, CV hay transcript.
-- Triển khai trên Cloud Run (stateless): lưu state phiên (rubric niêm phong, transcript) vào **Firestore** sau mỗi lượt, kèm **TTL 24 giờ**. Không dùng state chỉ trong bộ nhớ hay SQLite cục bộ.
-- MVP chạy với `max-instances=1`.
+- Log chỉ chứa ID phiên và số liệu kỹ thuật, không chứa nội dung JD, CV hay transcript. Không dùng công cụ tracing LLM gửi nguyên prompt ra ngoài.
+- Triển khai trên GCP: Firebase Hosting (frontend), Cloud Run stateless (dịch vụ `api` và `worker`), Cloud Tasks, Secret Manager. Lưu state phiên vào **Firestore** sau mỗi lượt; dữ liệu phiên tự xóa sau **24 giờ** (job dọn mỗi giờ + TTL dự phòng). Không dùng state chỉ trong bộ nhớ hay SQLite cục bộ. `max-instances` đặt theo ngân sách.
+- Hạ tầng dựng bằng Terraform; `terraform apply` do người dùng tự chạy. Chi tiết ở `docs/deployment.md`.
+
+## 7. Quy trình git
+
+- Mô hình nhánh: `main` (ổn định, phát hành bằng tag `vX.Y.Z`) ← `develop` (tích hợp) ← `feature/<tên>` cho từng chức năng, merge qua Pull Request.
+- Commit theo Conventional Commits, mô tả tiếng Việt: `type(scope): mô tả`, ví dụ `feat(ocr): chép 45 trang ảnh ra markdown`, `docs(deploy): …`, `ci: …`.
+- **Người dùng tự làm mọi thao tác git** (tạo nhánh, commit, push, merge, gắn tag). Công cụ AI chỉ được chạy `git status`, `git diff`, `git log`, và đưa lệnh để người dùng tự chạy.

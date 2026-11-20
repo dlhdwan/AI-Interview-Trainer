@@ -9,8 +9,9 @@
 ## Cấu trúc
 - Python 3.12. Bắt buộc type hint cho mọi hàm public.
 - Dữ liệu có cấu trúc dùng Pydantic model, không truyền `dict` tự do giữa các module.
-- Đường dẫn dùng `pathlib.Path`, tính từ gốc repo qua `src/config.py`, không viết đường dẫn tuyệt đối.
-- Mọi cấu hình (model, khóa API, đường dẫn, ngưỡng) đọc qua `src/config.py` từ biến môi trường. Không hard-code khóa API.
+- Đường dẫn dùng `pathlib.Path`, tính từ gốc repo qua `src/core/config.py`, không viết đường dẫn tuyệt đối.
+- Mọi cấu hình (model, khóa API, đường dẫn, ngưỡng) đọc qua `src/core/config.py` (`pydantic-settings`, khóa API dùng `SecretStr`) từ biến môi trường. Không hard-code khóa API.
+- Mọi lời gọi LLM/STT đi qua port trong `src/ports/` (`LLMClient`, `SpeechToText`); không gọi SDK của provider trực tiếp từ code agent.
 - Hàm ngắn, một việc. Hàm dài quá ~50 dòng thì tách.
 - Trước khi viết tiện ích mới, tìm xem trong `src/` đã có chưa.
 
@@ -25,4 +26,5 @@
 - Mỗi test kiểm một hành vi, tên test mô tả hành vi đó.
 
 ## Cô lập rubric
-- Mọi dữ liệu gửi sang Agent 2 phải đi qua model payload công khai trong `src/schemas.py`. Không truyền object rubric niêm phong ra ngoài Agent 1.
+- Mọi dữ liệu gửi sang Agent 2 và mọi API response phải đi qua model payload công khai trong `src/schemas/public.py`. Không truyền object rubric niêm phong (`src/schemas/sealed.py`) ra ngoài vùng Agent 1.
+- `src/schemas/sealed.py` và `retriever.py` chỉ được import trong `src/agent1_evaluator/`, `src/worker/` và adapter của database `sealed`. Luật cấm import của ruff (TID251) ép điều này.
