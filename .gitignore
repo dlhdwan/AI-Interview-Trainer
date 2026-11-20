@@ -1,13 +1,31 @@
+# Môi trường & build Python
 .venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Biến môi trường
+.env
+
+# Dữ liệu bản quyền & index cục bộ
 data/reference_books/
 data/vector_db/
+data/interview_bank/ocr_markdown/
 *.pdf
-__pycache__/
-.env
 
 # Script thu thập dữ liệu dùng một lần (giữ cục bộ, không đưa lên repo)
 data/interview_bank/source_notes_and_images/*.py
 
+# Hạ tầng Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
 
 # Cấu hình AI cục bộ
 CLAUDE.md

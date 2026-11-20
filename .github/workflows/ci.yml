@@ -1,0 +1,58 @@
+name: CI
+
+# Kiểm tra tự động, miễn phí (chỉ dùng phút GitHub Actions, không gọi API trả tiền).
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secret-scan:
+    name: Quét lộ khóa bí mật
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  backend:
+    name: Kiểm tra backend (ruff, pytest, audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Cài đặt uv và Python 3.12
+        uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - name: Đồng bộ dependencies
+        run: uv sync --frozen
+
+      - name: Kiểm tra lint và ranh giới import (ruff)
+        run: uv run ruff check .
+
+      - name: Kiểm tra định dạng code (ruff format)
+        run: uv run ruff format --check .
+
+      - name: Chạy unit test (không gọi API thật)
+        run: uv run pytest -m "not integration"
+
+      - name: Quét lỗ hổng dependency (pip-audit)
+        run: uv run pip-audit

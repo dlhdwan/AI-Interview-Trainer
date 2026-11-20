@@ -1,0 +1,52 @@
+[project]
+name = "ai-interview-trainer"
+version = "0.1.0"
+description = "Hệ thống mô phỏng phỏng vấn AI/ML theo kiến trúc 2 agent cô lập ngữ cảnh."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic>=2.14.4",
+    "pydantic-settings>=2.16.3",
+    "python-json-logger>=4.2.0",
+]
+
+[dependency-groups]
+dev = [
+    "pip-audit>=2.10.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+markers = [
+    "integration: kiểm thử gọi API hoặc dịch vụ thật, bỏ qua trong CI mặc định",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "scripts", "tests", "eval"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "TID"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["src"]
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"src.schemas.sealed".msg = "Cấm import rubric niêm phong ngoài vùng Agent 1 (src/agent1_evaluator/, src/worker/, src/adapters/sealed_store.py)."
+"src.agent1_evaluator.retriever".msg = "Cấm import retriever ngoài vùng Agent 1 (src/agent1_evaluator/, src/worker/)."
+
+[tool.ruff.lint.per-file-ignores]
+"src/agent1_evaluator/**/*.py" = ["TID251"]
+"src/worker/**/*.py" = ["TID251"]
+"src/adapters/sealed_store.py" = ["TID251"]
+
+[tool.ruff.format]
+exclude = ["*.md"]
