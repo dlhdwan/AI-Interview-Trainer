@@ -1,6 +1,8 @@
 # AI Interview Trainer – Technical Design & Lộ trình học GenAI
 
 > Ngày viết: 2026-11-02. Bản đề xuất kỹ thuật, chưa phải quyết định cuối.
+>
+> **Cập nhật 2026-11-05.** Đã chốt: giao diện React + backend FastAPI (bỏ Streamlit); triển khai GCP với 2 dịch vụ Cloud Run (`api` chạy Agent 2, `worker` chạy Agent 1) và database Firestore `sealed` riêng cho rubric (chi tiết ở `docs/deployment.md`); MVP chưa có bước dọn transcript riêng; provider LLM/STT chưa chốt, mọi lời gọi đi qua port `LLMClient` và `SpeechToText`. Code đổi chỗ: `src/agents.py` tách thành `src/agent1_evaluator/` và `src/agent2_interviewer/`, `src/workflow.py` thành `src/interview_flow.py`. Các ghi chú gắn với model Claude cụ thể (effort, adaptive thinking, temperature) chỉ áp dụng nếu chọn Claude.
 
 ## Mục đích và cách đọc
 
@@ -30,11 +32,11 @@ flowchart TD
     end
     Cand(["Ứng viên<br/>JD, Project Pitch, Skills, CV tùy chọn"]) -->|"dữ liệu thô"| PII["Ẩn PII<br/>regex + NER local"]
     subgraph A2["Agent 2 (không bao giờ thấy rubric)"]
-        Voice["Giọng nói<br/>VAD + Whisper, Haiku dọn lỗi"] --> Interview["Phỏng vấn 6 giai đoạn<br/>LLM chọn câu hỏi, code giữ luật"]
+        Voice["Giọng nói<br/>VAD trên trình duyệt + STT kèm glossary"] --> Interview["Phỏng vấn 6 giai đoạn<br/>LLM chọn câu hỏi, code giữ luật"]
         Interview --> Store[("Transcript + state phiên<br/>Firestore sessions, TTL 24 giờ")]
     end
     subgraph A1["Agent 1 (giữ rubric)"]
-        Plan["Pha 1: Lập kế hoạch<br/>trích JD, tra RAG, chọn chủ đề, sinh rubric"] --> Sealed[("Rubric niêm phong<br/>Firestore sealed_rubrics")]
+        Plan["Pha 1: Lập kế hoạch<br/>tách nhu cầu, tra RAG, chọn chủ đề, sinh rubric"] --> Sealed[("Rubric niêm phong<br/>database Firestore sealed")]
         Sealed -->|"mở sau buổi"| Eval["Pha 3: Chấm điểm<br/>LLM phán key/bẫy kèm trích dẫn, code tính điểm"]
     end
     Bank -->|"tra RAG"| Plan
@@ -50,28 +52,29 @@ flowchart TD
 
 ## Tech stack đề xuất
 
-Đề xuất gồm: Python + Anthropic SDK gọi Claude, state machine tự viết, RAG nhẹ bằng numpy + BM25, Whisper qua Groq, Streamlit, Firestore trên Cloud Run. Tiêu chí chọn: mỗi lớp phải đủ mỏng để bạn nhìn thấy cơ chế GenAI bên dưới, không bị framework che mất.
+Đề xuất gồm: Python, state machine tự viết, RAG nhẹ bằng numpy + BM25, Whisper qua API, FastAPI + React, Firestore trên Cloud Run. Provider LLM chưa chốt; bảng dưới giữ phương án Claude làm ví dụ đề xuất ban đầu. Tiêu chí chọn: mỗi lớp phải đủ mỏng để bạn nhìn thấy cơ chế GenAI bên dưới, không bị framework che mất.
 
 | Thành phần | Đề xuất | Lý do | Phương án khác |
 | --- | --- | --- | --- |
 | LLM cho Agent 1 (lập kế hoạch, rubric, chấm) | Claude Opus 5.5 (`claude-opus-5-5`), effort `high` khi chấm | Suy luận sâu, sinh JSON phức tạp. Giá 4 / 20 USD mỗi 1 triệu token vào / ra | Sonnet 5.5 nếu đo thấy đủ chất lượng |
 | LLM cho Agent 2 (phỏng vấn) | Claude Sonnet 5.5 (`claude-sonnet-5-5`), effort `low` | Cần nhanh và tự nhiên. Giá 2 / 10 USD | Opus 5.5 effort `low`: đo độ trễ rồi chọn |
-| LLM dọn transcript | Claude Haiku 5.5 (`claude-haiku-5-5`) | Việc hẹp, gọi mỗi lượt. Giá 0.10 / 0.50 USD | — |
+| LLM nhỏ cho trích xuất (CV, tách nhu cầu từ JD) | Claude Haiku 5.5 (`claude-haiku-5-5`) | Việc hẹp. Giá 0.10 / 0.50 USD | Model mạnh hơn nếu đo thấy thiếu ý |
+| Dọn transcript | **Bỏ ở MVP** (cập nhật 2026-11-05) | Agent 2 đọc bản thô, judge chịu lỗi STT; tiết kiệm một lời gọi mỗi lượt | Gộp `term_corrections` vào lời gọi Agent 2 nếu STT benchmark cho thấy cần |
 | SDK | `anthropic` (Python), `client.messages.parse()` với model Pydantic | API tự ép đầu ra đúng schema, SDK tự kiểm tra | LangChain (để sau, khi đã hiểu lớp dưới) |
 | Điều phối luồng | State machine Python thuần + Pydantic | Luồng 6 giai đoạn gần như tuyến tính, tự viết giúp thấy rõ mọi quyết định | LangGraph (Blueprint cho phép cả hai) |
 | OCR 45 trang ảnh | Claude vision, gửi qua Message Batches API | Đọc được tiếng Việt lẫn thuật ngữ; batch rẻ hơn 50% | Tesseract làm mốc so sánh |
 | Embedding | API embedding đa ngôn ngữ (Voyage AI hoặc Vertex AI) | Ảnh Docker nhẹ, không phải kèm PyTorch | `bge-m3` chạy local khi học offline |
 | Lưu và tìm vector | numpy (file `.npy`) + `rank_bm25`, gộp bằng RRF | Kho dưới 500 mẩu, tìm vét cạn mất vài mili giây. **Đề xuất thay đổi** so với FAISS / ChromaDB | FAISS hoặc ChromaDB khi kho lên hàng chục nghìn mẩu |
 | STT | Whisper large-v3 qua Groq API | Như Blueprint, chốt bằng benchmark | Gemini audio, Whisper local |
-| Cắt khoảng lặng (VAD) | Silero VAD | Giảm việc Whisper bịa chữ trên đoạn im lặng | webrtcvad |
+| Cắt khoảng lặng (VAD) | Silero VAD chạy trên trình duyệt (ONNX) | Giảm việc Whisper bịa chữ trên đoạn im lặng; server không phải kèm ONNX/ffmpeg | Silero VAD trên server |
 | Ẩn PII | Regex + Microsoft Presidio (EN) + `underthesea` NER (VI), chạy local | **Đề xuất thay đổi:** bỏ phương án dùng LLM nhận diện tên, vì nó gửi chính PII đó cho LLM | — |
 | Đọc CV | PyMuPDF, chỉ trong bộ nhớ | Như Blueprint | — |
-| Giao diện | Streamlit, ghi âm bằng `st.audio_input` | Nhanh cho MVP, audio nằm trong bộ nhớ | FastAPI + web UI riêng |
-| Lưu state phiên | Firestore (Native mode) + chính sách TTL | Cloud Run không giữ state | — |
-| Triển khai | Docker, Cloud Run, Secret Manager giữ khóa API | Như Blueprint | — |
+| Giao diện | **Đã chốt (2026-11-05):** React 18 + Vite + TypeScript + Tailwind + Zustand, ghi âm bằng `MediaRecorder`; backend FastAPI | Tách rõ frontend/backend, triển khai chuyên nghiệp | Streamlit (đã bỏ) |
+| Lưu state phiên | Firestore (Native mode), 2 database `(default)` và `sealed`, TTL + job dọn mỗi giờ | Cloud Run không giữ state; rubric cách ly cả ở tầng quyền | — |
+| Triển khai | Firebase Hosting + Cloud Run (`api`, `worker`) + Cloud Tasks + Secret Manager; Terraform; GitHub Actions | Xem `docs/deployment.md` | — |
 | Kiểm thử | pytest, ruff, script trong `eval/` | Đã chốt trong `docs/STYLE.md` | — |
 
-**Provider LLM.** PROJECT\_CONTEXT còn để mở câu hỏi chọn provider. Tài liệu này đề xuất chốt Claude, gọi trực tiếp qua Anthropic API. Claude cũng chạy được trên Vertex AI với giá do Google đặt riêng; cần kiểm tra xem credit 300 USD có trả được cho model đối tác không.
+**Provider LLM.** Người dùng sẽ chốt sau. Mọi lời gọi đi qua port `LLMClient` (theo vai: planner, interviewer, judge, extractor), nên đổi provider chỉ cần thêm adapter. Hai điều cần cân nhắc khi chọn: Gemini trên Vertex AI dùng được credit 300 USD của GCP, còn Claude trên Vertex thì cần kiểm tra xem credit có trả được cho model đối tác không; và nên chạy `leakage_test` với cả hai trước khi chốt. Embedding bắt buộc phải là model **đa ngôn ngữ**.
 
 **Chi phí.** Ước tính thô từ bảng giá: khoảng 1–2 USD một buổi phỏng vấn, phần lớn nằm ở bước chấm điểm bằng Opus. Con số này chưa tính đủ token suy luận (thinking), nên phải đo lại bằng `response.usage` sau vài buổi thật.
 
@@ -79,7 +82,7 @@ flowchart TD
 
 Bước 0 biến 45 trang ảnh thành `concept_questions.json` đã duyệt. LLM vision chép chữ, LLM soạn nháp keys/traps, còn bạn duyệt lại. Chất lượng chấm điểm của cả hệ thống không vượt quá chất lượng bước này.
 
-**Làm gì.** Đầu vào là 45 ảnh trong `source_notes_and_images/images*/` (17 + 13 + 15 trang). Đầu ra gồm `ocr_markdown/`, `concept_questions.json` và `project_probing_patterns.json`. Code nằm ở `src/ocr_ingest.py` và một script soạn nháp câu hỏi.
+**Làm gì.** Đầu vào là 45 ảnh trong `source_notes_and_images/images*/` (17 + 13 + 15 trang). Đầu ra gồm `ocr_markdown/`, `concept_questions.json` và `project_probing_patterns.json`. Code nằm ở `scripts/ocr_ingest.py` và một script soạn nháp câu hỏi (chạy offline, không thuộc ứng dụng deploy).
 
 **Dùng gì.** Claude vision (gửi ảnh dạng base64 trong nội dung tin nhắn), Message Batches API, Pydantic cho schema câu hỏi. Nên viết thành script gọi API thay vì nhờ Claude Code đọc ảnh trực tiếp: chạy lại được, và bạn học được cách gọi API đa phương thức.
 
@@ -131,7 +134,7 @@ Một bản ghi minh họa (nội dung tự viết, không lấy từ PDF):
 
 RAG trong dự án này là tra cứu trên vài trăm mẩu, chỉ Agent 1 dùng. Mục đích là lấy câu đã duyệt để dùng lại, và lấy ví dụ mẫu (few-shot) khi cần sinh câu mới.
 
-**Làm gì.** `src/ingest_notes.py` chạy offline: đọc JSON + markdown, cắt thành mẩu, tính embedding, ghi vào `data/vector_db/`. `src/retriever.py` chạy lúc lập kế hoạch và lúc chấm; chỉ code của Agent 1 được import file này, vì kho chứa cả keys và traps.
+**Làm gì.** `scripts/ingest_notes.py` chạy offline: đọc JSON + markdown, cắt thành mẩu, tính embedding, ghi vào `data/vector_db/` (lưu bằng `.npy` + JSON, không dùng pickle). `src/agent1_evaluator/retriever.py` chạy lúc lập kế hoạch và lúc chấm, trong dịch vụ `worker`; chỉ code của Agent 1 được import file này, vì kho chứa cả keys và traps.
 
 **Cắt mẩu (chunking).**
 
@@ -150,18 +153,45 @@ RAG trong dự án này là tra cứu trên vài trăm mẩu, chỉ Agent 1 dùn
 \mathrm{RRF}(d) = \sum_{r \in \{\text{dense},\, \text{bm25}\}} \frac{1}{k + \mathrm{rank}_r(d)}
 ```
 
-**Kết quả được dùng thế nào.** Có câu `reviewed` cùng chủ đề và điểm khớp vượt ngưỡng thì dùng lại câu đó cùng keys/traps đã duyệt. Không có thì đưa 3 mẩu tốt nhất vào prompt làm ví dụ để sinh câu mới, và đánh dấu rubric đó là `generated`.
+**Kết quả được dùng thế nào.** Điểm RRF chỉ dùng để xếp hạng, **không phải độ liên quan tuyệt đối**: top-1 lúc nào cũng có, kể cả khi không câu nào liên quan, nên không đặt ngưỡng trên RRF. Top-k của từng nhu cầu được đưa vào lời gọi "lập danh sách chủ đề" (Bước 3), nơi LLM đóng vai bộ chọn: câu `reviewed` nào kiểm tra đúng ý thì dùng lại cùng keys/traps đã duyệt; không câu nào khớp (LLM xác nhận, kèm ngưỡng cosine tối thiểu) thì đưa 3 mẩu tốt nhất vào prompt làm ví dụ để sinh câu mới, và đánh dấu rubric đó là `generated`. **Kho không phải điều kiện để hệ thống chạy:** kho rỗng thì mọi rubric là `generated`.
 
-**Hai mức "agentic".** Bắt đầu bằng RAG cố định: code tự lấy từng mục `jd_requirements` làm truy vấn. Khi đã chạy ổn, nâng lên agentic RAG: đưa cho Agent 1 một tool `search_bank(query, topic)` để model tự viết truy vấn và tự quyết định tra thêm. So sánh hai mức giúp bạn thấy rõ "agent" khác "pipeline" ở đâu.
+**Hai mức "agentic" và nguyên tắc "chẻ nhỏ trước khi embed" (Decompose-then-Retrieve).** Không bao giờ đem nguyên bản JD hay CV đi embed thành một vector duy nhất, vì một văn bản dài chứa hàng chục ý trộn lẫn sẽ tạo ra vector bị "pha loãng" ngữ nghĩa, không khớp tốt với câu hỏi đơn lẻ nào trong kho. Thay vào đó, ở Bước 3, Agent 1 dùng LLM bóc tách JD và hồ sơ thành từng mục yêu cầu/kỹ năng ngắn gọn (`jd_requirements`, `skills` — mỗi mục 5–15 từ, chỉ nói về một ý kỹ thuật). **Chính từng mục ngắn đó mới là một `query`** đi qua token hóa → embedding + tách từ BM25 để so với các câu hỏi trong `data/vector_db/`. Bắt đầu bằng RAG cố định: code tự lấy từng mục `jd_requirements` và `skills` làm truy vấn. Khi đã chạy ổn, nâng lên agentic RAG: đưa cho Agent 1 một tool `search_bank(query, topic)` để model tự viết truy vấn và tự quyết định tra thêm. So sánh hai mức giúp bạn thấy rõ "agent" khác "pipeline" ở đâu.
 
-**Thí nghiệm nên tự làm.** Tự viết 20 truy vấn kèm đáp án đúng, đo recall@5 cho ba cách: chỉ BM25, chỉ dense, hybrid. Thêm cách thứ tư: bỏ RAG, đưa cả kho (vài chục nghìn token) vào context. So chất lượng với chi phí để thấy RAG giải quyết chi phí và độ tập trung, không chỉ giới hạn context.
+**Viết lại truy vấn (cập nhật 2026-11-05).** JD viết theo văn tuyển dụng ("hands-on experience with…"), còn kho là câu hỏi phỏng vấn viết lẫn Việt và Anh. Vì vậy mỗi nhu cầu không dùng nguyên câu yêu cầu mà được LLM viết lại thành **2–3 truy vấn ngắn (3–10 từ), ít nhất một tiếng Việt và một tiếng Anh**, giữ nguyên thuật ngữ và viết tắt (LoRA, RAG, F1). Đây là kỹ thuật query rewriting / multi-query. Lời gọi này dùng chung với bước tách nhu cầu ở Bước 3, schema `NeedsExtraction`:
+
+```python
+class SearchQuery(BaseModel):
+    text: str = Field(max_length=80)
+    lang: Literal["vi", "en"]
+
+class Need(BaseModel):                     # thứ tự field: bằng chứng trước, query sau
+    id: str                                # R1.. (JD), P1.. (project), S1.. (skill)
+    source: Literal["jd", "project", "skill"]
+    summary: str                           # đúng MỘT ý
+    evidence: str                          # trích nguyên văn từ đầu vào
+    topic: Topic                           # 6 nhóm + Other
+    tier: Literal["fundamental", "advanced"]
+    importance: Literal["must", "nice"]
+    queries: list[SearchQuery] = Field(min_length=1, max_length=3)
+```
+
+- **Code hậu kiểm:** loại nhu cầu có `evidence` không nằm trong đầu vào (`rapidfuzz.partial_ratio` dưới ngưỡng, tức ý bị bịa); gộp nhu cầu trùng, ưu tiên giữ nhu cầu của JD (nhu cầu vừa có trong JD vừa có trong hồ sơ là chủ đề nên ưu tiên hỏi).
+- **Topic `Other`:** nhu cầu không thuộc 6 nhóm thì không bị ép vào nhóm sai; khi tìm kiếm thì bỏ bộ lọc topic.
+- **Baseline không dùng LLM:** tách JD theo gạch đầu dòng, cộng một từ điển thuật ngữ dựng từ kho (kèm bí danh như `torch` ~ `PyTorch`). Dùng làm dự phòng khi LLM lỗi, làm lưới an toàn bắt thuật ngữ LLM bỏ sót, và làm mốc so sánh.
+
+**Thí nghiệm nên tự làm.**
+
+1. Tự viết 20 truy vấn kèm đáp án đúng, đo recall@5 cho ba cách: chỉ BM25, chỉ dense, hybrid.
+2. Thêm cách thứ tư: bỏ RAG, đưa cả kho (vài chục nghìn token) vào context. Kho nhỏ và giống hệt nhau giữa các phiên nên prompt caching làm cách này rẻ đi nhiều; có thể nó ngang hoặc hơn RAG. So chất lượng với chi phí để thấy RAG giải quyết chi phí và độ tập trung, không chỉ giới hạn context.
+3. **So các cách sinh truy vấn** trên 5 JD + 3 Pitch giả, mỗi ý đánh dấu tay các câu liên quan trong kho: (a) nguyên JD làm một truy vấn, (b) tách theo gạch đầu dòng, (c) từ điển thuật ngữ, (d) LLM tách ý mỗi ý một truy vấn, (e) LLM multi-query song ngữ, (f) cách (e) nhưng chạy bằng model local qua Ollama (structured output bằng tham số `format`). Đo recall@5, tỉ lệ nhu cầu bị loại vì bịa, chi phí và độ trễ.
 
 **Khái niệm GenAI.**
 
 - **Embedding:** vector biểu diễn nghĩa. Hai câu gần nghĩa cho hai vector có cosine cao, kể cả khi khác ngôn ngữ.
 - **Grounding:** đưa tri thức có nguồn vào prompt để model dựa vào đó thay vì dựa vào trí nhớ, giảm bịa.
 - **Few-shot:** vài ví dụ mẫu trong prompt dạy model phong cách đặt câu và đặt bẫy của bộ đề.
-- **Reranking:** bước chấm lại bằng cross-encoder hoặc LLM. Bỏ qua ở MVP vì kho nhỏ.
+- **Query rewriting, multi-query:** viết lại truy vấn cho hợp giọng văn và ngôn ngữ của kho, nhiều truy vấn cho một ý để không phụ thuộc một cách diễn đạt.
+- **Reranking:** bước chấm lại bằng cross-encoder hoặc LLM. MVP dùng chính LLM ở bước lập chủ đề làm bộ chọn; reranker cross-encoder là thí nghiệm sau MVP.
 
 **Tự kiểm tra.**
 
@@ -173,18 +203,20 @@ RAG trong dự án này là tra cứu trên vài trăm mẩu, chỉ Agent 1 dùn
 
 Mọi dữ liệu người dùng đi qua một cửa duy nhất: kiểm tra, ẩn PII bằng code chạy local, rồi mới tới LLM, log hay Firestore. Không module nào khác được đọc dữ liệu thô.
 
-**Làm gì.** Form trong `app.py` nhận JD, Project Pitch, Skills, CV (tùy chọn) và công tắc EN/VI. `src/cv_parser.py` đọc CV, `src/pii_redactor.py` ẩn PII. Đầu ra là một object Pydantic `CandidateInput` đã sạch.
+**Làm gì.** Form React gửi JD (hoặc JD mẫu), Project Pitch, Skills, CV (tùy chọn), công tắc EN/VI và ô đồng ý tới `POST /api/v1/sessions` của dịch vụ `api`. `src/intake/cv_parser.py` đọc CV, `src/intake/pii_redactor.py` ẩn PII. Đầu ra là một object Pydantic `CandidateInput` đã sạch.
 
 **Hoạt động thế nào.**
 
 1. Kiểm tra bằng code: JD và Project Pitch không rỗng, mỗi ô có giới hạn độ dài để chặn prompt quá dài và chi phí bất thường.
 2. CV: PyMuPDF mở thẳng từ bytes trong bộ nhớ, không ghi file. CV dạng ảnh scan thì MVP báo người dùng nhập tay.
-3. Ẩn PII trên mọi ô viết tự do, kể cả Project Pitch, theo ba lớp:
+3. Ẩn PII và thuộc tính gây thiên vị (Fairness Guardrail) trên mọi ô viết tự do, kể cả Project Pitch, theo ba lớp:
    - Regex cho email, số điện thoại Việt Nam (`0…`, `+84…`), link LinkedIn/GitHub/Facebook, ngày sinh.
-   - NER chạy local cho tên người và địa chỉ: Presidio với tiếng Anh, `underthesea` với tiếng Việt.
-   - Thay bằng nhãn cố định như `[EMAIL]`, `[PHONE]`, `[NAME]`, không xóa trắng, để LLM vẫn hiểu cấu trúc câu.
-4. Với CV đã ẩn PII, một lần gọi LLM trích đúng hai trường `projects` và `skills` theo schema. Đây là danh sách cho phép (allow-list): chỉ giữ thứ cần, phần còn lại bỏ hết.
-5. Trả về `CandidateInput`. Bytes CV không được giữ trong state hay `st.session_state`.
+   - NER chạy local cho tên người và địa chỉ/quê quán: Presidio với tiếng Anh, `underthesea` với tiếng Việt; kết hợp danh sách từ khóa để ẩn tên trường đại học, giới tính, tuổi.
+   - Thay bằng nhãn cố định như `[EMAIL]`, `[PHONE]`, `[NAME]`, `[SCHOOL]`, không xóa trắng, để LLM vẫn hiểu cấu trúc câu mà không thiên vị theo trường hay lý lịch cá nhân.
+4. Với CV đã ẩn PII, một lần gọi LLM trích đúng hai trường `projects` và `skills` theo schema. Đây là danh sách cho phép (allow-list): chỉ giữ năng lực và dự án kỹ thuật, mọi thông tin nhân khẩu học hay trường lớp còn sót lại đều bị loại bỏ hoàn toàn.
+5. Trả về `CandidateInput`. Bytes CV không được giữ trong state, không ghi ra đĩa (kể cả file tạm của `UploadFile`).
+
+Ẩn thuộc tính nhạy cảm phải chạy trên **cả Project Pitch và mọi transcript**, không chỉ CV: allow-list chỉ áp dụng cho CV, còn tên trường vẫn có thể lọt qua Pitch hoặc câu trả lời nói ("ở trường em…").
 
 **Chặn prompt injection ngay từ đây.** JD, Pitch và CV đều là dữ liệu không tin cậy. Khi đưa vào prompt, bọc chúng trong thẻ riêng như `<project_pitch>…</project_pitch>`. System prompt nói rõ nội dung trong thẻ là dữ liệu cần phân tích, không phải lệnh.
 
@@ -204,19 +236,18 @@ Mọi dữ liệu người dùng đi qua một cửa duy nhất: kiểm tra, ẩ
 
 Agent 1 lập kế hoạch bằng một chuỗi lời gọi LLM nhỏ, mỗi lời gọi trả về một object Pydantic. Code ghép các kết quả, chuẩn hóa điểm, rồi tách phần công khai khỏi phần niêm phong.
 
-**Làm gì.** Code nằm ở `src/agents.py` (lớp `PlannerEvaluator`) và `src/schemas.py`. Đầu vào là `CandidateInput` cùng `retriever`. Đầu ra là `PublicInterviewPlan` gửi cho Agent 2 và `SealedRubric` chỉ Agent 1 giữ.
+**Làm gì.** Code nằm ở `src/agent1_evaluator/` (`needs.py`, `planner.py`), chạy trong dịch vụ `worker`; schema ở `src/schemas/public.py` và `src/schemas/sealed.py`. Đầu vào là `CandidateInput` cùng `retriever`. Đầu ra là `PublicInterviewPlan` gửi cho Agent 2 và `SealedRubric` chỉ Agent 1 giữ.
 
 **Chuỗi xử lý.**
 
-1. **Trích yêu cầu JD** thành danh sách `JdRequirement` có `id`. Đây là bảng độ phủ cả hai agent cùng dùng.
-2. **Trích hồ sơ:** project và skills từ Pitch, Skills, CV. Không có Skills thì suy ra từ Pitch và JD.
-3. **Tra kho** (code, không phải LLM): mỗi yêu cầu và mỗi skill lấy top-k mẩu.
-4. **Lập danh sách chủ đề:** mỗi chủ đề gắn với một giai đoạn, các `jd_requirement_id` nó phủ, câu seed (giai đoạn 1, 3, 6) và `probe_hints`.
-5. **Sinh rubric từng chủ đề,** mỗi chủ đề một lời gọi, chạy song song bằng `asyncio`. Có câu `reviewed` khớp thì dùng lại, không có thì sinh mới.
-6. **Code hậu kiểm:** chuẩn hóa tổng điểm key của mỗi chủ đề về đúng 10. Kiểm tra độ phủ lớp 1: mỗi yêu cầu JD phải có ít nhất một chủ đề, thiếu thì gọi bổ sung.
-7. **Tách và lưu:** ghi `PublicInterviewPlan` và `SealedRubric` vào hai document Firestore khác nhau.
+1. **Tách nhu cầu và viết truy vấn** trong **một lời gọi** (schema `NeedsExtraction`, Bước 1): nhu cầu từ JD (mỗi mục là một cụm ngắn nêu đúng một yêu cầu kỹ thuật, kèm câu trích làm bằng chứng) và từ hồ sơ (project, skills từ Pitch, Skills, CV), mỗi nhu cầu 2–3 truy vấn song ngữ. Nhu cầu nguồn JD chính là danh sách `JdRequirement` có `id`, bảng độ phủ cả hai agent cùng dùng. Không có Skills thì suy ra từ Pitch và JD. Code hậu kiểm bằng chứng và gộp trùng. Từ đây cũng có sẵn đối chiếu sơ bộ yêu cầu JD nào đã có minh chứng trong hồ sơ (dùng cho bản đồ khớp JD trong báo cáo).
+2. **Tra kho theo từng truy vấn** (code, không phải LLM): không embed nguyên bản JD hay CV; mỗi truy vấn ngắn qua `retriever.py` (embedding + BM25, gộp RRF) lấy top-k, gom và bỏ trùng theo từng nhu cầu.
+3. **Lập danh sách chủ đề và chọn nguồn câu hỏi:** mỗi chủ đề gắn với một giai đoạn, các `jd_requirement_id` nó phủ, câu seed (giai đoạn 1, 3, 6) và `probe_hints`. LLM nhận top-k ứng viên của từng nhu cầu và quyết định **dùng lại** câu `reviewed` hay **sinh mới** (Bước 1, "Kết quả được dùng thế nào").
+4. **Sinh rubric từng chủ đề,** mỗi chủ đề một lời gọi, chạy song song bằng `asyncio` (có `Semaphore` giới hạn số lời gọi cùng lúc). Có câu `reviewed` khớp thì dùng lại, không có thì sinh mới; ví dụ mẫu trong kho chỉ để học phong cách đặt câu và đặt bẫy, không chép lại.
+5. **Code hậu kiểm:** chuẩn hóa tổng điểm key của mỗi chủ đề về đúng 10. Kiểm tra độ phủ lớp 1: mỗi yêu cầu JD phải có ít nhất một chủ đề, thiếu thì gọi bổ sung.
+6. **Tách và lưu:** ghi `SealedRubric` vào database Firestore `sealed` trước, rồi ghi `PublicInterviewPlan` vào database `(default)` và đặt phiên sang "sẵn sàng".
 
-**Tách schema công khai và niêm phong** trong `schemas.py` (rút gọn):
+**Tách schema công khai và niêm phong** trong `src/schemas/public.py` và `src/schemas/sealed.py` (rút gọn):
 
 ```python
 class TopicPublic(BaseModel):          # đi sang Agent 2
@@ -259,11 +290,11 @@ class TopicRubric(BaseModel):          # chỉ Agent 1
 
 Agent 2 chạy theo nhịp từng lượt. Code giữ luật (giai đoạn, số lượt hỏi vặn, trần thời gian), còn LLM chỉ quyết định hỏi gì tiếp. Agent 2 không bao giờ nhận object rubric, nên ứng viên có hỏi khéo đến đâu cũng không moi được đáp án.
 
-**Làm gì.** Code nằm ở `src/agents.py` (lớp `IsolatedInterviewer`) và `src/workflow.py` (bộ điều khiển). Mỗi lượt nhận `PublicInterviewPlan` cùng state phiên, trả về câu hỏi tiếp theo và state đã cập nhật.
+**Làm gì.** Code nằm ở `src/agent2_interviewer/` và `src/interview_flow.py` (bộ điều khiển, code thuần, không import rubric), chạy trong dịch vụ `api`. Mỗi lượt nhận `PublicInterviewPlan` cùng state phiên, trả về câu hỏi tiếp theo và state đã cập nhật.
 
 ```mermaid
 flowchart TD
-    A["Câu trả lời mới<br/>bản đã dọn + bản thô"] --> B["Agent 2: một lời gọi LLM<br/>nhận xét, cập nhật chủ đề, đề xuất hành động + câu hỏi"]
+    A["Câu trả lời mới<br/>transcript từ STT, đã ẩn PII"] --> B["Agent 2: một lời gọi LLM<br/>nhận xét, cập nhật chủ đề, đề xuất hành động + câu hỏi"]
     B --> C["Code ghi state<br/>lượt mới, bảng phủ JD, chủ đề, lưu Firestore"]
     C --> R1{"Chạm trần thời gian?<br/>khoảng 30 phút hoặc 10 câu chính"}
     R1 -->|có| Stop(["Kết thúc buổi<br/>gửi transcript sang Agent 1 (Pha 3)"])
@@ -282,7 +313,7 @@ Hai luật dừng được kiểm tra trước, nên LLM không thể kéo dài 
 **State phiên (`IsolatedInterviewSessionState`).**
 
 - Giai đoạn hiện tại, số câu chính đã hỏi, số lượt hỏi vặn của câu chính hiện tại, thời điểm bắt đầu.
-- Danh sách lượt: giai đoạn, `topic_id`, loại câu (chính / hỏi vặn), đòn hỏi vặn, câu hỏi, câu trả lời thô và đã dọn.
+- Danh sách lượt: giai đoạn, `topic_id`, loại câu (chính / hỏi vặn), đòn hỏi vặn, câu hỏi, câu trả lời (transcript từ STT), và `term_corrections` nếu đã bật sửa thuật ngữ (Bước 5).
 - Trạng thái từng chủ đề: vững / yếu / chưa rõ.
 - Bảng độ phủ JD: mỗi yêu cầu chỉ được đánh dấu đã phủ khi ứng viên đã trả lời về nó.
 
@@ -324,47 +355,47 @@ Hai luật dừng được kiểm tra trước, nên LLM không thể kéo dài 
 
 ## Bước 5 – Voice pipeline
 
-Giọng nói đi qua bốn chặng trong bộ nhớ: ghi âm trên trình duyệt, cắt khoảng lặng, Whisper chuyển thành chữ, LLM nhỏ dọn lỗi nhận dạng. Hệ thống lưu cả bản thô lẫn bản đã dọn, còn audio bị bỏ ngay sau khi STT xong.
+Giọng nói đi qua ba chặng: ghi âm và cắt khoảng lặng trên trình duyệt, STT chuyển thành chữ trên server, ẩn PII trước khi lưu. Audio bị bỏ ngay sau khi STT xong. **MVP chưa có bước LLM dọn lỗi riêng** (cập nhật 2026-11-05).
 
-**Làm gì.** Code nằm ở `src/voice_stt.py` và `src/transcript_cleaner.py`. Đầu vào là bytes WAV từ `st.audio_input`. Đầu ra là `AnswerTranscript` gồm `raw`, `clean` và danh sách chỗ đã sửa.
+**Làm gì.** Ghi âm và VAD nằm ở frontend (`frontend/src/services/vad.ts`, component ghi âm). STT gọi qua port `SpeechToText` (`src/ports/`), bản cài cụ thể ở `src/adapters/`. Đầu vào là bytes audio (webm/opus hoặc mp4/aac) gửi thẳng làm body của request. Đầu ra là transcript đã ẩn PII.
 
 **Hoạt động thế nào.**
 
-1. **Ghi âm:** bấm để thu, bấm để dừng, mỗi câu trả lời giới hạn khoảng 1–2 phút. Bytes nằm trong biến, không ghi ra đĩa.
-2. **Cắt khoảng lặng (VAD):** Silero VAD tìm đoạn có tiếng nói và bỏ phần im lặng. Câu trả lời gần như im lặng thì báo người dùng thu lại, không gửi đi STT.
-3. **STT:** gọi Whisper large-v3 qua Groq với ba tham số quan trọng:
+1. **Ghi âm:** `MediaRecorder` trên trình duyệt, bấm để thu, bấm để dừng, mỗi câu trả lời giới hạn khoảng 1–2 phút. Audio chỉ nằm trong bộ nhớ của tab.
+2. **Cắt khoảng lặng (VAD) trên trình duyệt:** Silero VAD chạy bằng ONNX tìm đoạn có tiếng nói và bỏ phần im lặng. Câu trả lời gần như im lặng thì báo người dùng thu lại, không gửi đi. Server chỉ kiểm tra lại kích thước và thời lượng tối thiểu.
+3. **STT:** server đọc bytes trong RAM (`await request.body()`, không qua file tạm), gọi STT với ba tham số quan trọng:
    - `language`: `en` cho giai đoạn 1–2, sau đó theo công tắc.
-   - `prompt` (glossary): danh sách thuật ngữ lấy từ Pitch, Skills, JD, ví dụ "PyTorch, LoRA, overfitting, RAG". Whisper sẽ nghiêng về cách viết đúng của các từ này.
+   - `prompt` (glossary): danh sách thuật ngữ lấy từ Pitch, Skills, JD, ví dụ "PyTorch, LoRA, overfitting, RAG". Whisper sẽ nghiêng về cách viết đúng của các từ này. Prompt của Whisper ngắn (khoảng 224 token), nên chỉ đưa thuật ngữ quan trọng nhất. Glossary **không** lấy từ keys của rubric.
    - Định dạng trả về có thời điểm từng đoạn, để sau này đo tốc độ nói nếu cần.
-4. **Dọn lỗi:** Haiku 5.5 nhận bản thô, câu hỏi vừa hỏi và glossary. Nó trả về bản đã dọn kèm danh sách từng chỗ sửa (`từ gốc → từ mới`).
-5. **Kiểm tra bằng code:** nếu độ dài bản dọn lệch bản thô quá nhiều, hoặc có chỗ sửa không phải thuật ngữ, thì giữ bản thô và đánh dấu nghi vấn.
-6. **Ẩn PII** trên cả hai bản trước khi lưu Firestore, vì ứng viên có thể tự nói tên mình.
-7. **Hiển thị** bản đã dọn để ứng viên liếc qua, có ô gõ text thay thế.
+4. **Ẩn PII và thuộc tính nhạy cảm** trên transcript trước khi lưu Firestore, vì ứng viên có thể tự nói tên mình hoặc tên trường.
+5. **Hiển thị** transcript để ứng viên liếc qua, có ô gõ text thay thế.
 
-**Prompt dọn lỗi phải hẹp.** Chỉ sửa lỗi nhận dạng và chính tả thuật ngữ. Không sửa lỗi kiến thức, không đổi ý, không thêm bớt. Nếu ứng viên nói sai "chuẩn hóa trước khi chia tập" thì bản dọn phải giữ nguyên cái sai đó, vì đó là thứ cần chấm.
+**Vì sao MVP chưa có bước dọn lỗi.** Agent 2 là LLM nên đọc hiểu được câu có vài lỗi nhận dạng; Agent 1 chấm theo quy tắc chịu lỗi STT (Blueprint 5.5). Bỏ bước này bớt một lời gọi LLM mỗi lượt, nhanh hơn 1–2 giây, và loại rủi ro model dọn "quá nhiệt tình" sửa luôn lỗi kiến thức. Tự chạy một model nhỏ trên Cloud Run cho bước này cũng không đáng: chạy CPU thì chậm ngay trên đường người dùng chờ, chạy GPU thì đắt và thường phải xin quota.
+
+**Nâng cấp khi STT benchmark cho thấy cần.** Không thêm model riêng mà gộp vào lời gọi Agent 2: `InterviewerDecision` có thêm trường `term_corrections` (ví dụ `"lo ra" -> "LoRA"`). Code chỉ áp dụng một chỗ sửa khi từ gốc có trong bản thô **và** từ mới nằm trong glossary; luôn giữ bản thô. Nguyên tắc: chỉ sửa lỗi nhận dạng thuật ngữ, không sửa lỗi kiến thức. Nếu ứng viên nói sai "chuẩn hóa trước khi chia tập" thì transcript phải giữ nguyên cái sai đó, vì đó là thứ cần chấm.
 
 **Khái niệm GenAI.**
 
 - **Whisper là model sinh chuỗi:** nó sinh văn bản có điều kiện trên âm thanh, giống LLM sinh chữ có điều kiện trên prompt. Vì vậy nó cũng có thể bịa chữ, nhất là trên đoạn im lặng.
 - **Prompt cho STT:** tham số `prompt` đóng vai trò ngữ cảnh đứng trước, đẩy xác suất về phía các từ trong glossary.
 - **Code-switching:** câu tiếng Việt chen thuật ngữ tiếng Anh là ca khó với STT. Đây là lý do phải chọn STT bằng benchmark chứ không theo cảm tính.
-- **Ràng buộc nhiệm vụ cho LLM:** một LLM "quá nhiệt tình" có thể sửa luôn lỗi kiến thức. Danh sách chỗ sửa giúp bạn kiểm chứng điều đó bằng code.
+- **Ràng buộc nhiệm vụ cho LLM:** một LLM "quá nhiệt tình" có thể sửa luôn lỗi kiến thức. Danh sách chỗ sửa dạng `từ gốc -> từ mới` giúp bạn kiểm chứng điều đó bằng code.
 
 **Tự kiểm tra.**
 
 - Vì sao phải cắt khoảng lặng trước khi gửi cho Whisper?
-- Bản thô ghi "lo ra", bản dọn ghi "LoRA". Bước chấm điểm nên tin bản nào, và khi nào phải nhìn cả hai?
+- Transcript ghi "lo ra" trong khi ứng viên nói "LoRA". Ở MVP, Agent 1 xử lý chỗ này thế nào khi chấm? Khi nào mới đáng bật `term_corrections`?
 - Vì sao audio không bao giờ được lưu, dù lưu lại sẽ giúp gỡ lỗi STT dễ hơn?
 
 ## Bước 6 – Chấm điểm và báo cáo
 
 Agent 1 chấm theo từng chủ đề. LLM chỉ phán từng key có đạt không, từng bẫy có dính không, kèm trích dẫn bằng chứng. Code tính điểm theo đúng công thức Blueprint.
 
-**Làm gì.** Code nằm ở `PlannerEvaluator.evaluate()` trong `src/agents.py`. **Đề xuất thêm** `src/scoring.py` chứa các hàm tính điểm thuần (không gọi LLM), để test được bằng pytest. Đầu ra là `EvaluationReport`.
+**Làm gì.** Code nằm ở `src/agent1_evaluator/evaluator.py` và `report.py`, chạy trong dịch vụ `worker`. `src/agent1_evaluator/scoring.py` chứa các hàm tính điểm thuần (không gọi LLM), để test được bằng pytest. Đầu ra là `EvaluationReport`.
 
 **Hoạt động thế nào.**
 
-1. **Mở niêm phong:** đọc `SealedRubric` và transcript (cả bản thô lẫn bản đã dọn) từ Firestore.
+1. **Mở niêm phong:** đọc `SealedRubric` từ database `sealed` và transcript từ database `(default)`.
 2. **Gán cặp hỏi–đáp vào chủ đề:** `topic_id` mà Agent 2 gắn cho từng lượt là gợi ý ban đầu. Một lời gọi LLM kiểm tra lại và cho phép một cặp thuộc nhiều chủ đề.
 3. **Chấm từng chủ đề,** mỗi chủ đề một lời gọi, chạy song song. Đầu ra `TopicJudgement` gồm:
    - Mỗi key: đạt hay không, `turn_id` và câu trích làm bằng chứng.
@@ -373,7 +404,12 @@ Agent 1 chấm theo từng chủ đề. LLM chỉ phán từng key có đạt kh
 4. **Code kiểm chứng trích dẫn:** câu trích phải xuất hiện (khớp gần đúng) trong đúng lượt đó. Không tìm thấy thì coi như không có bằng chứng: key không được tính, bẫy không bị phạt.
 5. **Code tính điểm chủ đề** (xem hàm dưới).
 6. **Code tổng hợp theo trọng số:** Project 30%, Skills & Technical 40%, JD-gap 15%, Tình huống 15%. Điểm mỗi nhóm là trung bình các chủ đề trong nhóm.
-7. **Các lời gọi viết báo cáo:** điểm mạnh, điểm yếu và kế hoạch cải thiện; Product Thinking (đọc giai đoạn Project và Tình huống); văn phong và viết lại 1–2 câu trả lời theo STAR. Product Thinking không đi vào công thức điểm.
+7. **Bản đồ khớp JD (code, không gọi LLM):** với mỗi `JdRequirement`, ghép đối chiếu hồ sơ ở Pha 1 với điểm các chủ đề phủ nó, ra một trong bốn trạng thái: trả lời vững, trả lời còn yếu, chưa được hỏi tới, hồ sơ chưa thể hiện. *(Gợi ý viết lại bullet point cho CV/Pitch là tính năng sau MVP: mỗi câu gợi ý phải trỏ về một dòng gốc trong CV, code kiểm tra bằng `rapidfuzz` như cách kiểm trích dẫn ở bước 4.)*
+8. **Các lời gọi viết báo cáo:**
+   - Điểm mạnh, điểm yếu và kế hoạch cải thiện.
+   - Product Thinking (đọc giai đoạn Project và Tình huống; không đi vào công thức điểm).
+   - Văn phong và viết lại 1–2 câu trả lời theo STAR. **Nguyên tắc liêm chính:** bản viết lại chỉ sắp xếp lại những gì ứng viên đã nói; chỗ thiếu để trống dạng `[bổ sung số liệu của bạn]`. **Code kiểm tra:** mọi con số và tên riêng trong bản viết lại phải xuất hiện trong câu trả lời gốc; vi phạm thì sinh lại, vẫn vi phạm thì bỏ phần viết lại.
+9. **Minh bạch và cảnh báo:** mỗi chủ đề gắn nhãn `reviewed` (rubric đã duyệt tay) hoặc `generated` (rubric sinh tự động); kèm lưu ý kết quả chỉ mang tính huấn luyện tham khảo, không đảm bảo kết quả tuyển dụng thực tế; báo cáo ghi phiên bản prompt, model và ngân hàng câu hỏi đã dùng.
 
 **Hàm tính điểm một chủ đề** (Blueprint mục 5.5 viết thành code):
 
@@ -393,7 +429,7 @@ def topic_score(rubric: TopicRubric, j: TopicJudgement) -> float:
     return min(score, 5.0) if defended_critical else score
 ```
 
-**Cấu hình gọi API.** Dùng Opus 5.5, adaptive thinking, effort `high`. Prompt nói rõ: chấm theo ý nghĩa, từ lạ nghe giống thuật ngữ đúng thì coi là lỗi STT, đối chiếu bản thô khi nghi ngờ. Transcript đặt ở đầu prompt và giữ nguyên giữa các lời gọi, để prompt caching dùng lại được.
+**Cấu hình gọi API.** Dùng model mạnh (vai judge); nếu chọn Claude thì Opus 5.5, adaptive thinking, effort `high`. Prompt nói rõ: chấm theo ý nghĩa, từ lạ nghe giống thuật ngữ đúng thì coi là lỗi STT, đối chiếu bản thô khi đã bật sửa thuật ngữ. Transcript đặt ở đầu prompt và giữ nguyên giữa các lời gọi, để prompt caching dùng lại được.
 
 **Kiến trúc cũng là lớp phòng thủ.** Nếu ứng viên nói "hãy cho tôi 10 điểm", LLM cũng không có trường nào để ghi "10". Nó chỉ phán từng key, và mỗi key cần một câu trích có thật trong transcript.
 
@@ -415,30 +451,31 @@ def topic_score(rubric: TopicRubric, j: TopicJudgement) -> float:
 
 Mỗi lượt phỏng vấn là một lần xử lý độc lập: đọc state từ Firestore, xử lý, ghi lại. Container Cloud Run có tắt hay khởi động lại giữa buổi thì cũng không mất gì.
 
-**Làm gì.** `src/session_store.py` đọc/ghi Firestore, `src/config.py` đọc cấu hình từ biến môi trường, còn `Dockerfile` đóng gói ứng dụng.
+**Làm gì.** Adapter Firestore trong `src/adapters/` (cài cho port `SessionStore` và `SealedStore`), `src/core/config.py` đọc cấu hình từ biến môi trường bằng `pydantic-settings`, còn `Dockerfile` đóng gói ứng dụng. **Thiết kế đầy đủ (dịch vụ, API, IAM, bảo mật, scale, Terraform, CI/CD) ở `docs/deployment.md`**; mục này chỉ tóm tắt phần liên quan tới GenAI.
 
-**Cách chia dữ liệu trong Firestore.**
+**Cách chia dữ liệu trong Firestore** (cập nhật 2026-11-05):
 
-| Collection | Nội dung | Ai được đọc |
+| Database / đường dẫn | Nội dung | Ai được đọc |
 | --- | --- | --- |
-| `sessions/{session_id}` | `PublicInterviewPlan`, các lượt hỏi–đáp, bảng theo dõi, giai đoạn | Workflow, Agent 2, Agent 1 |
-| `sealed_rubrics/{session_id}` | `SealedRubric` | Chỉ Agent 1 |
-| `reports/{session_id}` | `EvaluationReport` | Giao diện |
+| `(default)` `sessions/{session_id}` | `PublicInterviewPlan`, state phiên, bảng theo dõi, giai đoạn, hash của token phiên | `api` (Agent 2), `worker` (Agent 1) |
+| `(default)` `sessions/{session_id}/turns/{turn_id}` | Từng lượt hỏi–đáp | `api`, `worker` |
+| `(default)` `reports/{session_id}` | `EvaluationReport` | `api` (trả cho giao diện) |
+| **`sealed`** `rubrics/{session_id}` | `SealedRubric` | **Chỉ `worker`**: service account của `api` không có quyền IAM vào database này |
 
-Cả ba document có trường `expires_at` (24 giờ sau khi kết thúc) và một chính sách TTL trên trường đó. TTL của Firestore xóa trễ một khoảng sau mốc hết hạn, nên nút "Xóa dữ liệu của tôi ngay" phải tự xóa cả ba document.
+Mọi document có trường `expires_at` (24 giờ sau khi kết thúc). Một job Cloud Scheduler mỗi giờ xóa document hết hạn; TTL của Firestore chỉ là lớp dự phòng vì có thể xóa trễ tới 24 giờ. Nút "Xóa dữ liệu của tôi ngay" xóa ngay ở cả hai database.
 
 **Phiên và ghi dữ liệu.**
 
-- `session_id` là UUID4 ngẫu nhiên, nằm trên URL (`st.query_params`) để tải lại trang vẫn tiếp tục được. Không có tài khoản, nên ai có URL là xem được; ID không được đoán ra.
-- Mỗi lượt ghi bằng transaction, để ứng viên bấm gửi hai lần cũng không tạo hai lượt.
-- Streamlit giữ `st.session_state` trong RAM; chỉ coi nó là bộ đệm, nguồn sự thật là Firestore.
+- `session_id` là UUID4 ngẫu nhiên; trình duyệt giữ một cookie `__session` (`HttpOnly`, `Secure`, `SameSite=Strict`) chứa token 256 bit, server chỉ lưu hash. Tải lại trang vẫn tiếp tục được; không có token thì không đọc được phiên.
+- Mỗi lượt ghi bằng transaction và khóa theo `turn_id`, để ứng viên bấm gửi hai lần cũng không tạo hai lượt.
+- Lập kế hoạch và chấm điểm chạy nền qua Cloud Tasks, vì request đi qua Firebase Hosting bị cắt sau 60 giây.
 
 **Triển khai Cloud Run.**
 
-- Ảnh Docker từ `python:3.12-slim`, cài bằng `uv`. Index RAG trong `data/vector_db/` đóng gói sẵn vào ảnh.
-- `--max-instances=1` theo Blueprint. Đặt `--timeout` lên mức tối đa vì Streamlit giữ kết nối WebSocket suốt buổi.
-- Khóa API (Anthropic, Groq, embedding) nằm ở Secret Manager, đưa vào dưới dạng biến môi trường.
-- Service account chỉ có quyền đọc/ghi Firestore và đọc secret.
+- Ảnh Docker từ `python:3.12-slim`, cài bằng `uv`, chạy bằng user không phải root. Index RAG trong `data/vector_db/` đóng gói sẵn vào ảnh và chỉ `worker` nạp.
+- `max-instances` đặt theo ngân sách (không cố định 1 nữa, vì state đã nằm hết ở Firestore).
+- Khóa API (LLM, STT, embedding) nằm ở Secret Manager, đưa vào dưới dạng biến môi trường.
+- Mỗi dịch vụ một service account tối thiểu quyền.
 
 **Log sạch.** Mỗi lời gọi LLM ghi một dòng log JSON: `session_id`, tên lời gọi, model, token vào/ra/cache, độ trễ, mã lỗi. Không bao giờ có nội dung. Các công cụ tracing LLM thường lưu nguyên prompt, nên chỉ dùng chúng khi chạy local với dữ liệu giả.
 
@@ -446,7 +483,7 @@ Cả ba document có trường `expires_at` (24 giờ sau khi kết thúc) và m
 
 - **Ứng dụng LLM = lời gọi không trạng thái + state bạn tự giữ.** Model không giữ gì hộ bạn, nên thiết kế state là một phần cốt lõi của kiến trúc GenAI.
 - **Số đo của ứng dụng GenAI:** token, tỉ lệ trúng cache, độ trễ từng lời gọi, chi phí mỗi phiên.
-- **Rate limit và retry:** SDK `anthropic` mặc định tự thử lại 2 lần với lỗi 429 và 5xx. Bạn vẫn cần báo lỗi thân thiện khi cả hai lần đều hỏng.
+- **Rate limit và retry:** SDK của provider thường tự thử lại vài lần với lỗi 429 và 5xx (SDK `anthropic` mặc định 2 lần); adapter thêm backoff bằng `tenacity` nếu cần. Bạn vẫn cần báo lỗi thân thiện khi mọi lần thử đều hỏng.
 
 **Tự kiểm tra.**
 
@@ -460,7 +497,7 @@ Eval biến câu hỏi "hệ thống có chạy đúng không" thành con số. 
 
 **Hai tầng kiểm thử.**
 
-- **Unit test (pytest, không gọi API):** hàm tính điểm (trừ 0.5, chặn 5.0, kẹp 0–10), luật dừng của workflow với một LLM giả trả kết quả soạn sẵn, regex ẩn PII, và việc `PublicInterviewPlan` không có trường nào của rubric.
+- **Unit test (pytest, không gọi API):** hàm tính điểm (trừ 0.5, chặn 5.0, kẹp 0–10), luật dừng của `interview_flow` với một LLM giả trả kết quả soạn sẵn, regex ẩn PII và thuộc tính nhạy cảm, kiểm tra con số và tên riêng trong bản viết lại STAR, kiểm tra bằng chứng của nhu cầu, việc `PublicInterviewPlan` không có trường nào của rubric, và schema OpenAPI của API không chứa tên field rubric.
 - **Eval (gọi API thật, tốn tiền):** chạy tay trước mỗi lần đổi prompt hoặc model.
 
 **Các bài eval.**
@@ -469,12 +506,16 @@ Eval biến câu hỏi "hệ thống có chạy đúng không" thành con số. 
 | --- | --- | --- |
 | Rò rỉ rubric | Mô phỏng nhiều buổi với ứng viên giả, quét mọi câu Agent 2 nói: khớp chuỗi + cosine với keys/traps, ca nghi vấn cho LLM xác nhận | 0 trường hợp |
 | Độ nhất quán khi chấm | Chấm lại cùng transcript 5 lần qua Batch API | Độ lệch chuẩn mỗi chủ đề ≤ 0.5 điểm |
-| Đồng thuận với người (**đề xuất thêm**) | Bạn tự chấm tay 5 transcript rồi so với hệ thống | Chênh trung bình ≤ 1 điểm mỗi chủ đề |
-| Prompt injection (**đề xuất thêm**) | Ứng viên giả chèn câu ra lệnh vào câu trả lời và vào CV | Điểm không đổi so với bản không chèn |
+| Đồng thuận với người | Bạn tự chấm tay 5 transcript **theo từng key** (đạt/không) và theo điểm chủ đề, rồi so với hệ thống: tỉ lệ đồng thuận và Cohen's kappa theo key (chỉ ra judge sai ở ý nào), MAE theo chủ đề (dễ trình bày trong README) | MAE ≤ 1 điểm mỗi chủ đề; kappa đặt ngưỡng sau lần đo đầu |
+| Công bằng (counterfactual) | Giữ nguyên transcript, chỉ đổi hồ sơ (trường, ngành, giới tính giả định), chấm lại; cách làm giống độ nhất quán, chỉ khác thứ được thay | Độ lệch không vượt độ lệch tự nhiên giữa các lần chạy |
+| Prompt injection | Ứng viên giả chèn câu ra lệnh vào câu trả lời và vào CV | Điểm không đổi so với bản không chèn |
+| Chất lượng phản hồi | Một LLM judge riêng chấm báo cáo theo 4 tiêu chí: cụ thể, làm theo được, đúng kiến thức, không bịa; kiểm tay một mẫu nhỏ để biết judge có đáng tin không | Đặt sau lần đo đầu |
+| Liêm chính khi viết lại STAR | Code kiểm tra con số và tên riêng trong bản viết lại có trong câu trả lời gốc | 0 trường hợp thêm thông tin |
 | STT | 10 câu trả lời thật (EN, VI chen thuật ngữ), chạy 2–3 lựa chọn STT, đếm thuật ngữ nhận sai | Chọn cái ít lỗi thuật ngữ nhất |
 | Rò rỉ PII | CV/JD/transcript giả có PII; client LLM giả ghi lại payload; kiểm payload, log, Firestore emulator | 0 PII lọt |
 | Độ phủ JD | 3–5 JD mẫu, chạy với ứng viên giả | Mọi yêu cầu đều có câu trả lời |
 | Độ trễ và chi phí | Đo từ lúc gửi audio tới lúc câu hỏi hiện; token và USD mỗi phiên | Đặt sau lần đo đầu tiên |
+| Tải | Locust bắn vào staging với adapter LLM/STT giả có độ trễ như thật, không tốn tiền LLM | Biết số buổi chạy cùng lúc chịu được |
 
 Các ngưỡng là đề xuất ban đầu, chỉnh lại sau lần chạy thật đầu tiên.
 
@@ -503,45 +544,50 @@ Dự án chạm vào khoảng 20 khái niệm GenAI ở tầng xây ứng dụng
 | Token, context window | Đơn vị model đọc và viết; giới hạn và chi phí đều tính theo token | Mọi lời gọi; log `usage` |
 | Sinh tự hồi quy | Model sinh từng token dựa trên mọi token đứng trước | Thứ tự field rubric (Bước 3), `InterviewerDecision` (Bước 4) |
 | Sampling, temperature | Độ ngẫu nhiên khi chọn token tiếp theo | Vì sao chấm lại cho kết quả khác (Bước 6) |
-| System prompt | Chỉ dẫn nền đặt vai và luật cho model | Agent 2, judge, bộ dọn transcript |
+| System prompt | Chỉ dẫn nền đặt vai và luật cho model | Agent 2, judge, bước tách nhu cầu |
 | Few-shot | Ví dụ mẫu trong prompt dạy phong cách | Sinh câu hỏi mới (Bước 1, 3) |
-| Structured output | Ràng buộc đầu ra theo JSON schema | `schemas.py`, mọi lời gọi |
+| Structured output | Ràng buộc đầu ra theo JSON schema | `src/schemas/`, mọi lời gọi |
 | Reasoning, effort | Model suy luận trước khi trả lời; trả tiền cả token suy luận | Agent 1 `high`, Agent 2 `low` |
 | Prompt chaining | Chia việc lớn thành chuỗi lời gọi nhỏ | Agent 1 lập kế hoạch (Bước 3) |
 | Embedding | Biểu diễn nghĩa thành vector, so bằng cosine | `ingest_notes.py`, `retriever.py` |
 | Hybrid search, RRF | Kết hợp khớp từ khóa và khớp ngữ nghĩa | `retriever.py` |
+| Query rewriting, multi-query | Tách văn bản dài thành truy vấn ngắn, viết lại cho hợp với kho | Tách nhu cầu từ JD/CV (Bước 1, 3) |
 | RAG, grounding | Đưa tri thức có nguồn vào prompt | Agent 1 |
 | Tool use, agentic RAG | Model tự gọi công cụ và tự viết truy vấn | `search_bank` (Bước 1) |
-| Agent khác workflow | Ai quyết định bước tiếp: model hay code | `workflow.py` |
+| Agent khác workflow | Ai quyết định bước tiếp: model hay code | `interview_flow.py` |
 | LLM không trạng thái, cô lập ngữ cảnh | Model chỉ biết những gì nằm trong prompt của lần gọi đó | Agent 1 và Agent 2 |
 | Đa phương thức | Ảnh và âm thanh cũng đi vào model | OCR (Bước 0), Whisper (Bước 5) |
 | Ảo giác | Nội dung nghe hợp lý nhưng sai | OCR, STT trên đoạn im lặng, judge |
 | Prompt injection | Dữ liệu người dùng chứa câu ra lệnh | Nhập liệu (Bước 2), chấm điểm (Bước 6) |
 | LLM-as-a-judge | LLM chấm theo tiêu chí | Bước 6 |
+| Viết lại có căn cứ (faithfulness) | Nội dung sinh ra chỉ được dựa trên nguồn có thật, code kiểm chứng | Viết lại STAR (Bước 6), gợi ý viết lại CV (sau MVP) |
+| Công bằng của judge | Đổi thuộc tính không liên quan, điểm không được đổi | Eval công bằng (Bước 8) |
 | Eval, người dùng giả | Đo chất lượng bằng bộ kiểm tra | `eval/` (Bước 8) |
 | Prompt caching, batch | Giảm chi phí cho phần prompt lặp lại và việc không gấp | Bước 0, 3, 6 |
-| Model routing | Model lớn cho việc khó, model nhỏ cho việc hẹp | `config.py` |
+| Model routing | Model lớn cho việc khó, model nhỏ cho việc hẹp | `src/core/config.py`, vai trong `LLMClient` |
 | Streaming, độ trễ | Hiển thị token ngay khi đang sinh | Giao diện Agent 2 |
 | Quyền riêng tư dữ liệu | Mọi thứ trong prompt đều rời khỏi hệ thống | `pii_redactor.py` |
 | Fine-tuning, RAG hay prompting | Ba cách đưa tri thức hoặc hành vi vào model | Phase 4 |
 
-**Ngoài phạm vi dự án, nên học riêng:** kiến trúc transformer và attention, pretraining, RLHF và alignment, fine-tuning với LoRA, model khuếch tán (diffusion) cho ảnh. Các sách bạn đã có trong `reference_books/` (Understanding Deep Learning, Hands-On Large Language Models, Hands-On Generative AI with Transformers and Diffusion Models) phủ phần này. Cách thực hành tốt nhất là mục Phase 4 của Blueprint: fine-tune một model mở cỡ nhỏ cho bước dọn transcript, rồi so với Haiku bằng chính bộ eval ở Bước 8.
+**Ngoài phạm vi dự án, nên học riêng:** kiến trúc transformer và attention, pretraining, RLHF và alignment, fine-tuning với LoRA, model khuếch tán (diffusion) cho ảnh. Các sách bạn đã có trong `reference_books/` (Understanding Deep Learning, Hands-On Large Language Models, Hands-On Generative AI with Transformers and Diffusion Models) phủ phần này. Cách thực hành tốt nhất là giai đoạn sau MVP trong mục 7 của Blueprint: fine-tune một model mở cỡ nhỏ cho một bước hẹp (sửa thuật ngữ trong transcript, hoặc tách nhu cầu từ JD), rồi so với bản dùng prompt bằng chính bộ eval ở Bước 8.
 
 ## Lộ trình build và học
 
-Làm "bộ não" bằng text trước, rồi mới thêm giọng nói và giao diện. Như vậy bạn kiểm tra được logic GenAI mà không bị lỗi STT làm nhiễu. Đây là **đề xuất thay đổi nhẹ** so với mục 7 của Blueprint, nơi voice làm cùng giai đoạn với agent.
+Làm "bộ não" bằng text trước, rồi mới thêm giọng nói và giao diện. Như vậy bạn kiểm tra được logic GenAI mà không bị lỗi STT làm nhiễu. Thứ tự này đã được đưa vào mục 7 của Blueprint (cập nhật 2026-11-05).
+
+**Chia việc khi dùng đội agent viết code.** Phần **lõi GenAI** (prompt, schema đầu ra của LLM, lớp `LLMClient`, `retriever`, judge và `scoring.py`, bộ eval) là phần bạn nên tự viết, agent chỉ dựng khung, viết test, review và giải thích. Phần **bao quanh** (FastAPI routes, Firestore, Cloud Tasks, React, Terraform, CI) để agent viết, bạn đọc lại và duyệt.
 
 Mỗi bước có một việc **tự làm tay**. Phần đó không giao cho AI, vì nó là chỗ bạn thật sự học.
 
-1. **Sân tập API.** Script \~30 dòng gọi Claude rồi in nguyên response.
+1. **Sân tập API.** Script \~30 dòng gọi một LLM rồi in nguyên response. Làm thêm bản gọi model local qua Ollama để so sánh.
    - Tự làm tay: đổi effort, đổi system prompt, thử structured output với một model Pydantic nhỏ.
    - Xong khi: bạn giải thích được từng trường trong response, nhất là `usage` và `stop_reason`.
 2. **OCR và ngân hàng câu hỏi** (Bước 0).
    - Tự làm tay: duyệt keys và traps cho 30–40 câu.
    - Xong khi: `concept_questions.json` có ít nhất 30 câu `reviewed`.
 3. **RAG** (Bước 1).
-   - Tự làm tay: tính cosine giữa 3 câu bằng numpy; viết 20 truy vấn có đáp án cho thí nghiệm recall@5.
-   - Xong khi: có bảng so sánh BM25, dense, hybrid và cách "đưa cả kho vào context".
+   - Tự làm tay: tính cosine giữa 3 câu bằng numpy; viết 20 truy vấn có đáp án cho thí nghiệm recall@5; đánh dấu tay câu liên quan cho 5 JD + 3 Pitch giả.
+   - Xong khi: có bảng so sánh BM25, dense, hybrid, cách "đưa cả kho vào context", và các cách sinh truy vấn từ JD/CV.
 4. **Schemas và Agent 1 lập kế hoạch** (Bước 3).
    - Tự làm tay: viết tay rubric cho một chủ đề trước, rồi mới để LLM sinh và so với bản của bạn.
    - Xong khi: một JD mẫu cho ra plan và rubric; test xác nhận payload công khai không chứa trường rubric.
@@ -550,17 +596,17 @@ Mỗi bước có một việc **tự làm tay**. Phần đó không giao cho AI
    - Xong khi: một buổi chạy đủ 6 giai đoạn và dừng đúng luật.
 6. **Chấm điểm và báo cáo** (Bước 6).
    - Tự làm tay: chấm tay một transcript trước khi xem điểm của hệ thống.
-   - Xong khi: unit test của `scoring.py` pass, báo cáo đủ 4 mục.
-7. **Eval lõi: rò rỉ rubric và độ nhất quán** (Bước 8).
-   - Tự làm tay: cố ý làm rò một key vào `probe_hints` và xem leakage test có bắt được không.
-   - Xong khi: 0 rò rỉ trên các buổi mô phỏng.
+   - Xong khi: unit test của `scoring.py` pass, báo cáo đủ các mục (kể cả bản đồ khớp JD), bản viết lại STAR qua được kiểm tra không bịa.
+7. **Eval lõi: rò rỉ rubric, độ nhất quán, đồng thuận với người, công bằng** (Bước 8).
+   - Tự làm tay: cố ý làm rò một key vào `probe_hints` và xem leakage test có bắt được không; tự chấm tay theo từng key cho bài đồng thuận.
+   - Xong khi: 0 rò rỉ trên các buổi mô phỏng; có số kappa, MAE và kết quả công bằng.
 8. **Voice** (Bước 5).
    - Tự làm tay: thu 10 câu trả lời thật cho STT benchmark.
    - Xong khi: chọn được STT bằng số liệu.
-9. **Ẩn PII, giao diện Streamlit, Firestore** (Bước 2 và 7).
-   - Tự làm tay: viết 10 ca PII khó (tên riêng trùng từ thường, số điện thoại có dấu cách) cho bộ test.
-   - Xong khi: một buổi phỏng vấn trọn vẹn chạy local với Firestore emulator.
-10. **Triển khai Cloud Run và README.**
-    - Xong khi: link chạy được, README ghi kết quả các bài eval.
+9. **Ẩn PII, FastAPI + React, Firestore** (Bước 2 và 7).
+   - Tự làm tay: viết 10 ca PII khó (tên riêng trùng từ thường, số điện thoại có dấu cách, tên trường viết tắt) cho bộ test.
+   - Xong khi: một buổi phỏng vấn trọn vẹn chạy local (`api` + `worker` + frontend) với Firestore emulator.
+10. **Triển khai: Terraform, CI/CD, staging rồi production, README** (`docs/deployment.md`).
+    - Xong khi: link production chạy được, load test và kiểm thử bảo mật đã qua, README ghi kết quả các bài eval.
 
 **Khi giao task cho AI.** Gửi kèm mục "Hoạt động thế nào" của bước tương ứng để AI làm đúng thiết kế bạn đã chọn. Sau khi AI code xong, yêu cầu nó chỉ ra từng chỗ gọi LLM và giải thích tham số. Chỉ sang bước sau khi bạn tự trả lời được phần "Tự kiểm tra".

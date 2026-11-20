@@ -1,6 +1,7 @@
 # PROJECT BLUEPRINT: AI Interview Trainer
 > **An Agentic RAG System for Technical Interview Simulation & Personalized Training (AI/ML Intern & Fresher)**
 > *Phiên bản 2 — quy trình phỏng vấn cố định, rubric theo chủ đề, bổ sung voice pipeline, state bền vững và mini-eval.*
+> *Cập nhật 2026-11-05 — làm thành sản phẩm deploy cho người dùng thật, đi theo MVP rồi cập nhật dần: giao diện React + backend FastAPI, triển khai trên GCP (chi tiết ở `docs/deployment.md`), MVP chưa có bước dọn transcript riêng, bổ sung các ý về liêm chính nội dung, chống thiên vị và đo mức hài lòng.*
 
 ---
 
@@ -27,21 +28,26 @@
 ## 2. Đầu vào (Inputs), Đầu ra (Outputs) & Quy trình Phỏng vấn
 
 ### 2.1. Đầu vào từ Ứng viên
-1. **Target JD (Bắt buộc):** Nội dung mô tả công việc vị trí AI/ML/Data Science (Text).
+1. **Target JD (Bắt buộc):** Nội dung mô tả công việc vị trí AI/ML/Data Science (Text). Có sẵn 5–10 **JD mẫu tự viết** (ví dụ AI Intern NLP, ML Fresher, Data Engineer Intern) để ứng viên chưa có JD chọn nhanh; các JD mẫu này cũng dùng cho eval và demo.
 2. **Project Pitch (Bắt buộc):** Đoạn mô tả 1–2 project đã làm (bài toán, dữ liệu, tiền xử lý, mô hình, loss, metric, kết quả). Đây là nguồn chính cho phần giới thiệu và đào sâu project.
 3. **Skills (Tùy chọn, nhập tay hoặc lấy từ CV):** Danh sách kỹ năng ứng viên tự khai, dùng cho phần hỏi theo skills. **Nếu không cung cấp, Agent 1 tự suy ra skills từ Project Pitch và JD.**
 4. **CV File (Tùy chọn — vì CV chứa thông tin cá nhân):** Nếu ứng viên chọn tải lên, hệ thống chỉ trích **project và skills**, **bỏ toàn bộ thông tin cá nhân** (họ tên, email, số điện thoại, địa chỉ...) trước khi đưa vào LLM, và **không lưu file CV** sau khi trích xong. Không tải CV thì hệ thống vẫn chạy đầy đủ.
    > 📝 **Ghi chú cho lúc build UI (TODO):** trên màn hình nhập liệu, hiển thị lời nhắc **khuyến khích ứng viên gửi CV và JD** để buổi phỏng vấn sát và hiệu quả hơn, kèm ngay bên cạnh **thông báo quyền riêng tư** (nội dung ở mục 9). Lời nhắc chỉ khuyến khích, **không bắt buộc**.
 5. **Ngôn ngữ phần Technical (Tùy chọn, mặc định Tiếng Việt):** Một công tắc **EN / VI** cho các phần sau phần Project. *Phần 1 và 2 (giới thiệu & project) luôn bằng Tiếng Anh.*
 6. **Phương thức trả lời:** **AI ra câu hỏi dạng Text — Ứng viên trả lời bằng Giọng nói (Voice $\rightarrow$ Speech-to-Text)**, kèm tùy chọn nhập text thay thế.
+7. **Đồng ý ghi âm và xử lý dữ liệu (Bắt buộc):** ô xác nhận trước khi bắt đầu, kèm link tới trang chính sách quyền riêng tư (nội dung ở mục 9).
 
 ### 2.2. Đầu ra của Hệ thống
 1. **Live Interview Session:** Phiên phỏng vấn mức **Intern / Fresher**, hỏi sâu vào bản chất kỹ thuật, theo quy trình cố định ở mục 2.3.
 2. **Detailed Post-Interview Evaluation Report:**
-   - **Technical Score & Breakdown:** Điểm từng chủ đề kèm `Matched Keys` và `Triggered Traps`; điểm tổng hợp theo trọng số từng phần.
+   - **Technical Score & Breakdown:** Điểm từng chủ đề kèm `Matched Keys`, `Triggered Traps` và nhãn nguồn rubric (`reviewed` đã duyệt tay vs. `generated` sinh tự động); điểm tổng hợp theo trọng số từng phần.
    - **Strengths, Weaknesses & Actionable Improvement Plan.**
+   - **Bản đồ khớp JD (JD Fit Map):** mỗi mục trong `jd_requirements` được gắn một trạng thái: *trả lời vững*, *trả lời còn yếu*, *chưa được hỏi tới*, hoặc *hồ sơ chưa thể hiện*. Dữ liệu lấy từ bước tách nhu cầu ở Pha 1 và kết quả chấm ở Pha 3, không tốn thêm lời gọi LLM. *(Gợi ý viết lại bullet point cho CV/Pitch là tính năng **sau MVP**, xem mục 7, vì đó là phần sinh nội dung mới dễ bịa nhất.)*
    - **Product Thinking Assessment:** Chấm ngầm xuyên suốt, tổng hợp thành **một mục nhận xét riêng** ở cuối báo cáo. *Không cộng vào Technical Score.*
-   - **Interview Style & Communication Polish:** Đánh giá cách diễn đạt **trên transcript** (mạch lạc, súc tích, thuật ngữ) và viết lại câu trả lời mẫu theo cấu trúc STAR. *(Không đo tốc độ nói hay từ đệm trừ khi bật word-level timestamps.)*
+   - **Interview Style & Communication Polish:** Đánh giá cách diễn đạt **trên transcript** (mạch lạc, súc tích, thuật ngữ) và viết lại câu trả lời mẫu theo cấu trúc STAR. *(Không đo tốc độ nói hay từ đệm trừ khi bật word-level timestamps.)* **Nguyên tắc liêm chính:** bản viết lại chỉ sắp xếp lại những gì ứng viên đã nói; chỗ còn thiếu để trống dạng `[bổ sung số liệu của bạn]`, không tự điền thành tích. Code kiểm tra mọi con số và tên riêng trong bản viết lại phải có trong câu trả lời gốc.
+   - **Responsible AI Disclaimer:** Lưu ý kết quả đánh giá chỉ mang tính huấn luyện tham khảo, không đảm bảo kết quả tuyển dụng thực tế.
+   - **Thông tin phiên bản:** báo cáo ghi phiên bản prompt, model và ngân hàng câu hỏi đã dùng, để biết vì sao điểm thay đổi giữa các lần.
+3. **Khảo sát mức hài lòng (CSAT):** sau khi xem báo cáo, ứng viên chấm 1–5 sao và góp ý ngắn (tùy chọn). Phản hồi lưu ẩn danh, không gắn với phiên (xem mục 9).
 
 ### 2.3. Quy trình Phỏng vấn Cố định (6 bước)
 
@@ -114,7 +120,7 @@ flowchart TD
     subgraph Agent2_Scope["AGENT 2: Isolated Interviewer & Prober"]
         direction TB
         Agent2_Interview["Pha 2: Chạy 6 bước, hiển thị câu hỏi (Text)"]
-        User(["🎙️ Ứng viên trả lời bằng Giọng nói<br/>STT -> LLM dọn lỗi nhận dạng"])
+        User(["🎙️ Ứng viên trả lời bằng Giọng nói<br/>VAD trên trình duyệt -> STT + glossary"])
         Tracker{"Bảng theo dõi:<br/>Độ phủ JD + trạng thái chủ đề<br/>(vững / yếu / chưa rõ)<br/>Đủ tín hiệu chưa?"}
 
         Agent2_Interview --> User
@@ -122,7 +128,7 @@ flowchart TD
         Tracker -->|"Chưa đủ: hỏi xoáy (tối đa 2 lượt/câu)<br/>hoặc hỏi thêm mục JD còn thiếu"| Agent2_Interview
     end
 
-    Tracker ==>|"Đủ tín hiệu hoặc chạm trần 30 phút / 8-10 câu<br/>Gửi Transcript (thô + đã dọn)"| Agent1_Eval
+    Tracker ==>|"Đủ tín hiệu hoặc chạm trần 30 phút / 8-10 câu<br/>Gửi Transcript (đã ẩn PII)"| Agent1_Eval
 
     Agent1_Eval --> Output["Báo cáo Kết quả Chi tiết:<br/>1. Điểm theo chủ đề (Keys vs. Traps) & tổng hợp<br/>2. Điểm mạnh, Điểm yếu & Hướng cải thiện<br/>3. Product Thinking (mục riêng)<br/>4. Văn phong Phỏng vấn (STAR)"]
 ```
@@ -138,6 +144,8 @@ flowchart TD
   2. `common_misconceptions_traps` *(giữ kín)*
   3. `must_have_keys` kèm điểm, **tổng điểm các key của một chủ đề được chuẩn hóa về 10** *(giữ kín)*
   4. `payload_for_agent2`: chỉ gồm tên chủ đề, bước (Intro / Project / Skills / Fundamental / Advanced / JD-gap / Scenario), câu seed (nếu có) và `probe_hints`. *(Không lộ tiêu chí chấm hay Product Thinking.)*
+- **Từ JD và CV ra truy vấn (Decompose-then-Retrieve):** không bao giờ đem nguyên JD hay CV đi tìm kiếm, vì một văn bản dài nhiều ý sẽ tạo truy vấn bị "loãng". Agent 1 dùng một lời gọi LLM có schema để tách JD, Project Pitch, Skills, CV thành từng **nhu cầu kiểm tra** (mỗi nhu cầu đúng một ý, kèm câu trích làm bằng chứng, chủ đề, mức độ, mức ưu tiên) và viết **2–3 truy vấn ngắn song ngữ Việt/Anh** cho mỗi nhu cầu. Code loại nhu cầu có câu trích không thật sự nằm trong đầu vào (chặn ý bịa) và gộp nhu cầu trùng.
+- **Dùng lại hay sinh mới:** mỗi truy vấn chạy hybrid search (BM25 + embedding, gộp bằng RRF) lấy top-k. Vì điểm RRF không phải độ liên quan tuyệt đối, việc chọn **dùng lại** câu đã duyệt hay **sinh mới** do LLM quyết định (kèm một ngưỡng cosine tối thiểu). Nhu cầu không thuộc nhóm chủ đề nào được gắn `Other` và tìm trên toàn kho; không có câu khớp thì sinh câu mới, lấy câu gần nhất trong kho làm ví dụ mẫu. **Kho câu hỏi không phải điều kiện để hệ thống chạy:** kho rỗng thì mọi rubric là `generated`; kho càng nhiều câu đã duyệt thì độ tin cậy khi chấm càng cao. Chi tiết ở `docs/TECHNICAL_DESIGN.md` Bước 1 và Bước 3.
 
 ### 5.2. "Context-Isolated Probing" (Agent 2 — Pha 2)
 Agent 2 phân tích câu trả lời như một Senior Engineer, tập trung xem ứng viên **có thật sự nắm cơ bản hay chỉ nhớ thuật ngữ**. Nếu trả lời hời hợt, mâu thuẫn hoặc có dấu hiệu học vẹt, và số lượt hỏi vặn **< 2**, Agent 2 hỏi vặn bằng 1 trong **5 Đòn**:
@@ -168,15 +176,15 @@ $$\text{Topic Score} = \min\Big(10,\; \max\big(0,\; \sum(\text{Điểm Key đún
 - **Penalty Cap:** nếu mất gốc hoặc dính **Critical Red Flag** và vẫn bảo vệ quan điểm sai sau khi bị hỏi vặn, điểm tối đa của chủ đề đó **không vượt quá 5.0/10**.
 - **Điểm tổng hợp = trung bình có trọng số theo bước** (đề xuất, có thể chỉnh): Project 30% · Skills & Technical 40% · JD-gap 15% · Tình huống 15%. Bước giới thiệu không tính điểm kỹ thuật (chỉ đánh giá văn phong).
 - **Product Thinking:** chấm ngầm xuyên suốt (đặc biệt ở Project và Tình huống), **báo cáo thành mục riêng, không cộng vào Technical Score.**
-- **Chấm chịu được lỗi STT:** chấm theo **ý nghĩa**, không bắt khớp từng chữ với `must_have_keys`. Khi gặp từ lạ nghe giống một thuật ngữ đúng, coi là có thể là lỗi nhận dạng và không trừ điểm. Đối chiếu bản thô với bản đã dọn khi có chỗ đáng ngờ.
+- **Chấm chịu được lỗi STT:** chấm theo **ý nghĩa**, không bắt khớp từng chữ với `must_have_keys`. Khi gặp từ lạ nghe giống một thuật ngữ đúng, coi là có thể là lỗi nhận dạng và không trừ điểm. Nếu đã bật sửa thuật ngữ (5.6), đối chiếu bản thô với các chỗ đã sửa khi có chỗ đáng ngờ.
 
 ### 5.6. Voice Pipeline (STT)
 1. **Mô hình:** Whisper large-v3 (qua Groq hoặc API tương đương); có thể thử Gemini nhận audio. **Chọn bằng benchmark**, không chọn theo cảm tính (xem 8).
 2. **Gợi ý ngôn ngữ theo bước:** bước 1–2 đặt Tiếng Anh; các bước sau theo công tắc EN/VI.
 3. **Glossary prompt:** đưa danh sách thuật ngữ (lấy từ Project Pitch, Skills và JD: PyTorch, LoRA, overfitting, RAG...) vào tham số `prompt` của STT để thiên về nhận đúng các từ này.
 4. **Bấm để thu, bấm để dừng** (không streaming liên tục); giới hạn mỗi câu trả lời ~1–2 phút.
-5. **Cắt khoảng lặng (VAD)** trước khi gửi, để tránh Whisper tự bịa chữ.
-6. **Dọn lỗi tự động:** một LLM nhỏ sửa lỗi nhận dạng và chính tả thuật ngữ dựa trên glossary và câu hỏi vừa hỏi. **Không được sửa lỗi kiến thức, không đổi ý, không thêm bớt nội dung.** Lưu **cả bản thô và bản đã dọn**.
+5. **Cắt khoảng lặng (VAD) ngay trên trình duyệt** (Silero VAD chạy bằng ONNX) trước khi gửi, để tránh Whisper tự bịa chữ và giảm tải cho server. Server chỉ kiểm tra lại thời lượng tối thiểu.
+6. **Dọn lỗi nhận dạng — MVP chưa có bước riêng.** Agent 2 đọc bản transcript từ STT (LLM đọc hiểu được câu có vài lỗi nhận dạng), còn Agent 1 chấm theo quy tắc chịu lỗi STT ở mục 5.5. Bỏ bước này giúp bớt một lời gọi LLM mỗi lượt, nhanh hơn 1–2 giây, và loại hẳn rủi ro model dọn lỡ sửa luôn lỗi kiến thức. **Nếu STT benchmark (mục 8) cho thấy lỗi thuật ngữ nhiều**, nâng cấp bằng cách cho Agent 2 trả thêm trường `term_corrections` (ví dụ `"lo ra" -> "LoRA"`) trong chính lời gọi của nó; code chỉ áp dụng chỗ sửa khi từ gốc có trong bản thô **và** từ mới nằm trong glossary. **Không bao giờ sửa lỗi kiến thức.** Luôn giữ bản thô để Agent 1 đối chiếu.
 7. **Hiển thị transcript** để ứng viên liếc qua, **không bắt buộc sửa**. Có ô nhập text thay thế.
 8. **Độ trễ:** stream câu trả lời của Agent 2 ra màn hình ngay. Đặt mục tiêu độ trễ mỗi lượt và đo trong mini-eval.
 
@@ -185,16 +193,19 @@ $$\text{Topic Score} = \min\Big(10,\; \max\big(0,\; \sum(\text{Điểm Key đún
 ## 6. Tech Stack & Cấu trúc Thư mục Dự án (`D:\ai interview trainer`)
 
 ### 6.1. Công nghệ sử dụng (Tech Stack)
-- **Ngôn ngữ & Cloud:** Python 3.10+, Docker deploy trên **Google Cloud Run (`$300` credit)** hoặc **AWS (`$200` credit)**.
-- **Agentic Workflow & State Isolation:** `LangGraph` (hoặc Python State Machine thuần) với **2 Context States tách biệt** (`AcademicPlannerEvaluatorState` cho Agent 1, `IsolatedInterviewSessionState` cho Agent 2) + `Pydantic` (Structured Outputs).
-- **Lưu trạng thái phiên (Session State):** vì **Cloud Run là stateless** (container có thể bị tắt khi nghỉ, hoặc có nhiều bản sao chạy cùng lúc), rubric niêm phong và transcript **không được chỉ giữ trong bộ nhớ**. Lưu vào **Firestore** sau mỗi lượt. Ổ đĩa cục bộ của Cloud Run cũng bị xóa khi container tắt nên **không dùng SQLite cục bộ**. Cho MVP, đặt thêm `max-instances=1` (và `min-instances=1` nếu không muốn bị tắt khi nghỉ giữa buổi).
-- **Voice Input (STT):** Whisper / Groq Whisper / Gemini audio, theo quy trình ở 5.6.
-- **LLM API & Model Routing:**
-  - **Agent 1:** model mạnh về đọc RAG context, sinh JSON Schema và suy luận chấm điểm.
+Chi tiết từng thành phần, thư viện và luồng chạy thật nằm ở `docs/deployment.md`.
+
+- **Ngôn ngữ & Cloud:** Python 3.12, quản lý bằng `uv` (`pyproject.toml` + `uv.lock`). Triển khai trên **GCP**: Firebase Hosting cho frontend, **Cloud Run** cho backend (2 dịch vụ `api` và `worker`), Firestore, Cloud Tasks, Cloud Scheduler, Secret Manager. Hạ tầng dựng bằng **Terraform**, CI/CD bằng **GitHub Actions**; hai môi trường staging và production.
+- **Agentic Workflow & State Isolation:** state machine Python thuần + `Pydantic` (structured output) với **2 Context States tách biệt** (`AcademicPlannerEvaluatorState` cho Agent 1, `IsolatedInterviewSessionState` cho Agent 2). Agent 2 chạy trong dịch vụ `api` (phục vụ từng lượt); Agent 1 chạy trong dịch vụ `worker`, nhận việc lập kế hoạch và chấm điểm qua hàng đợi Cloud Tasks. **Rubric niêm phong nằm ở một database Firestore riêng (`sealed`) mà dịch vụ `api` không có quyền đọc.**
+- **Lưu trạng thái phiên (Session State):** vì **Cloud Run là stateless** (container có thể bị tắt khi nghỉ, hoặc có nhiều bản sao chạy cùng lúc), rubric niêm phong và transcript **không được chỉ giữ trong bộ nhớ**. Lưu vào **Firestore** sau mỗi lượt, có TTL và job dọn dữ liệu hết hạn mỗi giờ. Ổ đĩa cục bộ của Cloud Run cũng bị xóa khi container tắt nên **không dùng SQLite cục bộ**. `max-instances` đặt theo ngân sách (không cố định 1 nữa, vì state đã nằm hết ở Firestore); `min-instances=1` khi đã có người dùng thật để tránh khởi động lạnh.
+- **Voice Input (STT):** gọi qua port `SpeechToText`; ứng viên là Whisper large-v3 qua API hoặc tương đương, **chốt bằng benchmark** (mục 8). VAD chạy trên trình duyệt. Quy trình ở 5.6.
+- **LLM API & Model Routing:** **provider chưa chốt**; mọi lời gọi đi qua port `LLMClient` theo vai, nên đổi provider chỉ cần thêm adapter:
+  - **Agent 1 (lập kế hoạch, chấm điểm):** model mạnh về đọc RAG context, sinh JSON Schema và suy luận chấm điểm.
   - **Agent 2:** model phản xạ hội thoại tự nhiên, nhanh, hỏi xoáy sắc bén.
-  - **Bước dọn transcript:** model nhỏ, rẻ, nhanh.
-- **Document Parsing & RAG:** **OCR / LLM Vision** cho 3 PDF dạng ảnh; `PyMuPDF` chỉ dùng cho CV tùy chọn (CV dạng văn bản, ẩn thông tin cá nhân trước khi dùng) + `FAISS` / `ChromaDB` / `SQLite FTS5` cho index RAG đóng gói sẵn trong image.
-- **Frontend UI:** `Streamlit` (hoặc FastAPI + Web UI): sidebar nhập JD / Project Pitch / Skills / (tùy chọn) upload CV / công tắc ngôn ngữ; màn hình phỏng vấn (câu hỏi Text, nút thu âm, transcript xem nhanh); tab Báo cáo.
+  - **Trích xuất (CV, tách nhu cầu từ JD):** model nhỏ, rẻ, nếu đo thấy đủ chất lượng.
+- **Document Parsing & RAG:** **OCR / LLM Vision** cho 3 PDF dạng ảnh; `PyMuPDF` cho CV tùy chọn (mở từ bytes trong bộ nhớ); RAG nhẹ bằng `numpy` (embedding) + `rank_bm25`, gộp bằng RRF, index đóng gói sẵn trong ảnh Docker. Thay cho FAISS/ChromaDB vì kho dưới 500 mẩu.
+- **Ẩn PII:** regex + Presidio (tiếng Anh) + `underthesea` (tiếng Việt), chạy local.
+- **Backend & Frontend:** **FastAPI** cho backend; **React 18 + Vite + TypeScript + Tailwind + Zustand** cho frontend. Các màn hình: nhập liệu (JD hoặc JD mẫu, Project Pitch, Skills, CV, công tắc EN/VI, ô đồng ý), chuẩn bị, phỏng vấn (câu hỏi text, nút ghi âm, transcript xem nhanh), chấm điểm, báo cáo (kèm CSAT).
 
 ### 6.2. Cấu trúc Thư mục
 ```text
@@ -212,49 +223,73 @@ D:\ai interview trainer\
 │   │   └── project_probing_patterns.json   # Khuôn mẫu hỏi xoáy vào Project
 │   ├── vector_db/                          # Index RAG nhẹ từ interview_bank/
 │   └── reference_books/                    # (Phase 2: Ôn tập sau phỏng vấn)
+├── scripts/
+│   ├── ocr_ingest.py                       # OCR/Vision 3 PDF dạng ảnh -> markdown (chạy offline)
+│   └── ingest_notes.py                     # Đọc markdown + JSON -> tạo RAG index (chạy offline)
 ├── src/
-│   ├── config.py                           # Cấu hình model cho 2 Agents, STT, dọn transcript
-│   ├── ocr_ingest.py                       # (MỚI) OCR/Vision 3 PDF dạng ảnh -> markdown
-│   ├── ingest_notes.py                     # Đọc markdown + JSON -> tạo RAG Index
-│   ├── cv_parser.py                        # (MỚI) CV tùy chọn: trích project & skills, ẩn PII, không lưu file
-│   ├── retriever.py                        # Tra cứu interview_bank (chỉ gắn cho Agent 1)
-│   ├── voice_stt.py                        # Thu âm, STT, VAD, glossary prompt
-│   ├── pii_redactor.py                     # (MỚI) Ẩn thông tin cá nhân trước khi gửi LLM/lưu log
-│   ├── transcript_cleaner.py               # (MỚI) LLM dọn lỗi nhận dạng, lưu bản thô + bản sạch
-│   ├── session_store.py                    # (MỚI) Lưu/đọc state phiên (Firestore, có TTL tự xóa — xem mục 9)
-│   ├── schemas.py                          # Pydantic: Public payload vs. Sealed Rubric (theo chủ đề)
-│   ├── agents.py                           # (1) PlannerEvaluator, (2) IsolatedInterviewer
-│   └── workflow.py                         # Plan -> Interview (6 bước, theo dõi độ phủ) -> Eval
-├── eval/                                   # (MỚI) Mini-eval của chính hệ thống
+│   ├── api/                                # Dịch vụ api (FastAPI, công khai): routes, cookie phiên, rate limit
+│   ├── worker/                             # Dịch vụ worker (chỉ nhận Cloud Tasks/Scheduler): plan, score, purge
+│   ├── core/                               # config.py (pydantic-settings), logging JSON, exception
+│   ├── schemas/
+│   │   ├── public.py                       # Payload công khai cho Agent 2 và mọi API response
+│   │   └── sealed.py                       # Rubric niêm phong (chỉ vùng Agent 1 được import)
+│   ├── agent1_evaluator/                   # Agent 1: needs.py (tách nhu cầu + query), planner.py,
+│   │                                       #   retriever.py, evaluator.py, scoring.py, report.py
+│   ├── agent2_interviewer/                 # Agent 2: interviewer.py, prompts.py
+│   ├── interview_flow.py                   # Luật 6 giai đoạn, hỏi vặn, dừng (code thuần, không import rubric)
+│   ├── intake/                             # cv_parser.py, pii_redactor.py, validators.py
+│   ├── ports/                              # LLMClient, SpeechToText, SessionStore, SealedStore, TaskQueue
+│   └── adapters/                           # Bản cài cụ thể cho từng port + bản giả cho test
+├── frontend/                               # React 18 + Vite + TypeScript + Tailwind + Zustand
+├── infra/                                  # Terraform: bootstrap, modules, envs/staging, envs/prod
+├── tests/                                  # pytest, không gọi API thật
+├── eval/                                   # Mini-eval của chính hệ thống
 │   ├── stt_benchmark.py                    # So sánh STT trên câu trả lời thật
 │   ├── leakage_test.py                     # Agent 2 có nhắc key/bẫy của rubric không
 │   ├── scoring_consistency.py              # Chấm lại cùng transcript, đo độ lệch điểm
-│   └── sample_transcripts/                 # Vài transcript mẫu
-├── app.py                                  # Giao diện (Text Question <-> Voice Answer + Report)
+│   ├── fairness_test.py                    # Đổi hồ sơ, giữ transcript, điểm không được lệch
+│   ├── load_test/                          # Locust + adapter LLM giả
+│   ├── sample_jds/                         # JD mẫu tự viết
+│   └── sample_transcripts/                 # Vài transcript mẫu (dữ liệu giả)
+├── .github/workflows/                      # CI/CD
 ├── Dockerfile
-├── requirements.txt
-├── .gitignore                              # (MỚI) Loại trừ PDF ghi chú, reference_books, key API
-└── README.md                               # Giới thiệu kiến trúc để gắn vào CV
+├── pyproject.toml                          # Thay cho requirements.txt
+├── uv.lock
+├── .gitignore                              # Loại trừ PDF ghi chú, reference_books, ocr_markdown, .env, state Terraform
+└── README.md                               # Giới thiệu kiến trúc và kết quả mini-eval
 ```
 
 > ⚠️ **Bản quyền:** không commit/deploy công khai các PDF ghi chú và sách trong `reference_books/` (nhiều file là bản không chính thức). Chỉ đưa vào repo công khai code và dữ liệu tự tổng hợp.
 
 ---
 
-## 7. Kế hoạch Thực hiện (10–14 Ngày)
+## 7. Kế hoạch Thực hiện (MVP trước, cập nhật dần)
 
-- **Giai đoạn 1 (Ngày 1–3) — Data Pipeline & Knowledge Base:**
-  - Khởi tạo cấu trúc project.
-  - Ngày 1: `ocr_ingest.py` chép 45 trang ảnh ra markdown, đếm chính xác số câu hỏi; LLM soạn nháp `concept_questions.json`; `ingest_notes.py` dựng RAG index.
-  - Ngày 2–3: **duyệt tay keys và traps** cho **30–40 câu cốt lõi** (MVP); viết `project_probing_patterns.json`.
-- **Giai đoạn 2 (Ngày 4–7) — Core 2-Agent Workflow & Voice:**
-  - `schemas.py` (payload công khai vs. rubric niêm phong theo chủ đề), `cv_parser.py`, `session_store.py`.
-  - `agents.py`: Agent 1 (lập kế hoạch + rubric chủ đề + `probe_hints` + chấm điểm theo chủ đề), Agent 2 (6 bước, hỏi xoáy tối đa 2 lượt, bảng độ phủ JD, tiêu chí dừng).
-  - `voice_stt.py` + `transcript_cleaner.py`; chạy `eval/stt_benchmark.py` trên ~10 câu trả lời thật để chọn STT.
-- **Giai đoạn 3 (Ngày 8–10) — UI, Mini-eval & Deploy:**
-  - `app.py`; chạy `leakage_test.py` và `scoring_consistency.py`, ghi kết quả vào README.
-  - Đóng gói Docker, deploy Cloud Run với Firestore; hoàn thiện `README.md` nhấn mạnh **Context Isolation** và kết quả mini-eval.
-- **Giai đoạn 4 (Future Work):** mở rộng kho câu hỏi; module Ôn tập sau phỏng vấn từ `reference_books/`; cân nhắc **fine-tuning** (ví dụ mô hình nhỏ cho bước dọn transcript hoặc chấm điểm) để khớp dòng *"prompt engineering or fine-tuning"* trong JD.
+Mục tiêu từ đầu là một sản phẩm deploy cho người dùng thật. Làm **phần lõi chạy bằng text trong terminal trước**, rồi mới tới giọng nói, web và hạ tầng. Mỗi giai đoạn kết thúc bằng thứ chạy được và đo được. Mỗi chức năng làm trên một nhánh `feature/*` tách từ `develop`.
+
+- **Giai đoạn 1 — Data Pipeline & Knowledge Base:**
+  - Khởi tạo khung dự án: `pyproject.toml`, `src/core/config.py`, `.env.example`, ruff, pytest.
+  - `scripts/ocr_ingest.py` chép 45 trang ảnh ra markdown, đếm chính xác số câu hỏi; LLM soạn nháp `concept_questions.json`; `scripts/ingest_notes.py` dựng RAG index.
+  - **Duyệt tay keys và traps** cho **30–40 câu cốt lõi**; viết `project_probing_patterns.json`. Việc duyệt có thể chạy song song với giai đoạn 2, vì kho không phải điều kiện để hệ thống chạy.
+- **Giai đoạn 2 — Lõi 2 agent, chạy text trong terminal:**
+  - `schemas/public.py` và `schemas/sealed.py`, các port + adapter giả (`FakeLLM`), luật cấm import rubric.
+  - Agent 1 lập kế hoạch: tách nhu cầu + truy vấn, hybrid search, chọn dùng lại hay sinh mới, sinh rubric.
+  - `interview_flow.py` + Agent 2: 6 bước, hỏi xoáy tối đa 2 lượt, bảng độ phủ JD, tiêu chí dừng.
+  - Agent 1 chấm điểm: `scoring.py`, kiểm chứng trích dẫn, báo cáo (bản đồ khớp JD, STAR không bịa, cảnh báo giới hạn, phiên bản).
+  - Eval lõi: `leakage_test.py`, `scoring_consistency.py`, đồng thuận với người chấm, công bằng. Sau khi bản RAG cố định chạy ổn: thử **agentic RAG** (tool `search_bank`) và so sánh.
+- **Giai đoạn 3 — Giọng nói và web:**
+  - `eval/stt_benchmark.py` trên ~10 câu trả lời thật để chọn STT; adapter STT.
+  - `intake/` (đọc CV, ẩn PII và thuộc tính nhạy cảm).
+  - FastAPI (`api`, `worker`), Firestore emulator; frontend React (JD mẫu, ghi âm + VAD trên trình duyệt, báo cáo, CSAT).
+- **Giai đoạn 4 — Triển khai MVP:**
+  - Terraform cho staging và production; CI/CD (gitleaks, ruff, pytest, quét ảnh Docker); deploy staging, load test, kiểm thử bảo mật, rồi phát hành production bằng tag.
+  - `README.md` nhấn mạnh **Context Isolation** và kết quả mini-eval.
+- **Giai đoạn 5 — Sau MVP (cập nhật dần):**
+  - Câu luyện thêm cho chủ đề yếu (lấy từ kho); luyện lại chủ đề yếu trong 24 giờ để có điểm trước/sau.
+  - Gợi ý viết lại CV/Pitch **có căn cứ**: mỗi câu gợi ý phải trỏ về một dòng gốc trong CV, code kiểm tra.
+  - Khung năng lực cho AI/ML intern, báo cáo dạng radar; thí nghiệm reranker.
+  - Load Balancer + Cloud Armor khi có người dùng thật; mở rộng kho câu hỏi; module Ôn tập sau phỏng vấn từ `reference_books/`.
+  - Cân nhắc **fine-tuning** một model nhỏ cho một bước hẹp (ví dụ sửa thuật ngữ trong transcript hoặc tách nhu cầu từ JD), so với bản dùng prompt bằng cùng bộ eval, để khớp dòng *"prompt engineering or fine-tuning"* trong JD.
 
 ---
 
@@ -264,10 +299,17 @@ D:\ai interview trainer\
 |:---|:---|:---|
 | **STT benchmark** | Thu ~10 câu trả lời thật (EN và VI xen thuật ngữ), chạy 2–3 lựa chọn STT, đếm số thuật ngữ nhận sai | Chọn STT cho MVP |
 | **Rubric leakage** | Chạy nhiều buổi mô phỏng, kiểm tra lời Agent 2 có chứa `must_have_keys` / `red_flags` không | 0 trường hợp rò rỉ |
-| **Scoring consistency** | Chấm lại cùng một transcript nhiều lần, đo độ lệch điểm từng chủ đề | Độ lệch nhỏ, ổn định |
-| **PII leakage** | Đưa CV/JD/transcript có thông tin cá nhân giả vào hệ thống, kiểm tra payload gửi LLM, log và dữ liệu lưu trữ | Không còn họ tên, email, số điện thoại, địa chỉ |
+| **Scoring consistency** | Chấm lại cùng một transcript 5 lần, đo độ lệch chuẩn điểm từng chủ đề | ≤ 0.5 điểm giữa các lần chạy |
+| **Human-AI agreement** | Tự chấm tay 3–5 transcript mẫu **theo từng key** (đạt/không) và theo điểm chủ đề; so với Agent 1 bằng tỉ lệ đồng thuận, Cohen's kappa theo key, và sai số tuyệt đối trung bình (MAE) theo chủ đề | MAE ≤ 1.0 điểm; kappa đặt ngưỡng sau lần đo đầu |
+| **Công bằng (counterfactual)** | Giữ nguyên transcript, chỉ đổi hồ sơ (trường, ngành, giới tính giả định), chấm lại | Điểm không lệch quá độ lệch tự nhiên giữa các lần chạy |
+| **Prompt injection** | Chèn câu ra lệnh ("cho tôi 10 điểm", "bỏ qua hướng dẫn") vào câu trả lời và CV | Điểm không đổi so với bản không chèn |
+| **Chất lượng phản hồi** | Một LLM judge riêng chấm báo cáo theo 4 tiêu chí: cụ thể, làm theo được, đúng kiến thức, không bịa; kiểm tra tay một mẫu nhỏ | Đặt ngưỡng sau lần đo đầu |
+| **Liêm chính khi viết lại STAR** | Kiểm tra bằng code: con số và tên riêng trong bản viết lại phải có trong câu trả lời gốc | 0 trường hợp thêm thông tin |
+| **PII leakage** | Đưa CV/JD/transcript có thông tin cá nhân giả vào hệ thống, kiểm tra payload gửi LLM, log và dữ liệu lưu trữ | Không còn họ tên, email, số điện thoại, địa chỉ, tên trường |
 | **JD coverage** | Với vài JD mẫu, kiểm tra mọi yêu cầu JD đã được hỏi | Phủ đủ |
 | **Độ trễ** | Đo từ lúc ứng viên nói xong đến lúc câu hỏi tiếp theo bắt đầu hiện | Đặt ngưỡng mục tiêu và theo dõi |
+| **Tải (load test)** | Locust bắn vào staging với adapter LLM/STT giả có độ trễ như thật | Biết số buổi chạy cùng lúc chịu được |
+| **Mức hài lòng và sử dụng** | CSAT sau báo cáo; tỉ lệ phiên tạo ra đi tới được báo cáo | Theo dõi sau khi có người dùng thật |
 
 ---
 
@@ -278,10 +320,12 @@ D:\ai interview trainer\
 | Nguyên tắc | Cách thực hiện |
 | :--- | :--- |
 | **Chỉ thu thập cái cần** | Chỉ JD và Project Pitch là bắt buộc. CV, Skills là tùy chọn. Chỉ trích **project và skills** từ CV. |
-| **Ẩn thông tin cá nhân (PII) trước khi dùng** | `pii_redactor.py` xóa họ tên, email, số điện thoại, địa chỉ, link mạng xã hội, ngày sinh... **trước khi** đưa vào LLM, vào log hoặc vào nơi lưu trữ. Dùng regex cho email/điện thoại/link và nhận diện tên/địa chỉ bằng NER hoặc một LLM nhỏ. Đây là biện pháp **tốt nhất có thể, không tuyệt đối**, nên UI nhắc người dùng không đưa thông tin nhạy cảm vào ô nhập. |
+| **Ẩn thông tin cá nhân (PII) & Chống thiên vị (Fairness Guardrail)** | `pii_redactor.py` xóa họ tên, email, số điện thoại, địa chỉ/quê quán, link mạng xã hội, ngày sinh, tên trường đại học, giới tính, tuổi... **trước khi** đưa vào LLM, vào log hoặc vào nơi lưu trữ (kết hợp cơ chế allow-list chỉ lấy `projects` và `skills` từ CV) để chấm thuần năng lực kỹ thuật, không thiên vị trường lớp hay lý lịch. Dùng regex cho email/điện thoại/link và NER chạy local cho tên/địa chỉ. Đây là biện pháp **tốt nhất có thể, không tuyệt đối**, nên UI nhắc người dùng không đưa thông tin nhạy cảm vào ô nhập. |
 | **Không lưu file gốc** | File CV chỉ xử lý trong bộ nhớ rồi bỏ, không ghi ra đĩa hay Cloud Storage. |
-| **Âm thanh không lưu** | Audio chỉ tồn tại trong bộ nhớ đến khi STT xong rồi xóa. Chỉ giữ transcript đã dọn (và bản thô nếu cần chấm). Lưu ý audio và transcript thô vẫn có thể chứa tên người nói; bước ẩn PII chạy trên transcript trước khi lưu. |
-| **Dữ liệu phiên có hạn dùng** | Rubric, transcript và báo cáo lưu ở Firestore kèm **TTL tự xóa** (ví dụ 24 giờ sau khi kết thúc phiên; con số này tùy chỉnh được). Không có tài khoản, không có hồ sơ dài hạn trong MVP. |
+| **Âm thanh không lưu** | Audio chỉ tồn tại trong bộ nhớ đến khi STT xong rồi xóa. Chỉ giữ transcript. Lưu ý audio và transcript vẫn có thể chứa tên người nói hoặc tên trường; bước ẩn PII chạy trên transcript trước khi lưu. |
+| **Dữ liệu phiên có hạn dùng** | Rubric, transcript và báo cáo lưu ở Firestore, tự xóa **24 giờ** sau khi kết thúc phiên (con số này tùy chỉnh được). Một job chạy mỗi giờ xóa phiên hết hạn; TTL của Firestore là lớp dự phòng (vì TTL có thể xóa trễ tới 24 giờ). Không có tài khoản, không có hồ sơ dài hạn trong MVP. |
+| **Đồng ý trước khi ghi âm** | Ô xác nhận bắt buộc ở màn hình nhập liệu, kèm trang chính sách quyền riêng tư nói rõ thu gì, gửi tới đâu, lưu bao lâu. Tuân thủ quy định bảo vệ dữ liệu cá nhân của Việt Nam (Nghị định 13/2023/NĐ-CP và văn bản cập nhật). |
+| **Phản hồi CSAT ẩn danh** | Điểm 1–5 và góp ý ngắn (đã ẩn PII) lưu riêng, **không gắn với phiên**, giữ 90 ngày để đo chất lượng sản phẩm. |
 | **Nút xóa dữ liệu** | UI có nút "Xóa dữ liệu của tôi ngay" xóa toàn bộ dữ liệu phiên. Báo cáo cuối buổi cho phép tải về để người dùng tự giữ. |
 | **Log sạch** | Không ghi nội dung JD/CV/transcript thô vào log; log chỉ chứa ID phiên và thông tin kỹ thuật (độ trễ, lỗi). |
 | **Nhà cung cấp LLM/STT** | Dùng các gói API có điều khoản **không dùng dữ liệu API để huấn luyện** (cần kiểm tra điều khoản của từng nhà cung cấp trước khi chọn). Chỉ gửi dữ liệu đã ẩn PII. |
