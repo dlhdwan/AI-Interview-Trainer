@@ -68,11 +68,12 @@
 
 Hệ thống dùng bộ tài liệu phỏng vấn thực chiến làm **Nguồn Tri Thức RAG trung tâm**. Hệ thống **vừa lấy trực tiếp câu hỏi có sẵn**, **vừa dùng tri thức và phong cách đặt bẫy của bộ đề làm Few-Shot** để sinh thêm câu hỏi mới.
 
-- **3 File PDF Note Phỏng Vấn Gốc** (và thư mục `source_notes_and_images/`):
+- **4 File PDF Note Phỏng Vấn Gốc** (và thư mục `source_notes_and_images/`):
   1. `AI_Engineer_Interview_Notes.pdf` (17 trang): LLM Fundamentals, Prompt Engineering, RAG, AI Agents, Fine-tuning vs. RAG, Evaluation & Production, AI System Design.
   2. `Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf` (15 trang): 50 câu nền tảng ML/DL.
   3. `Top_26_Cau_Hoi_Phong_Van_Xin_Viec.pdf` (13 trang): 26 câu giới thiệu bản thân, hành vi/tình huống.
-- ⚠️ **Lưu ý quan trọng:** cả 3 PDF **chỉ chứa ảnh, không có lớp văn bản** (đã kiểm tra: 0 ký tự trích được). Không thể đọc bằng PyMuPDF trực tiếp. Cần bước **OCR / LLM Vision** để chép từng trang ra markdown trước khi làm bất cứ việc gì khác.
+  4. `RAG-Architectures-for-AI-Engineers.pdf` (41 trang): 8 kiến trúc RAG (Naive, Multimodal, HyDE, Corrective, Graph, Hybrid, Adaptive, Agentic), mỗi chương có Interview Anchor, Core Pipeline, câu hỏi–đáp và cheatsheet. **Có lớp văn bản**, trích bằng PyMuPDF; nội dung bản quyền nên chỉ nằm trong index private, không commit.
+- ⚠️ **Lưu ý quan trọng:** 3 PDF đầu **chỉ chứa ảnh, không có lớp văn bản** (đã kiểm tra: 0 ký tự trích được). Không thể đọc bằng PyMuPDF trực tiếp. Cần bước **OCR / LLM Vision** để chép từng trang ra markdown trước khi làm bất cứ việc gì khác.
 - **Các file JSON & Index chuẩn hóa:**
   1. **`concept_questions.json`:** Đúc kết từ 3 PDF theo mảng (`ML_Fundamentals`, `DL_PyTorch`, `NLP_LLM`, `GenAI_RAG_Agents`, `Data_Pipeline`, `Behavioral`) và cấp độ (`fundamental` / `advanced`). Mỗi câu lưu: `question`, `difficulty_tier`, `topic`, `must_have_keys` (kèm điểm), `red_flags` (kèm mức phạt).
   2. **`project_probing_patterns.json`:** Khuôn mẫu hỏi xoáy vào project: Data & Leakage, Model & Baseline, Loss & Metric, Failure Case & Practicality.
@@ -203,7 +204,7 @@ Chi tiết từng thành phần, thư viện và luồng chạy thật nằm ở
   - **Agent 1 (lập kế hoạch, chấm điểm):** model mạnh về đọc RAG context, sinh JSON Schema và suy luận chấm điểm.
   - **Agent 2:** model phản xạ hội thoại tự nhiên, nhanh, hỏi xoáy sắc bén.
   - **Trích xuất (CV, tách nhu cầu từ JD):** model nhỏ, rẻ, nếu đo thấy đủ chất lượng.
-- **Document Parsing & RAG:** **OCR / LLM Vision** cho 3 PDF dạng ảnh; `PyMuPDF` cho CV tùy chọn (mở từ bytes trong bộ nhớ); RAG nhẹ bằng `numpy` (embedding) + `rank_bm25`, gộp bằng RRF, index đóng gói sẵn trong ảnh Docker. Thay cho FAISS/ChromaDB vì kho dưới 500 mẩu.
+- **Document Parsing & RAG:** **OCR / LLM Vision** cho 3 PDF dạng ảnh; `PyMuPDF` cho CV tùy chọn (mở từ bytes trong bộ nhớ) và cho PDF thứ 4 có lớp văn bản; embedding chạy local bằng `fastembed` (ONNX Runtime, mặc định `paraphrase-multilingual-mpnet-base-v2`); RAG nhẹ bằng `numpy` (embedding) + `rank_bm25`, gộp bằng RRF, index đóng gói sẵn trong ảnh Docker. Thay cho FAISS/ChromaDB vì kho dưới 500 mẩu.
 - **Ẩn PII:** regex + Presidio (tiếng Anh) + `underthesea` (tiếng Việt), chạy local.
 - **Backend & Frontend:** **FastAPI** cho backend; **React 18 + Vite + TypeScript + Tailwind + Zustand** cho frontend. Các màn hình: nhập liệu (JD hoặc JD mẫu, Project Pitch, Skills, CV, công tắc EN/VI, ô đồng ý), chuẩn bị, phỏng vấn (câu hỏi text, nút ghi âm, transcript xem nhanh), chấm điểm, báo cáo (kèm CSAT).
 
@@ -224,7 +225,8 @@ D:\ai interview trainer\
 │   ├── vector_db/                          # Index RAG nhẹ từ interview_bank/
 │   └── reference_books/                    # (Phase 2: Ôn tập sau phỏng vấn)
 ├── scripts/
-│   ├── ocr_ingest.py                       # OCR/Vision 3 PDF dạng ảnh -> markdown (chạy offline)
+│   ├── ocr_ingest.py                       # OCR/Vision 3 PDF dạng ảnh + trích PDF thứ 4 có lớp văn bản -> markdown, kiểm tra/đếm (offline)
+│   ├── validate_bank.py                    # Kiểm tra concept_questions.json + project_probing_patterns.json (offline)
 │   └── ingest_notes.py                     # Đọc markdown + JSON -> tạo RAG index (chạy offline)
 ├── src/
 │   ├── api/                                # Dịch vụ api (FastAPI, công khai): routes, cookie phiên, rate limit
@@ -238,7 +240,8 @@ D:\ai interview trainer\
 │   ├── agent2_interviewer/                 # Agent 2: interviewer.py, prompts.py
 │   ├── interview_flow.py                   # Luật 6 giai đoạn, hỏi vặn, dừng (code thuần, không import rubric)
 │   ├── intake/                             # cv_parser.py, pii_redactor.py, validators.py
-│   ├── ports/                              # LLMClient, SpeechToText, SessionStore, SealedStore, TaskQueue
+│   ├── knowledge/                          # Nguồn ghi chú công khai: sources.py, notes_markdown.py, pdf_text.py, tokenizer.py (không import rubric)
+│   ├── ports/                              # LLMClient, SpeechToText, EmbeddingClient, SessionStore, SealedStore, TaskQueue
 │   └── adapters/                           # Bản cài cụ thể cho từng port + bản giả cho test
 ├── frontend/                               # React 18 + Vite + TypeScript + Tailwind + Zustand
 ├── infra/                                  # Terraform: bootstrap, modules, envs/staging, envs/prod

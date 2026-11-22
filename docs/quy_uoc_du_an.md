@@ -4,13 +4,13 @@ Tài liệu dùng chung cho mọi công cụ AI (Claude Code, Antigravity...). T
 
 ## 1. Trạng thái dự án
 
-**Chưa có code ứng dụng.** `src/`, `frontend/`, `infra/`, `eval/`, `pyproject.toml`, `Dockerfile` và các file JSON ngân hàng câu hỏi mới chỉ nằm trong kế hoạch. Cấu trúc thư mục dự kiến ở mục 6.2 và thứ tự thực hiện ở mục 7 của `AI_Interview_Trainer_Blueprint.md`. Mục tiêu: sản phẩm deploy cho người dùng thật, ra MVP trước rồi cập nhật dần.
+**Đã có:** khung `src/core` (cấu hình, lỗi, log), schema kho câu hỏi (`src/schemas/`), pipeline dữ liệu (`src/knowledge/`, `scripts/ocr_ingest.py`, `scripts/validate_bank.py`, `scripts/ingest_notes.py`), cổng và adapter embedding (`src/ports/embedding.py`, `src/adapters/`), bộ kiểm tra và dựng index RAG (`src/agent1_evaluator/bank_validation.py`, `bank_index.py`). **Chưa có:** agent, API, frontend, `infra/`, `eval/`, `Dockerfile`. Cấu trúc thư mục dự kiến ở mục 6.2 và thứ tự thực hiện ở mục 7 của `AI_Interview_Trainer_Blueprint.md`. Mục tiêu: sản phẩm deploy cho người dùng thật, ra MVP trước rồi cập nhật dần.
 
 - `docs/archive/AI_Interview_Trainer_Blueprint_v1_backup.md` là bản cũ, chỉ để tham khảo. Chỉ sửa `AI_Interview_Trainer_Blueprint.md`.
 
 ## 2. Môi trường
 
-- Python 3.12, virtualenv tại `.venv/` (tạo bằng `uv`), hiện chưa cài package nào.
+- Python 3.12, virtualenv tại `.venv/` (tạo bằng `uv`); dependency khai báo trong `pyproject.toml` + `uv.lock` (gồm `pymupdf`, `fastembed`, `numpy`). Script chạy từ gốc repo bằng `uv run python -m scripts.<tên>`.
 - Windows: kích hoạt bằng `.venv\Scripts\activate` (PowerShell) hoặc `source .venv/Scripts/activate` (Git Bash).
 - Quản lý dependency bằng `pyproject.toml` + `uv.lock`: thêm package bằng `uv add <tên>` (dev: `uv add --dev <tên>`), đồng bộ bằng `uv sync`. Không dùng `requirements.txt`.
 - Các script trong `data/interview_bank/source_notes_and_images/` (tải ảnh, ghép PDF) cần `Pillow` và `reportlab`. Đây là công cụ thu thập dữ liệu dùng một lần, không thuộc ứng dụng.
@@ -41,7 +41,8 @@ Không cố định số câu. Dừng khi: mọi giai đoạn đã xong, mọi y
 
 ## 5. Ràng buộc dữ liệu
 
-- 3 file PDF trong `data/interview_bank/` **chỉ chứa ảnh, không có lớp văn bản** (PyMuPDF trích ra rỗng). Phải OCR / LLM Vision trước (`ocr_ingest.py` → `ocr_markdown/`). Ảnh gốc từng trang nằm trong `source_notes_and_images/images*/`.
+- 3 file PDF ghi chú trong `data/interview_bank/` **chỉ chứa ảnh, không có lớp văn bản** (PyMuPDF trích ra rỗng). Phải OCR / LLM Vision trước (`ocr_markdown/`, kiểm bằng `scripts/ocr_ingest.py check`). Ảnh gốc từng trang nằm trong `source_notes_and_images/images*/`.
+- **PDF thứ 4** `RAG-Architectures-for-AI-Engineers.pdf` (41 trang) **có lớp văn bản**, trích bằng PyMuPDF (`scripts/ocr_ingest.py extract-pdf`) ra `ocr_markdown/rag_architectures/`. PyMuPDF dùng giấy phép AGPL-3.0 (người dùng đã chấp nhận, xem `docs/deployment.md`).
 - Keys và traps trong `concept_questions.json` **phải do người duyệt**, bản nháp của LLM chưa phải bản cuối. Mục tiêu MVP: 30–40 câu chất lượng cao.
 - `data/reference_books/` chỉ dành cho Phase 2 (module ôn tập sau phỏng vấn), không đọc trong lúc phát triển MVP.
 - **Không commit** PDF ghi chú và `reference_books/` (bản quyền). Repo công khai chỉ chứa code và dữ liệu tự tổng hợp.
