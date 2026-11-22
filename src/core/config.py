@@ -41,9 +41,17 @@ class Settings(BaseSettings):
     stt_provider: str = "unconfigured"
     stt_api_key: SecretStr | None = None
 
-    embedding_provider: str = "unconfigured"
+    # Embedding chạy local bằng fastembed (ONNX); "fake" chỉ dành cho test/dev
+    embedding_provider: Literal["unconfigured", "fastembed", "fake"] = "fastembed"
     embedding_api_key: SecretStr | None = None
-    embedding_model: str = ""
+    embedding_model: str = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+    embedding_cache_dir: Path | None = None
+    embedding_batch_size: int = Field(default=32, ge=1, le=256)
+
+    # Cắt đoạn và lọc trùng khi dựng index RAG
+    rag_section_min_chars: int = Field(default=80, ge=0)
+    rag_section_max_chars: int = Field(default=1500, ge=200)
+    rag_dedup_ratio: float = Field(default=0.9, gt=0, le=1)
 
     # Luật bất biến của buổi phỏng vấn
     default_technical_language: Literal["vi", "en"] = "vi"
@@ -71,6 +79,7 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
+        hide_input_in_errors=True,  # không để lộ giá trị (khóa API) trong lỗi cấu hình
     )
 
     @model_validator(mode="after")
@@ -85,12 +94,38 @@ class Settings(BaseSettings):
 
         self.interview_bank_dir = _resolve_repo_path(self.interview_bank_dir)
         self.vector_db_dir = _resolve_repo_path(self.vector_db_dir)
+        if self.embedding_cache_dir is not None:
+            self.embedding_cache_dir = _resolve_repo_path(self.embedding_cache_dir)
 
+        if self.app_env == "production" and self.embedding_provider == "fake":
+            raise ValueError("embedding_provider='fake' không được dùng ở môi trường production.")
         if self.jd_min_chars > self.jd_max_chars:
             raise ValueError("jd_min_chars không được lớn hơn jd_max_chars.")
+        if self.rag_section_min_chars > self.rag_section_max_chars:
+            raise ValueError("rag_section_min_chars không được lớn hơn rag_section_max_chars.")
         if self.pitch_min_chars > self.pitch_max_chars:
             raise ValueError("pitch_min_chars không được lớn hơn pitch_max_chars.")
         return self
+
+    @property
+    def concept_questions_path(self) -> Path:
+        """Đường dẫn file ngân hàng câu hỏi khái niệm."""
+        return self.interview_bank_dir / "concept_questions.json"
+
+    @property
+    def probing_patterns_path(self) -> Path:
+        """Đường dẫn file khuôn mẫu hỏi xoáy dự án."""
+        return self.interview_bank_dir / "project_probing_patterns.json"
+
+    @property
+    def ocr_markdown_dir(self) -> Path:
+        """Thư mục markdown đã OCR/trích từ các nguồn ghi chú."""
+        return self.interview_bank_dir / "ocr_markdown"
+
+    @property
+    def source_images_dir(self) -> Path:
+        """Thư mục ảnh gốc từng trang của các nguồn ghi chú."""
+        return self.interview_bank_dir / "source_notes_and_images"
 
 
 @lru_cache(maxsize=1)
