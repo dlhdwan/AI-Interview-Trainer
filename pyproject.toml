@@ -5,8 +5,11 @@ description = "Hệ thống mô phỏng phỏng vấn AI/ML theo kiến trúc 2 
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "fastembed>=0.9.1",
+    "numpy>=2.5.5",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
+    "pymupdf>=2.1",
     "python-json-logger>=4.2.0",
 ]
 
@@ -20,7 +23,7 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-q"
+addopts = "-q -m 'not integration'"
 markers = [
     "integration: kiểm thử gọi API hoặc dịch vụ thật, bỏ qua trong CI mặc định",
 ]
@@ -34,7 +37,7 @@ src = ["src", "scripts", "tests", "eval"]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "TID"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["src"]
+known-first-party = ["src", "scripts"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
@@ -42,11 +45,16 @@ ban-relative-imports = "all"
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "src.schemas.sealed".msg = "Cấm import rubric niêm phong ngoài vùng Agent 1 (src/agent1_evaluator/, src/worker/, src/adapters/sealed_store.py)."
 "src.agent1_evaluator.retriever".msg = "Cấm import retriever ngoài vùng Agent 1 (src/agent1_evaluator/, src/worker/)."
+"src.agent1_evaluator".msg = "Cấm import vùng Agent 1 ngoài src/agent1_evaluator/, src/worker/ và script offline được miễn trừ."
 
 [tool.ruff.lint.per-file-ignores]
 "src/agent1_evaluator/**/*.py" = ["TID251"]
 "src/worker/**/*.py" = ["TID251"]
 "src/adapters/sealed_store.py" = ["TID251"]
+"scripts/validate_bank.py" = ["TID251"]
+"scripts/ingest_notes.py" = ["TID251"]
+"tests/test_bank_*.py" = ["TID251"]
+"tests/test_schemas_sealed.py" = ["TID251"]
 
 [tool.ruff.format]
 exclude = ["*.md"]

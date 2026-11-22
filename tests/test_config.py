@@ -88,3 +88,99 @@ def test_get_settings_caches_and_clears(monkeypatch: pytest.MonkeyPatch) -> None
         assert reloaded.app_env == "staging"
     finally:
         get_settings.cache_clear()
+
+
+def test_settings_embedding_and_rag_defaults() -> None:
+    """Cấu hình mặc định cho embedding local và tham số cắt đoạn RAG khớp thiết kế."""
+    settings = Settings(_env_file=None)
+
+    assert settings.embedding_provider == "fastembed"
+    assert settings.embedding_model == "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+    assert settings.embedding_cache_dir is None
+    assert settings.embedding_batch_size == 32
+    assert settings.rag_section_min_chars == 80
+    assert settings.rag_section_max_chars == 1500
+    assert settings.rag_dedup_ratio == 0.9
+
+
+def test_settings_resolves_relative_embedding_cache_dir() -> None:
+    """Đường dẫn embedding_cache_dir tương đối được chuẩn hóa theo PROJECT_ROOT."""
+    settings = Settings(_env_file=None, embedding_cache_dir=Path("data/cache/fastembed"))
+
+    assert settings.embedding_cache_dir == PROJECT_ROOT / "data" / "cache" / "fastembed"
+
+
+def test_settings_derived_interview_bank_properties(tmp_path: Path) -> None:
+    """Các property dẫn xuất trỏ đúng tên file và thư mục con dưới interview_bank_dir."""
+    settings = Settings(_env_file=None, interview_bank_dir=tmp_path)
+
+    assert settings.concept_questions_path == tmp_path / "concept_questions.json"
+    assert settings.probing_patterns_path == tmp_path / "project_probing_patterns.json"
+    assert settings.ocr_markdown_dir == tmp_path / "ocr_markdown"
+    assert settings.source_images_dir == tmp_path / "source_notes_and_images"
+
+
+def test_settings_rejects_fake_embedding_in_production() -> None:
+    """Cấm dùng embedding_provider='fake' khi app_env='production'."""
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, app_env="production", embedding_provider="fake")
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"embedding_batch_size": 0},
+        {"embedding_batch_size": 257},
+        {"rag_section_min_chars": -1},
+        {"rag_section_max_chars": 100},
+        {"rag_dedup_ratio": 0.0},
+        {"rag_dedup_ratio": 1.1},
+    ],
+)
+def test_settings_rejects_invalid_embedding_and_rag_bounds(kwargs: dict[str, object]) -> None:
+    """Báo lỗi ValidationError khi tham số embedding hoặc RAG vượt ngưỡng cho phép."""
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **kwargs)
+
+
+def test_settings_rejects_inverted_rag_section_char_bounds() -> None:
+    """Mục 14: báo ValidationError khi rag_section_min_chars lớn hơn rag_section_max_chars."""
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, rag_section_min_chars=2000, rag_section_max_chars=500)
+
+    equal_bounds = Settings(_env_file=None, rag_section_min_chars=500, rag_section_max_chars=500)
+    assert equal_bounds.rag_section_min_chars == 500
+    assert equal_bounds.rag_section_max_chars == 500
+
+
+def test_settings_validation_error_hides_api_keys() -> None:
+    """ValidationError của Settings không để lộ khóa API giả trong thông điệp lỗi."""
+    fake_llm_key = "sk-FAKE-SECRET-123"
+    fake_emb_key = "emb-FAKE-SECRET-456"
+
+    with pytest.raises(ValidationError) as exc_info:
+        Settings(
+            _env_file=None,
+            llm_api_key=fake_llm_key,
+            embedding_api_key=fake_emb_key,
+            app_env="bogus",
+        )
+
+    error_text = str(exc_info.value)
+    assert fake_llm_key not in error_text
+    assert fake_emb_key not in error_text
+    assert "bogus" not in error_text
+
+    # Trường hợp lỗi từ model_validator cũng không để lộ giá trị bí mật
+    with pytest.raises(ValidationError) as model_exc_info:
+        Settings(
+            _env_file=None,
+            llm_api_key=fake_llm_key,
+            embedding_api_key=fake_emb_key,
+            app_env="production",
+            embedding_provider="fake",
+        )
+
+    model_error_text = str(model_exc_info.value)
+    assert fake_llm_key not in model_error_text
+    assert fake_emb_key not in model_error_text
