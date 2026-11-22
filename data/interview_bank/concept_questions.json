@@ -1,0 +1,2606 @@
+{
+  "schema_version": 1,
+  "questions": [
+    {
+      "id": "ml_fund_001",
+      "topic": "ML_Fundamentals",
+      "difficulty_tier": "fundamental",
+      "question": "Overfitting là gì? Làm sao nhận ra một mô hình đang overfit và có những cách nào để hạn chế?",
+      "core_technical_truth": "Overfitting là khi mô hình khớp cả nhiễu và chi tiết riêng của tập train nên lỗi trên train thấp nhưng lỗi trên dữ liệu chưa thấy cao. Nhận ra bằng khoảng cách lớn giữa lỗi train và lỗi validation; hạn chế bằng thêm dữ liệu hoặc augmentation, regularization, giảm độ phức tạp, early stopping, dropout.",
+      "must_have_keys": [
+        {
+          "key": "Định nghĩa: mô hình học cả nhiễu/chi tiết riêng của tập train nên generalize kém trên dữ liệu mới",
+          "points": 3
+        },
+        {
+          "key": "Dấu hiệu: lỗi train thấp nhưng lỗi trên tập validation/hold-out tách biệt cao, khoảng cách giữa hai bên lớn",
+          "points": 3
+        },
+        {
+          "key": "Nêu ít nhất hai cách hạn chế cụ thể: thêm dữ liệu/augmentation, regularization L1/L2, giảm độ phức tạp, early stopping, dropout",
+          "points": 2.5
+        },
+        {
+          "key": "Giải thích được vì sao mỗi cách nêu ra giúp giảm overfit (giảm độ phức tạp hiệu dụng hoặc tăng lượng dữ liệu đa dạng)",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng loss/lỗi trên tập train thấp là đủ chứng minh mô hình tốt, không cần xem dữ liệu chưa thấy",
+          "penalty": 3,
+          "critical": true
+        },
+        {
+          "trap": "Cho rằng thêm thật nhiều feature hoặc tăng độ phức tạp mô hình sẽ giúp giảm overfitting",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 7,
+        "question_label": "Q22"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "ml_fund_002",
+      "topic": "ML_Fundamentals",
+      "difficulty_tier": "fundamental",
+      "question": "Bias và variance khác nhau thế nào? Giải thích bias-variance tradeoff.",
+      "core_technical_truth": "Bias là lỗi do giả định quá đơn giản, gây underfitting: lỗi train và test đều cao. Variance là độ nhạy của mô hình với biến động của tập train, gây overfitting: lỗi train thấp, test cao. Tăng độ phức tạp thường giảm bias nhưng tăng variance; mục tiêu là tối thiểu tổng lỗi trên dữ liệu chưa thấy, trong đó luôn còn một phần nhiễu không giảm được.",
+      "must_have_keys": [
+        {
+          "key": "Bias cao: mô hình quá đơn giản, underfitting, lỗi train và lỗi test đều cao",
+          "points": 3
+        },
+        {
+          "key": "Variance cao: mô hình quá nhạy với dữ liệu train, overfitting, lỗi train thấp nhưng lỗi test cao",
+          "points": 3
+        },
+        {
+          "key": "Tradeoff: tăng độ phức tạp thường giảm bias nhưng tăng variance, chọn mức phức tạp cho tổng lỗi trên dữ liệu mới nhỏ nhất",
+          "points": 2.5
+        },
+        {
+          "key": "Có phần lỗi không giảm được (irreducible error, nhiễu trong dữ liệu) dù mô hình tốt đến đâu",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Nói ngược: bias cao gây overfitting, variance cao gây underfitting",
+          "penalty": 3,
+          "critical": true
+        },
+        {
+          "trap": "Cho rằng thêm dữ liệu train sẽ sửa được mô hình bị bias cao (thêm dữ liệu chủ yếu giúp giảm variance)",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 10,
+        "question_label": "Q33"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "ml_fund_003",
+      "topic": "ML_Fundamentals",
+      "difficulty_tier": "fundamental",
+      "question": "Confusion matrix là gì? Phân biệt precision và recall, và cho ví dụ khi nào nên ưu tiên mỗi metric.",
+      "core_technical_truth": "Confusion matrix đếm TP, FP, FN, TN khi so nhãn dự đoán với nhãn thật. Precision = TP/(TP+FP) là tỉ lệ đúng trong các dự đoán positive; Recall = TP/(TP+FN) là tỉ lệ positive thật được bắt. Ưu tiên recall khi bỏ sót đắt (sàng lọc bệnh, gian lận), ưu tiên precision khi báo nhầm đắt (lọc spam); F1 là trung bình điều hòa của hai metric.",
+      "must_have_keys": [
+        {
+          "key": "Mô tả bốn ô TP, FP, FN, TN so sánh nhãn dự đoán với nhãn thật",
+          "points": 2
+        },
+        {
+          "key": "Precision: trong các mẫu mô hình dự đoán là positive, bao nhiêu phần là đúng",
+          "points": 2.5
+        },
+        {
+          "key": "Recall: trong các mẫu thật sự positive, mô hình bắt được bao nhiêu phần",
+          "points": 2.5
+        },
+        {
+          "key": "Chọn metric theo chi phí lỗi, có ví dụ cụ thể: ưu tiên recall khi bỏ sót đắt, precision khi báo nhầm đắt",
+          "points": 3
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Đảo ngược định nghĩa precision và recall",
+          "penalty": 3,
+          "critical": true
+        },
+        {
+          "trap": "Cho rằng accuracy luôn đủ để đánh giá kể cả khi các lớp mất cân bằng nặng",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 10,
+        "question_label": "Q32"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "ml_fund_004",
+      "topic": "ML_Fundamentals",
+      "difficulty_tier": "fundamental",
+      "question": "Cross-validation (k-fold) hoạt động thế nào? Khi nào cần stratified k-fold hoặc cách chia riêng cho dữ liệu chuỗi thời gian?",
+      "core_technical_truth": "k-fold chia dữ liệu thành k phần, lần lượt giữ một phần để đánh giá và train trên k−1 phần còn lại, rồi lấy trung bình điểm, cho ước lượng ổn định hơn một lần chia. Stratified k-fold giữ tỉ lệ lớp trong mỗi fold; dữ liệu chuỗi thời gian phải train trên quá khứ, đánh giá trên tương lai, không xáo trộn.",
+      "must_have_keys": [
+        {
+          "key": "Chia thành k fold, mỗi vòng giữ 1 fold để đánh giá và train trên k−1 fold, lặp k lần",
+          "points": 3
+        },
+        {
+          "key": "Lấy trung bình điểm qua các fold, ước lượng ổn định hơn một lần chia train/test và tận dụng dữ liệu",
+          "points": 2.5
+        },
+        {
+          "key": "Stratified k-fold giữ phân phối lớp trong mỗi fold, hữu ích khi dữ liệu mất cân bằng",
+          "points": 2
+        },
+        {
+          "key": "Dữ liệu thời gian: chia theo thứ tự thời gian, train trên quá khứ và đánh giá trên tương lai, không shuffle",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Xáo trộn ngẫu nhiên dữ liệu chuỗi thời gian rồi chạy k-fold như dữ liệu thường",
+          "penalty": 3,
+          "critical": true
+        },
+        {
+          "trap": "Fit scaler hoặc bước chọn feature trên toàn bộ dữ liệu rồi mới chạy cross-validation",
+          "penalty": 3,
+          "critical": true
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 15,
+        "question_label": "Q50"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "ml_fund_005",
+      "topic": "ML_Fundamentals",
+      "difficulty_tier": "fundamental",
+      "question": "Classification và regression khác nhau thế nào? Cho ví dụ và metric đánh giá phù hợp cho mỗi loại.",
+      "core_technical_truth": "Cả hai đều là supervised learning. Classification dự đoán nhãn rời rạc (ví dụ spam hay không), regression dự đoán giá trị số liên tục (ví dụ giá nhà). Classification dùng accuracy, precision, recall, F1, ROC-AUC; regression dùng MAE, MSE, RMSE, R². Logistic regression là thuật toán classification dù tên có chữ regression.",
+      "must_have_keys": [
+        {
+          "key": "Cả hai đều là supervised learning, học từ dữ liệu có nhãn",
+          "points": 1.5
+        },
+        {
+          "key": "Classification dự đoán nhãn/lớp rời rạc, có ví dụ cụ thể",
+          "points": 3
+        },
+        {
+          "key": "Regression dự đoán giá trị số liên tục, có ví dụ cụ thể",
+          "points": 3
+        },
+        {
+          "key": "Nêu metric đúng cho mỗi loại, ví dụ F1/ROC-AUC cho classification và MAE/RMSE cho regression",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng logistic regression giải bài toán regression vì tên gọi",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Dùng accuracy để đánh giá mô hình dự đoán giá trị liên tục",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 11,
+        "question_label": "Q35"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "ml_fund_006",
+      "topic": "ML_Fundamentals",
+      "difficulty_tier": "fundamental",
+      "question": "Regularization là gì? So sánh L1 (Lasso) và L2 (Ridge).",
+      "core_technical_truth": "Regularization cộng thêm một khoản phạt theo độ lớn trọng số vào loss để hạn chế overfitting. L1 phạt tổng giá trị tuyệt đối và có xu hướng đẩy nhiều trọng số về đúng 0, nên có tác dụng chọn feature; L2 phạt tổng bình phương, co trọng số nhỏ lại nhưng hiếm khi về đúng 0. Hệ số λ càng lớn thì phạt càng mạnh, quá lớn sẽ gây underfitting.",
+      "must_have_keys": [
+        {
+          "key": "Cộng khoản phạt theo độ lớn trọng số vào loss để giảm overfitting/variance",
+          "points": 2.5
+        },
+        {
+          "key": "L1 phạt tổng giá trị tuyệt đối, tạo nghiệm thưa với nhiều trọng số bằng 0, có tác dụng chọn feature",
+          "points": 2.5
+        },
+        {
+          "key": "L2 phạt tổng bình phương, co trọng số nhỏ lại nhưng hiếm khi về đúng 0",
+          "points": 2.5
+        },
+        {
+          "key": "Hệ số λ điều khiển cường độ; λ quá lớn dẫn đến underfitting",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Nói ngược: L2 tạo trọng số bằng 0 còn L1 thì không",
+          "penalty": 2.5,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng tăng λ lúc nào cũng làm mô hình tốt hơn",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 12,
+        "question_label": "Q38"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "ml_fund_007",
+      "topic": "ML_Fundamentals",
+      "difficulty_tier": "fundamental",
+      "question": "Gradient descent hoạt động thế nào? Learning rate ảnh hưởng ra sao, và batch GD, SGD, mini-batch khác nhau ở đâu?",
+      "core_technical_truth": "Gradient descent lặp lại việc cập nhật tham số ngược hướng gradient của loss: w ← w − η·∇L. Learning rate η quyết định cỡ bước: quá lớn thì dao động hoặc phân kỳ, quá nhỏ thì hội tụ rất chậm. Batch GD tính gradient trên toàn bộ dữ liệu, SGD trên một mẫu, mini-batch trên một nhóm nhỏ mẫu.",
+      "must_have_keys": [
+        {
+          "key": "Lặp lại việc cập nhật tham số một bước nhỏ theo hướng ngược với gradient của loss để giảm loss, cỡ bước do learning rate quyết định",
+          "points": 3.5
+        },
+        {
+          "key": "Learning rate quá lớn gây dao động/phân kỳ; quá nhỏ hội tụ rất chậm",
+          "points": 3
+        },
+        {
+          "key": "Phân biệt batch GD, SGD, mini-batch theo lượng dữ liệu dùng tính gradient mỗi bước, kèm đánh đổi: batch ổn định nhưng chậm và tốn bộ nhớ, SGD nhanh nhưng nhiễu, mini-batch cân bằng",
+          "points": 3.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cập nhật tham số cùng hướng với gradient khi đang tối thiểu hóa loss",
+          "penalty": 3,
+          "critical": true
+        },
+        {
+          "trap": "Cho rằng gradient descent luôn tìm được global minimum với mọi hàm loss",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 14,
+        "question_label": "Q47"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "ml_fund_008",
+      "topic": "ML_Fundamentals",
+      "difficulty_tier": "advanced",
+      "question": "Bagging và boosting khác nhau thế nào? Mỗi cách chủ yếu giảm loại lỗi nào?",
+      "core_technical_truth": "Bagging train nhiều mô hình độc lập song song trên các mẫu bootstrap rồi lấy trung bình hoặc vote, chủ yếu giảm variance (ví dụ Random Forest). Boosting train tuần tự, mỗi mô hình sau tập trung sửa lỗi của tổ hợp trước rồi gộp có trọng số, chủ yếu giảm bias (AdaBoost, Gradient Boosting, XGBoost); boosting nhạy nhiễu và có thể overfit nếu chạy quá nhiều vòng.",
+      "must_have_keys": [
+        {
+          "key": "Bagging: các mô hình độc lập, train song song trên mẫu bootstrap (lấy mẫu có hoàn lại), gộp bằng trung bình hoặc vote",
+          "points": 2.5
+        },
+        {
+          "key": "Bagging chủ yếu giảm variance, ví dụ Random Forest",
+          "points": 2
+        },
+        {
+          "key": "Boosting: train tuần tự, mô hình sau tập trung vào lỗi của các mô hình trước, gộp có trọng số",
+          "points": 2.5
+        },
+        {
+          "key": "Boosting chủ yếu giảm bias, ví dụ AdaBoost, Gradient Boosting, XGBoost",
+          "points": 3
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng boosting train các mô hình song song, độc lập như bagging",
+          "penalty": 2.5,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng bagging chủ yếu giảm bias",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 14,
+        "question_label": "Q46"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "ml_fund_009",
+      "topic": "ML_Fundamentals",
+      "difficulty_tier": "advanced",
+      "question": "PCA là gì, hoạt động thế nào và có những hạn chế gì?",
+      "core_technical_truth": "PCA là phương pháp giảm chiều tuyến tính, không giám sát: chiếu dữ liệu lên các hướng trực giao có phương sai lớn nhất, tức các eigenvector của ma trận covariance (hoặc qua SVD). Cần chuẩn hóa feature trước vì PCA nhạy với thang đo; PCA không dùng nhãn nên hướng giữ nhiều phương sai nhất chưa chắc là hướng phân biệt lớp tốt nhất.",
+      "must_have_keys": [
+        {
+          "key": "Giảm chiều tuyến tính bằng cách chiếu lên các thành phần chính trực giao có phương sai lớn nhất",
+          "points": 3
+        },
+        {
+          "key": "Thành phần chính là eigenvector của ma trận covariance (hoặc tính qua SVD), xếp theo phương sai giải thích",
+          "points": 2
+        },
+        {
+          "key": "Cần chuẩn hóa feature trước vì PCA nhạy với thang đo",
+          "points": 2
+        },
+        {
+          "key": "PCA là unsupervised, không dùng nhãn nên không đảm bảo giữ thông tin phân biệt lớp",
+          "points": 1.5
+        },
+        {
+          "key": "Hạn chế: chỉ bắt được quan hệ tuyến tính, và thành phần mới là tổ hợp feature nên khó diễn giải theo feature gốc",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng PCA chọn ra một tập con các feature gốc quan trọng nhất (thực ra nó tạo tổ hợp tuyến tính mới)",
+          "penalty": 2.5,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng PCA dùng nhãn để tìm hướng tách lớp tốt nhất (nhầm với LDA)",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 13,
+        "question_label": "Q43"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "ml_fund_010",
+      "topic": "ML_Fundamentals",
+      "difficulty_tier": "advanced",
+      "question": "Bạn xử lý bài toán phân loại có dữ liệu mất cân bằng lớp nặng (ví dụ lớp positive chỉ chiếm 1%) như thế nào?",
+      "core_technical_truth": "Với dữ liệu mất cân bằng, accuracy gây hiểu lầm vì đoán toàn lớp đa số vẫn đạt điểm cao; nên dùng precision, recall, F1 hoặc PR-AUC. Cách xử lý gồm class weight trong loss, resampling (oversample, SMOTE, undersample) chỉ trên tập train sau khi chia, điều chỉnh ngưỡng quyết định theo chi phí lỗi, và chia tập có stratify.",
+      "must_have_keys": [
+        {
+          "key": "Accuracy gây hiểu lầm vì đoán toàn lớp đa số vẫn cao; dùng precision/recall/F1 hoặc PR-AUC",
+          "points": 3
+        },
+        {
+          "key": "Điều chỉnh ở mức loss: class weight hoặc cost-sensitive learning",
+          "points": 2
+        },
+        {
+          "key": "Resampling (oversample, SMOTE, undersample) và chỉ áp dụng trên tập train sau khi chia",
+          "points": 2.5
+        },
+        {
+          "key": "Điều chỉnh ngưỡng quyết định thay cho mặc định 0.5, chọn trên validation theo chi phí lỗi",
+          "points": 1.5
+        },
+        {
+          "key": "Dùng stratified split để tập validation/test giữ đúng tỉ lệ lớp",
+          "points": 1
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Oversample hoặc SMOTE trên toàn bộ dữ liệu trước khi chia train/test",
+          "penalty": 3,
+          "critical": true
+        },
+        {
+          "trap": "Kết luận mô hình tốt vì accuracy 99% trong khi lớp thiểu số chỉ chiếm 1%",
+          "penalty": 2.5,
+          "critical": false
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "ml_fund_011",
+      "topic": "ML_Fundamentals",
+      "difficulty_tier": "advanced",
+      "question": "Decision tree chọn điểm chia như thế nào? Vì sao cây dễ overfit và Random Forest khắc phục điều đó ra sao?",
+      "core_technical_truth": "Decision tree chia dữ liệu đệ quy, mỗi node chọn feature và ngưỡng làm giảm impurity nhiều nhất (Gini hoặc entropy cho phân loại, MSE cho hồi quy). Cây không giới hạn độ sâu có thể khớp gần như từng mẫu nên variance cao; kiểm soát bằng max_depth, min_samples_leaf, pruning. Random Forest train nhiều cây trên mẫu bootstrap, mỗi split chỉ xét một tập con feature ngẫu nhiên, rồi gộp kết quả để giảm variance.",
+      "must_have_keys": [
+        {
+          "key": "Chia đệ quy, mỗi split chọn feature và ngưỡng làm giảm impurity nhiều nhất (Gini, entropy/information gain; MSE cho hồi quy)",
+          "points": 3
+        },
+        {
+          "key": "Cây không giới hạn độ sâu có thể khớp gần như từng mẫu, dẫn đến overfit/variance cao",
+          "points": 2.5
+        },
+        {
+          "key": "Random Forest train nhiều cây trên các mẫu bootstrap và chọn ngẫu nhiên tập con feature ở mỗi split",
+          "points": 2.5
+        },
+        {
+          "key": "Cơ chế giảm variance: các cây ít tương quan với nhau, lấy trung bình/vote làm lỗi riêng của từng cây triệt tiêu bớt",
+          "points": 2
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng decision tree cần chuẩn hóa thang đo feature mới hoạt động đúng",
+          "penalty": 1.5,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng Random Forest train tuần tự, cây sau sửa lỗi cây trước (nhầm với boosting)",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 11,
+        "question_label": "Q36"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "ml_fund_012",
+      "topic": "ML_Fundamentals",
+      "difficulty_tier": "fundamental",
+      "question": "K-nearest neighbors (KNN) hoạt động thế nào? Chọn k ra sao và vì sao cần scale feature?",
+      "core_technical_truth": "KNN là lazy learning: không học tham số, lúc dự đoán tính khoảng cách tới các điểm train, lấy k điểm gần nhất rồi vote đa số (phân loại) hoặc lấy trung bình (hồi quy). k nhỏ nhạy nhiễu (variance cao), k lớn quá mượt (bias cao), chọn k bằng validation. Vì dựa trên khoảng cách nên feature có thang đo lớn sẽ chi phối nếu không scale.",
+      "must_have_keys": [
+        {
+          "key": "Dự đoán dựa trên k điểm train gần nhất: vote đa số khi phân loại, trung bình khi hồi quy",
+          "points": 3
+        },
+        {
+          "key": "Lazy learning: gần như không có pha huấn luyện, chi phí dồn vào lúc dự đoán",
+          "points": 2
+        },
+        {
+          "key": "k nhỏ nhạy nhiễu (variance cao), k lớn quá mượt (bias cao); chọn k bằng validation",
+          "points": 2.5
+        },
+        {
+          "key": "Phải scale feature vì khoảng cách bị feature có thang đo lớn chi phối",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Nhầm KNN với K-means (thuật toán clustering không giám sát)",
+          "penalty": 2.5,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng KNN không cần chuẩn hóa feature",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 13,
+        "question_label": "Q41"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "dl_pt_001",
+      "topic": "DL_PyTorch",
+      "difficulty_tier": "fundamental",
+      "question": "Mô tả các bước của một vòng lặp huấn luyện (training loop) chuẩn trong PyTorch. Vì sao phải gọi optimizer.zero_grad()?",
+      "core_technical_truth": "Mỗi bước gồm forward lấy output, tính loss, optimizer.zero_grad(), loss.backward() để autograd tính gradient, rồi optimizer.step() để cập nhật tham số. PyTorch cộng dồn gradient vào thuộc tính .grad qua các lần backward, nên không xóa thì gradient của batch trước bị cộng vào batch sau.",
+      "must_have_keys": [
+        {
+          "key": "Thứ tự: forward lấy output, tính loss, backward, rồi optimizer.step() cập nhật tham số, lặp qua các batch và epoch",
+          "points": 3.5
+        },
+        {
+          "key": "Gradient được cộng dồn vào .grad nên phải zero_grad ở mỗi bước, trước khi backward; nếu quên thì gradient batch cũ cộng vào batch mới",
+          "points": 3.5
+        },
+        {
+          "key": "loss.backward() chỉ tính gradient qua autograd; optimizer.step() mới thực sự cập nhật trọng số",
+          "points": 2
+        },
+        {
+          "key": "Gọi model.train() để bật chế độ huấn luyện trước vòng lặp",
+          "points": 1
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng loss.backward() tự cập nhật trọng số, không cần optimizer.step()",
+          "penalty": 2.5,
+          "critical": true
+        },
+        {
+          "trap": "Cho rằng PyTorch tự xóa gradient sau mỗi lần backward",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "dl_pt_002",
+      "topic": "DL_PyTorch",
+      "difficulty_tier": "fundamental",
+      "question": "Trong PyTorch, model.eval() và torch.no_grad() khác nhau thế nào? Khi đánh giá mô hình nên dùng cái nào?",
+      "core_technical_truth": "model.eval() chuyển các layer có hành vi khác nhau giữa train và inference sang chế độ inference: Dropout tắt, BatchNorm dùng running mean/variance, nhưng không tắt autograd. torch.no_grad() tắt việc ghi computation graph và tính gradient để tiết kiệm bộ nhớ, tăng tốc, nhưng không đổi hành vi Dropout hay BatchNorm. Khi đánh giá nên dùng cả hai.",
+      "must_have_keys": [
+        {
+          "key": "model.eval() đổi hành vi Dropout (tắt) và BatchNorm (dùng running statistics thay vì thống kê của batch)",
+          "points": 4
+        },
+        {
+          "key": "torch.no_grad() tắt autograd, không lưu graph, nên tiết kiệm bộ nhớ và chạy nhanh hơn",
+          "points": 3.5
+        },
+        {
+          "key": "Hai cơ chế độc lập, không cái nào thay cho cái kia; khi đánh giá nên dùng cả hai",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng model.eval() đã tắt tính gradient nên không cần torch.no_grad()",
+          "penalty": 2.5,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng torch.no_grad() tự tắt dropout",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "dl_pt_003",
+      "topic": "DL_PyTorch",
+      "difficulty_tier": "fundamental",
+      "question": "Dropout là gì? Nó hoạt động khác nhau thế nào giữa lúc huấn luyện và lúc inference?",
+      "core_technical_truth": "Khi huấn luyện, dropout ngẫu nhiên đặt về 0 một tỉ lệ p activation ở mỗi bước, giảm sự phụ thuộc lẫn nhau giữa các neuron nên có tác dụng regularization. Lúc inference dropout tắt và dùng toàn bộ neuron; để kỳ vọng activation khớp nhau, PyTorch dùng inverted dropout, nhân các activation được giữ lại với 1/(1−p) ngay lúc train.",
+      "must_have_keys": [
+        {
+          "key": "Khi huấn luyện, ngẫu nhiên đặt về 0 một tỉ lệ p activation ở mỗi bước",
+          "points": 3
+        },
+        {
+          "key": "Mục đích regularization: giảm phụ thuộc lẫn nhau giữa các neuron, giảm overfitting",
+          "points": 2.5
+        },
+        {
+          "key": "Lúc inference dropout tắt, dùng toàn bộ neuron",
+          "points": 3
+        },
+        {
+          "key": "Hiểu rằng cần scale activation để độ lớn kỳ vọng giữa train và inference khớp nhau",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng lúc inference dropout vẫn hoạt động y như lúc train",
+          "penalty": 2.5,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng dropout xóa vĩnh viễn neuron khỏi mạng (nhầm với pruning)",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 7,
+        "question_label": "Q24"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "dl_pt_004",
+      "topic": "DL_PyTorch",
+      "difficulty_tier": "fundamental",
+      "question": "Vanishing gradient và exploding gradient là gì? Có những cách nào để xử lý từng vấn đề?",
+      "core_technical_truth": "Khi backpropagation qua nhiều layer, gradient là tích của nhiều đạo hàm theo chain rule nên có thể teo dần về 0 (vanishing, các layer đầu gần như không học) hoặc phình rất lớn (exploding, loss dao động hoặc NaN). Vanishing được giảm bằng ReLU, khởi tạo He/Xavier, normalization, residual connection; exploding được giảm bằng gradient clipping và learning rate nhỏ hơn.",
+      "must_have_keys": [
+        {
+          "key": "Gradient là tích nhiều đạo hàm qua các layer (chain rule) nên có thể teo hoặc phình theo độ sâu",
+          "points": 2.5
+        },
+        {
+          "key": "Vanishing: các layer đầu gần như không học; hay gặp với sigmoid/tanh bão hòa, mạng sâu, RNN chuỗi dài",
+          "points": 2
+        },
+        {
+          "key": "Exploding: bước cập nhật quá lớn, loss dao động hoặc thành NaN",
+          "points": 1.5
+        },
+        {
+          "key": "Xử lý vanishing: họ ReLU, khởi tạo He/Xavier, BatchNorm/LayerNorm, residual connection",
+          "points": 2.5
+        },
+        {
+          "key": "Xử lý exploding: gradient clipping theo norm (giữ hướng, giới hạn độ lớn), giảm learning rate",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng gradient clipping giải quyết vanishing gradient",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng chỉ cần tăng learning rate là hết vanishing gradient",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 5,
+        "question_label": "Q16"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "dl_pt_005",
+      "topic": "DL_PyTorch",
+      "difficulty_tier": "advanced",
+      "question": "BatchNorm và LayerNorm khác nhau thế nào? Vì sao Transformer thường dùng LayerNorm?",
+      "core_technical_truth": "BatchNorm chuẩn hóa từng feature theo mean/variance của mini-batch và dùng running statistics lúc inference, nên phụ thuộc batch size và kém ổn định với batch nhỏ. LayerNorm chuẩn hóa theo chiều feature của từng token một cách độc lập (với dữ liệu chuỗi), không phụ thuộc batch, hành vi train và inference như nhau, nên hợp với chuỗi độ dài thay đổi trong Transformer.",
+      "must_have_keys": [
+        {
+          "key": "BatchNorm chuẩn hóa từng feature theo mean/variance tính trên mini-batch",
+          "points": 2.5
+        },
+        {
+          "key": "BatchNorm dùng running statistics lúc inference và kém ổn định khi batch nhỏ",
+          "points": 2
+        },
+        {
+          "key": "LayerNorm chuẩn hóa theo chiều feature của từng token độc lập, không phụ thuộc batch, train và inference giống nhau",
+          "points": 3
+        },
+        {
+          "key": "Transformer dùng LayerNorm (hoặc RMSNorm) vì chuỗi độ dài thay đổi, batch thường nhỏ và không muốn phụ thuộc thống kê của batch",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Nói ngược: LayerNorm chuẩn hóa theo chiều batch, BatchNorm chuẩn hóa trong từng mẫu",
+          "penalty": 3,
+          "critical": true
+        },
+        {
+          "trap": "Cho rằng BatchNorm hành xử giống hệt nhau lúc train và lúc inference",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 5,
+        "question_label": "Q17"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "dl_pt_006",
+      "topic": "DL_PyTorch",
+      "difficulty_tier": "fundamental",
+      "question": "Logits là gì? Vì sao khi dùng nn.CrossEntropyLoss trong PyTorch thì không nên áp softmax ở đầu ra của mô hình?",
+      "core_technical_truth": "Logits là điểm thô chưa chuẩn hóa, có thể là số thực bất kỳ; softmax biến chúng thành phân phối xác suất có tổng bằng 1. nn.CrossEntropyLoss nhận trực tiếp logits và bên trong đã gộp log-softmax với negative log-likelihood một cách ổn định số học, nên áp softmax trước sẽ thành softmax hai lần, làm méo loss và gradient.",
+      "must_have_keys": [
+        {
+          "key": "Logits là điểm thô chưa chuẩn hóa, có thể âm hoặc dương",
+          "points": 2
+        },
+        {
+          "key": "Softmax biến logits thành xác suất trong khoảng (0, 1), tổng bằng 1",
+          "points": 2
+        },
+        {
+          "key": "nn.CrossEntropyLoss nhận trực tiếp logits, bên trong đã gộp log-softmax và NLLLoss",
+          "points": 3
+        },
+        {
+          "key": "Áp softmax trước là softmax hai lần: méo loss/gradient, kém ổn định số học",
+          "points": 3
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng thêm softmax ở cuối mô hình rồi mới đưa vào nn.CrossEntropyLoss là cách đúng",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng logits phải nằm trong khoảng 0 đến 1",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 6,
+        "question_label": "Q19"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "dl_pt_007",
+      "topic": "DL_PyTorch",
+      "difficulty_tier": "advanced",
+      "question": "Bạn có ít dữ liệu ảnh cho một bài toán phân loại mới. Bạn dùng transfer learning với một mô hình pretrained như thế nào?",
+      "core_technical_truth": "Dùng trọng số pretrained (ví dụ trên ImageNet) làm điểm khởi đầu và thay head cuối theo số lớp mới. Ít dữ liệu thì freeze backbone, chỉ train head; nhiều dữ liệu hơn hoặc domain khác xa thì unfreeze dần các layer gần output với learning rate nhỏ cho phần pretrained. Phải giữ đúng tiền xử lý đầu vào như lúc pretrain. Các layer đầu học đặc trưng chung như cạnh, vân, nên thường giữ lại.",
+      "must_have_keys": [
+        {
+          "key": "Dùng trọng số pretrained làm điểm khởi đầu, thay layer/head cuối cho số lớp của tác vụ mới",
+          "points": 3
+        },
+        {
+          "key": "Ít dữ liệu: freeze backbone, chỉ train head để tránh overfit",
+          "points": 3
+        },
+        {
+          "key": "Fine-tune thêm: unfreeze dần các layer gần output, dùng learning rate nhỏ cho phần pretrained",
+          "points": 2.5
+        },
+        {
+          "key": "Giữ đúng tiền xử lý đầu vào như lúc pretrain (kích thước ảnh, normalization)",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Fine-tune toàn bộ mạng với learning rate lớn như train từ đầu khi chỉ có ít dữ liệu",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng các layer đầu chứa đặc trưng riêng nhất của tác vụ nên phải train lại trước tiên",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 8,
+        "question_label": "Q27"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "dl_pt_008",
+      "topic": "DL_PyTorch",
+      "difficulty_tier": "advanced",
+      "question": "Khi huấn luyện, loss không giảm hoặc bỗng thành NaN. Bạn chẩn đoán theo những bước nào?",
+      "core_technical_truth": "Trước hết thử overfit một batch nhỏ: nếu loss không về gần 0 thì nhiều khả năng có bug trong code hoặc dữ liệu. Sau đó kiểm tra dữ liệu và nhãn (khớp nhau, có NaN/inf, đã normalize), learning rate và gradient norm, và các lỗi code phổ biến như quên zero_grad hoặc đầu ra/loss không khớp nhau. NaN thường do learning rate quá lớn, exploding gradient, log(0) hoặc chia cho 0, hay dữ liệu có NaN.",
+      "must_have_keys": [
+        {
+          "key": "Thử overfit một batch nhỏ để tách lỗi code/pipeline khỏi vấn đề năng lực của mô hình",
+          "points": 2.5
+        },
+        {
+          "key": "Kiểm tra dữ liệu: input và nhãn có khớp nhau, có NaN/inf không, đã normalize chưa",
+          "points": 2.5
+        },
+        {
+          "key": "Kiểm tra learning rate (quá lớn gây phân kỳ/NaN, quá nhỏ gần như không giảm) và theo dõi gradient norm",
+          "points": 2.5
+        },
+        {
+          "key": "Kiểm tra lỗi code phổ biến: quên zero_grad, hàm loss không khớp đầu ra, nhầm chế độ train/eval",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Lập tức tăng kích thước mô hình hoặc train lâu hơn mà không chẩn đoán nguyên nhân",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "dl_pt_009",
+      "topic": "DL_PyTorch",
+      "difficulty_tier": "fundamental",
+      "question": "Trong PyTorch, Dataset và DataLoader đóng vai trò gì? Giải thích các tham số batch_size, shuffle, num_workers.",
+      "core_technical_truth": "Dataset định nghĩa cách lấy một mẫu qua __len__ và __getitem__. DataLoader gom các mẫu thành batch (qua collate_fn, ví dụ padding chuỗi khác độ dài), xáo trộn thứ tự khi shuffle=True và tải song song bằng num_workers. Thường shuffle tập train mỗi epoch, còn tập validation/test không cần shuffle.",
+      "must_have_keys": [
+        {
+          "key": "Dataset cài __len__ và __getitem__ để trả về một mẫu (đã qua transform)",
+          "points": 2.5
+        },
+        {
+          "key": "DataLoader gom mẫu thành batch theo batch_size, có collate_fn để gộp mẫu (ví dụ padding chuỗi khác độ dài)",
+          "points": 2.5
+        },
+        {
+          "key": "shuffle=True cho tập train để đổi thứ tự mỗi epoch; tập validation/test không cần shuffle",
+          "points": 2.5
+        },
+        {
+          "key": "num_workers tải dữ liệu song song để GPU không phải chờ",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng batch_size càng lớn thì mô hình càng chính xác",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "dl_pt_010",
+      "topic": "DL_PyTorch",
+      "difficulty_tier": "advanced",
+      "question": "So sánh SGD (có momentum) với Adam. AdamW khác Adam ở điểm nào?",
+      "core_technical_truth": "SGD dùng một learning rate chung cho mọi tham số; momentum cộng dồn hướng gradient trước đó để đi nhanh và bớt dao động. Adam giữ trung bình động của gradient (moment bậc 1) và của bình phương gradient (moment bậc 2) để có bước cập nhật thích nghi cho từng tham số. Trên thực tế Adam thường hội tụ nhanh và ít nhạy với learning rate hơn SGD nhưng tốn thêm bộ nhớ cho optimizer state; SGD có momentum vẫn hay được dùng khi train CNN, còn AdamW là lựa chọn phổ biến cho Transformer. AdamW tách weight decay khỏi bước cập nhật thích nghi (decoupled weight decay) để regularization hoạt động ổn định hơn.",
+      "must_have_keys": [
+        {
+          "key": "SGD dùng learning rate chung; momentum cộng dồn hướng gradient trước để đi nhanh hơn, bớt dao động",
+          "points": 2
+        },
+        {
+          "key": "Adam dùng trung bình động của gradient và của bình phương gradient để có bước cập nhật thích nghi riêng cho từng tham số",
+          "points": 4
+        },
+        {
+          "key": "So sánh thực tế: Adam thường hội tụ nhanh, ít nhạy learning rate hơn nhưng tốn thêm bộ nhớ optimizer state; SGD vẫn phổ biến với một số bài toán như CNN",
+          "points": 2
+        },
+        {
+          "key": "AdamW tách weight decay khỏi bước cập nhật thích nghi (decoupled weight decay)",
+          "points": 2
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng Adam không cần chọn learning rate",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng Adam dùng chung một learning rate cố định cho mọi tham số giống SGD thuần",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "nlp_llm_001",
+      "topic": "NLP_LLM",
+      "difficulty_tier": "fundamental",
+      "question": "Tokenization là gì? Vì sao các LLM thường dùng subword tokenization như BPE?",
+      "core_technical_truth": "Tokenization tách văn bản thành token (từ, subword hoặc ký tự) rồi ánh xạ sang ID. Tách theo từ cần vocab rất lớn và vẫn gặp từ chưa biết (OOV); tách theo ký tự thì vocab nhỏ nhưng chuỗi quá dài, mỗi token mang ít nghĩa. Subword (BPE, WordPiece, SentencePiece) cân bằng hai cực: từ phổ biến giữ nguyên, từ hiếm được ghép từ các mảnh nhỏ. Vì vậy số token khác số từ, và số token quyết định chi phí cũng như giới hạn context.",
+      "must_have_keys": [
+        {
+          "key": "Tách văn bản thành token (từ, subword hoặc ký tự) rồi ánh xạ sang ID",
+          "points": 2
+        },
+        {
+          "key": "Tách theo từ: vocab rất lớn và vẫn gặp từ chưa biết (OOV)",
+          "points": 2
+        },
+        {
+          "key": "Tách theo ký tự: vocab nhỏ nhưng chuỗi quá dài, mỗi token mang ít nghĩa",
+          "points": 2
+        },
+        {
+          "key": "Subword (BPE/WordPiece/SentencePiece) cân bằng: từ phổ biến giữ nguyên, từ hiếm/chưa gặp được ghép từ các mảnh nhỏ",
+          "points": 2.5
+        },
+        {
+          "key": "Hệ quả thực tế: số token khác số từ, và số token quyết định chi phí cũng như giới hạn context",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng một token luôn tương ứng đúng một từ",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng dùng tokenizer của model này cho model khác cũng không ảnh hưởng gì",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 1,
+        "question_label": "Q3"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "nlp_llm_002",
+      "topic": "NLP_LLM",
+      "difficulty_tier": "fundamental",
+      "question": "Embedding là gì và được dùng như thế nào để làm semantic search?",
+      "core_technical_truth": "Embedding là vector số dày đặc biểu diễn ý nghĩa của văn bản; văn bản nghĩa gần nhau có vector gần nhau, thường đo bằng cosine similarity. Semantic search embed các tài liệu và câu truy vấn bằng cùng một model rồi lấy các vector gần nhất (thường qua ANN index hoặc vector DB), nên khớp được theo nghĩa kể cả khi không trùng từ khóa.",
+      "must_have_keys": [
+        {
+          "key": "Embedding là vector số dày đặc biểu diễn ý nghĩa của văn bản",
+          "points": 2
+        },
+        {
+          "key": "Nghĩa gần nhau thì vector gần nhau, đo bằng cosine similarity hoặc dot product",
+          "points": 2.5
+        },
+        {
+          "key": "Semantic search: embed tài liệu và truy vấn, lấy các vector gần nhất (thường qua ANN index/vector DB)",
+          "points": 3
+        },
+        {
+          "key": "Khác tìm theo từ khóa: khớp được theo nghĩa kể cả khi câu hỏi và tài liệu không dùng chung từ",
+          "points": 1.5
+        },
+        {
+          "key": "Phải dùng cùng một embedding model lúc index và lúc truy vấn",
+          "points": 1
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng embedding từ các model khác nhau có thể so sánh trực tiếp với nhau",
+          "penalty": 2.5,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng semantic search thực chất chỉ là đếm từ khóa trùng nhau",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "AI_Engineer_Interview_Notes.pdf",
+        "page": 2,
+        "question_label": "Q?"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "nlp_llm_003",
+      "topic": "NLP_LLM",
+      "difficulty_tier": "fundamental",
+      "question": "Giải thích self-attention: Query, Key, Value là gì và vì sao chia cho √d_k?",
+      "core_technical_truth": "Mỗi token được chiếu thành vector query, key, value bằng các ma trận học được. Điểm liên quan là tích vô hướng giữa query của một token với key của mọi token, chia cho √d_k rồi qua softmax thành trọng số; đầu ra là tổng có trọng số các value. Chia √d_k để tích vô hướng không quá lớn khi số chiều tăng, tránh softmax bão hòa làm gradient rất nhỏ.",
+      "must_have_keys": [
+        {
+          "key": "Mỗi token được chiếu thành Q, K, V bằng các ma trận trọng số học được",
+          "points": 2
+        },
+        {
+          "key": "Điểm liên quan là tích vô hướng Q của token với K của mọi token, qua softmax thành trọng số",
+          "points": 3
+        },
+        {
+          "key": "Đầu ra là tổng có trọng số các V, nên mỗi token lấy ngữ cảnh từ cả chuỗi bất kể khoảng cách",
+          "points": 2.5
+        },
+        {
+          "key": "Chia √d_k để giữ độ lớn điểm ổn định, tránh softmax bão hòa và gradient quá nhỏ",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng attention chỉ nhìn các token lân cận trong một cửa sổ cố định như CNN",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng Q, K, V chỉ là ba bản sao y hệt của embedding, không có tham số học",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "AI_Engineer_Interview_Notes.pdf",
+        "page": 2,
+        "question_label": "Q?"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "nlp_llm_004",
+      "topic": "NLP_LLM",
+      "difficulty_tier": "fundamental",
+      "question": "Phân biệt Transformer encoder-only, decoder-only và encoder-decoder. Mỗi loại hợp với tác vụ nào?",
+      "core_technical_truth": "Encoder-only (như BERT) dùng attention hai chiều để tạo biểu diễn, hợp với phân loại, NER, embedding. Decoder-only (như GPT) dùng causal mask, mỗi token chỉ nhìn các token trước, sinh văn bản tự hồi quy từng token. Encoder-decoder (như T5) mã hóa input rồi decoder sinh output qua cross-attention, hợp với dịch và tóm tắt.",
+      "must_have_keys": [
+        {
+          "key": "Encoder-only (BERT): attention hai chiều, dùng cho phân loại/NER/biểu diễn văn bản, không dùng để sinh văn bản tự do",
+          "points": 3.5
+        },
+        {
+          "key": "Decoder-only (GPT): causal mask, mỗi token chỉ nhìn token trước, sinh tự hồi quy từng token, hợp các tác vụ sinh văn bản",
+          "points": 3.5
+        },
+        {
+          "key": "Encoder-decoder (T5): encoder đọc input, decoder sinh output qua cross-attention, hợp dịch/tóm tắt",
+          "points": 3
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng BERT là mô hình sinh văn bản tự hồi quy giống GPT",
+          "penalty": 2.5,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng decoder-only dùng attention hai chiều, tức mỗi token nhìn được cả token phía sau khi huấn luyện (không có causal mask)",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 3,
+        "question_label": "Q11"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "nlp_llm_005",
+      "topic": "NLP_LLM",
+      "difficulty_tier": "fundamental",
+      "question": "LLM sinh văn bản từng token như thế nào? Temperature, top-k và top-p ảnh hưởng ra sao?",
+      "core_technical_truth": "LLM sinh tự hồi quy: tính logits cho token kế tiếp, softmax thành xác suất, chọn một token, nối vào chuỗi rồi lặp đến khi gặp token dừng hoặc giới hạn độ dài. Temperature chia logits trước softmax: thấp làm phân phối nhọn, gần greedy; cao làm phân phối phẳng, đa dạng hơn. Top-k chỉ lấy mẫu trong k token xác suất cao nhất; top-p lấy mẫu trong tập token nhỏ nhất có xác suất cộng dồn đạt p.",
+      "must_have_keys": [
+        {
+          "key": "Sinh tự hồi quy: logits, softmax, chọn token, nối vào chuỗi, lặp đến token dừng hoặc độ dài tối đa",
+          "points": 3
+        },
+        {
+          "key": "Temperature chia logits trước softmax: thấp thì tất định, ít đa dạng; cao thì đa dạng, ngẫu nhiên hơn",
+          "points": 2.5
+        },
+        {
+          "key": "Top-k: chỉ lấy mẫu trong k token có xác suất cao nhất",
+          "points": 1.5
+        },
+        {
+          "key": "Top-p (nucleus): lấy mẫu trong tập token nhỏ nhất có xác suất cộng dồn đạt p",
+          "points": 1.5
+        },
+        {
+          "key": "Chọn theo tác vụ: trích xuất/phân loại/hỏi đáp sự kiện dùng temperature thấp, sáng tác dùng cao hơn",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng temperature thấp hoặc bằng 0 đảm bảo câu trả lời đúng sự thật",
+          "penalty": 2.5,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng LLM sinh toàn bộ câu trả lời trong một bước duy nhất",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "AI_Engineer_Interview_Notes.pdf",
+        "page": 2,
+        "question_label": "Q?"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "nlp_llm_006",
+      "topic": "NLP_LLM",
+      "difficulty_tier": "fundamental",
+      "question": "Context window là gì? Điều gì xảy ra khi input quá dài và bạn xử lý tài liệu dài như thế nào?",
+      "core_technical_truth": "Context window là số token tối đa model xem được trong một lần xử lý. Khi sinh, mỗi token mới được nối vào chuỗi nên prompt và phần output dùng chung giới hạn ngữ cảnh này (nhiều API còn đặt thêm giới hạn riêng cho output). Vượt giới hạn thì tùy hệ thống sẽ báo lỗi hoặc cắt bớt input, làm mất thông tin; cách xử lý là chia nhỏ tài liệu kèm RAG để chỉ đưa phần liên quan, hoặc tóm tắt từng phần, tóm tắt lịch sử hội thoại.",
+      "must_have_keys": [
+        {
+          "key": "Số token tối đa model xem được trong một lần xử lý",
+          "points": 3
+        },
+        {
+          "key": "Prompt và phần output sinh ra dùng chung giới hạn ngữ cảnh này khi sinh",
+          "points": 2
+        },
+        {
+          "key": "Vượt giới hạn: tùy hệ thống sẽ báo lỗi hoặc cắt bớt input, làm mất thông tin",
+          "points": 2.5
+        },
+        {
+          "key": "Cách xử lý: chia nhỏ tài liệu kèm RAG để chỉ đưa phần liên quan, tóm tắt từng phần hoặc tóm tắt lịch sử hội thoại",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng phần output không chiếm chỗ trong ngữ cảnh khi sinh, chỉ input mới bị giới hạn",
+          "penalty": 1,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng nhét toàn bộ tài liệu vào context lớn luôn tốt hơn retrieval",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 4,
+        "question_label": "Q13"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "nlp_llm_007",
+      "topic": "NLP_LLM",
+      "difficulty_tier": "fundamental",
+      "question": "Hallucination của LLM là gì, vì sao nó xảy ra và làm thế nào để giảm?",
+      "core_technical_truth": "LLM được tối ưu để sinh chuỗi token hợp lý về mặt thống kê chứ không kiểm chứng sự thật, nên khi thiếu thông tin, hỏi ngoài dữ liệu huấn luyện hoặc sau knowledge cutoff, nó vẫn sinh câu trả lời trôi chảy nhưng sai. Giảm bằng grounding (RAG và bắt trích dẫn nguồn đã truy xuất), cho phép trả lời không biết, bước kiểm chứng và người duyệt với việc rủi ro cao; không biện pháp nào loại bỏ hoàn toàn.",
+      "must_have_keys": [
+        {
+          "key": "Nguyên nhân gốc: mô hình dự đoán token hợp lý, trôi chảy chứ không kiểm chứng sự thật",
+          "points": 3
+        },
+        {
+          "key": "Thiếu căn cứ: hỏi ngoài dữ liệu huấn luyện, sau knowledge cutoff, hoặc ngữ cảnh truy xuất sai/trống",
+          "points": 2
+        },
+        {
+          "key": "Giảm bằng RAG và bắt trích dẫn trỏ về nguồn thật đã truy xuất",
+          "points": 2
+        },
+        {
+          "key": "Cho phép trả lời không biết khi thiếu bằng chứng, thêm bước kiểm chứng hoặc người duyệt cho việc rủi ro cao",
+          "points": 2
+        },
+        {
+          "key": "Không có biện pháp nào loại bỏ hoàn toàn, chỉ giảm và đo được",
+          "points": 1
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng đặt temperature bằng 0 là hết hallucination",
+          "penalty": 2.5,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng fine-tune thêm dữ liệu sẽ loại bỏ hoàn toàn hallucination",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "AI_Engineer_Interview_Notes.pdf",
+        "page": 2,
+        "question_label": "Q?"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "nlp_llm_008",
+      "topic": "NLP_LLM",
+      "difficulty_tier": "advanced",
+      "question": "Phân biệt pretraining, supervised fine-tuning (instruction tuning) và alignment theo preference (RLHF/DPO) của LLM.",
+      "core_technical_truth": "Pretraining học trên lượng rất lớn văn bản không gán nhãn với mục tiêu tự giám sát (dự đoán token kế tiếp) để có nền tảng kiến thức và ngôn ngữ rộng. Supervised fine-tuning dùng cặp chỉ dẫn và câu trả lời mẫu để mô hình làm theo chỉ dẫn; alignment theo preference (ví dụ RLHF hoặc DPO) dùng dữ liệu so sánh câu trả lời nào được ưa thích hơn để chỉnh mô hình theo hướng hữu ích, an toàn hơn.",
+      "must_have_keys": [
+        {
+          "key": "Pretraining: dữ liệu khổng lồ không gán nhãn, mục tiêu tự giám sát như dự đoán token kế tiếp",
+          "points": 3
+        },
+        {
+          "key": "SFT/instruction tuning: dữ liệu nhỏ hơn dạng cặp chỉ dẫn và câu trả lời mẫu để mô hình làm theo chỉ dẫn",
+          "points": 2.5
+        },
+        {
+          "key": "Preference alignment: chỉnh mô hình theo đánh giá/ưu tiên của con người về câu trả lời tốt hơn, nêu đúng ít nhất một phương pháp (RLHF hoặc DPO)",
+          "points": 2.5
+        },
+        {
+          "key": "Pretraining tạo nền tảng kiến thức rộng; SFT và alignment định hình khả năng làm theo chỉ dẫn và hành vi mong muốn",
+          "points": 2
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng pretraining cần dữ liệu được gán nhãn thủ công",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng RLHF/DPO là bước nạp kiến thức mới vào mô hình",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 6,
+        "question_label": "Q21"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "nlp_llm_009",
+      "topic": "NLP_LLM",
+      "difficulty_tier": "advanced",
+      "question": "LoRA là gì và vì sao nó rẻ hơn full fine-tuning?",
+      "core_technical_truth": "LoRA đóng băng trọng số gốc và chỉ học phần cập nhật được phân tích thành tích hai ma trận hạng thấp (ΔW = B·A với hạng r nhỏ), nên số tham số cần train cùng bộ nhớ cho gradient và optimizer state giảm mạnh. Adapter nhỏ, lưu riêng và hoán đổi theo tác vụ được, hoặc gộp vào trọng số gốc khi triển khai để không tăng độ trễ.",
+      "must_have_keys": [
+        {
+          "key": "Đóng băng trọng số pretrained, chỉ train phần cập nhật thêm vào",
+          "points": 2.5
+        },
+        {
+          "key": "Phần cập nhật được biểu diễn bằng tích hai ma trận nhỏ hạng thấp thay vì cả ma trận trọng số",
+          "points": 3
+        },
+        {
+          "key": "Ít tham số cần train nên tiết kiệm bộ nhớ (gradient, optimizer state) và compute so với full fine-tuning",
+          "points": 3
+        },
+        {
+          "key": "Adapter nhỏ, lưu và hoán đổi theo tác vụ; có thể gộp vào trọng số gốc khi inference",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng LoRA nén mô hình gốc cho nhỏ lại lúc inference (nhầm với quantization/pruning)",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng LoRA cập nhật toàn bộ trọng số, chỉ khác là dùng learning rate thấp",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "AI_Engineer_Interview_Notes.pdf",
+        "page": 10,
+        "question_label": "Q?"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "nlp_llm_010",
+      "topic": "NLP_LLM",
+      "difficulty_tier": "advanced",
+      "question": "Vì sao Transformer cần positional encoding? Có những cách mã hóa vị trí nào?",
+      "core_technical_truth": "Self-attention không có mask (unmasked) không phân biệt thứ tự token: hoán đổi thứ tự input thì output chỉ hoán đổi theo, nên cần đưa thông tin vị trí vào. Có hai nhóm: tuyệt đối, như Transformer gốc cộng positional encoding sinusoidal cố định hoặc learned vào embedding; và dạng phụ thuộc vị trí tương đối, như RoPE xoay vector Q và K theo vị trí để tích vô hướng giữa hai token phụ thuộc vào khoảng cách giữa chúng (nhiều LLM hiện đại dùng), hoặc ALiBi.",
+      "must_have_keys": [
+        {
+          "key": "Self-attention (không có mask) không phân biệt thứ tự token: đổi thứ tự input thì output chỉ đổi thứ tự theo, nên cần thông tin vị trí",
+          "points": 4
+        },
+        {
+          "key": "Nhóm tuyệt đối: cộng positional encoding vào embedding, dạng sinusoidal cố định hoặc learned",
+          "points": 3.5
+        },
+        {
+          "key": "Nhóm tương đối, ở mức khái niệm: attention phụ thuộc khoảng cách giữa các token, ví dụ RoPE (xoay Q, K theo vị trí) hoặc ALiBi",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng Transformer tự biết thứ tự vì đọc token tuần tự như RNN",
+          "penalty": 2.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 3,
+        "question_label": "Q10"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "nlp_llm_011",
+      "topic": "NLP_LLM",
+      "difficulty_tier": "fundamental",
+      "question": "Vì sao Transformer gần như thay thế RNN/LSTM trong các mô hình ngôn ngữ lớn? Đánh đổi là gì?",
+      "core_technical_truth": "RNN xử lý tuần tự từng bước nên khó song song hóa khi train và khó học phụ thuộc xa vì gradient phải đi qua nhiều bước thời gian. Self-attention nối trực tiếp mọi cặp token và xử lý cả chuỗi song song lúc train, nên tận dụng GPU tốt và scale lên mô hình lớn. Đánh đổi là chi phí attention tăng theo bình phương độ dài chuỗi; lúc sinh văn bản, decoder vẫn tạo từng token một.",
+      "must_have_keys": [
+        {
+          "key": "RNN/LSTM xử lý tuần tự từng bước nên khó song song hóa khi train",
+          "points": 2.5
+        },
+        {
+          "key": "RNN khó học phụ thuộc xa vì gradient phải đi qua nhiều bước thời gian",
+          "points": 2
+        },
+        {
+          "key": "Self-attention nối trực tiếp mọi cặp token, đường đi giữa hai token bất kỳ ngắn",
+          "points": 2.5
+        },
+        {
+          "key": "Train song song cả chuỗi trên GPU nên scale được lên mô hình và dữ liệu lớn",
+          "points": 1.5
+        },
+        {
+          "key": "Đánh đổi: chi phí attention tăng theo bình phương độ dài chuỗi",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng nhờ Transformer, LLM sinh toàn bộ câu trả lời song song trong một bước lúc inference",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Cam_Nang_Phong_Van_AI_ML_50_Cau_Hoi.pdf",
+        "page": 2,
+        "question_label": "Q6"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "genai_rag_001",
+      "topic": "GenAI_RAG_Agents",
+      "difficulty_tier": "fundamental",
+      "question": "Mô tả một pipeline RAG từ đầu đến cuối, từ lúc nạp tài liệu đến lúc trả lời người dùng.",
+      "core_technical_truth": "Offline: làm sạch tài liệu, chia chunk, tạo embedding và lưu vào index/vector DB kèm metadata. Online: embed câu hỏi bằng cùng model, truy xuất top-k chunk liên quan (có thể thêm hybrid search, rerank), đưa chúng vào prompt với yêu cầu chỉ trả lời từ ngữ cảnh và trích dẫn, rồi LLM sinh câu trả lời kèm nguồn. RAG không thay đổi trọng số mô hình.",
+      "must_have_keys": [
+        {
+          "key": "Nạp dữ liệu: làm sạch, chia chunk, embed, lưu index kèm metadata (nguồn, vị trí)",
+          "points": 3
+        },
+        {
+          "key": "Lúc truy vấn: embed câu hỏi bằng cùng model, truy xuất top-k chunk liên quan",
+          "points": 3
+        },
+        {
+          "key": "Đưa chunk vào prompt với ràng buộc chỉ dùng ngữ cảnh, cho phép trả lời không biết",
+          "points": 2
+        },
+        {
+          "key": "LLM sinh câu trả lời kèm trích dẫn trỏ về chunk/nguồn đã truy xuất",
+          "points": 2
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng RAG huấn luyện lại hoặc cập nhật trọng số của LLM",
+          "penalty": 3,
+          "critical": true
+        }
+      ],
+      "source": {
+        "file": "AI_Engineer_Interview_Notes.pdf",
+        "page": 6,
+        "question_label": "Q?"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "genai_rag_002",
+      "topic": "GenAI_RAG_Agents",
+      "difficulty_tier": "fundamental",
+      "question": "Khi xây RAG, bạn chọn kích thước chunk và overlap như thế nào?",
+      "core_technical_truth": "Chunk nên bám theo đơn vị nghĩa (heading, đoạn, danh sách, không cắt giữa bảng hay code) rồi mới giới hạn theo số token. Chunk quá nhỏ mất ngữ cảnh; quá lớn loãng nghĩa, tốn context và giảm độ chính xác truy xuất. Overlap vừa phải giữ thông tin nằm ở ranh giới nhưng quá nhiều sẽ phình index và gây trùng lặp trong top-k; tham số nên chọn bằng đo recall@k trên tập câu hỏi.",
+      "must_have_keys": [
+        {
+          "key": "Ưu tiên cắt theo ranh giới nghĩa/cấu trúc (heading, đoạn, không cắt giữa bảng/code) rồi giới hạn số token",
+          "points": 2.5
+        },
+        {
+          "key": "Chunk quá nhỏ mất ngữ cảnh; quá lớn loãng nghĩa, tốn context, giảm độ chính xác truy xuất",
+          "points": 2.5
+        },
+        {
+          "key": "Overlap giữ thông tin ở ranh giới; overlap quá nhiều gây trùng lặp kết quả và phình index",
+          "points": 2.5
+        },
+        {
+          "key": "Chọn tham số bằng đo recall@k hoặc kiểm tra thủ công trên tập câu hỏi, không chọn theo cảm tính",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng chunk càng lớn càng tốt vì LLM có nhiều ngữ cảnh hơn",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng có một kích thước chunk chuẩn dùng được cho mọi loại dữ liệu",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "RAG-Architectures-for-AI-Engineers.pdf",
+        "page": 8,
+        "question_label": null
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "genai_rag_003",
+      "topic": "GenAI_RAG_Agents",
+      "difficulty_tier": "advanced",
+      "question": "Hybrid search kết hợp dense retrieval với BM25 là gì? Vì sao hai cách này bổ sung cho nhau và gộp kết quả thế nào?",
+      "core_technical_truth": "Dense retrieval bắt được các cách diễn đạt khác nhau cùng nghĩa nhưng hay trượt với chuỗi chính xác hiếm như mã lỗi, ID, tên riêng; BM25 khớp từ khóa chính xác dựa trên tần suất từ và IDF nhưng không hiểu đồng nghĩa. Hybrid chạy cả hai rồi gộp; vì điểm của hai bên khác thang đo nên hoặc gộp theo thứ hạng như Reciprocal Rank Fusion (tài liệu xếp cao ở nhiều danh sách được ưu tiên), hoặc chuẩn hóa điểm (min-max, z-score) rồi cộng có trọng số; sau đó có thể rerank.",
+      "must_have_keys": [
+        {
+          "key": "Dense mạnh về đồng nghĩa/diễn đạt khác nhau nhưng yếu với token chính xác hiếm (mã lỗi, ID, tên riêng)",
+          "points": 2.5
+        },
+        {
+          "key": "BM25 (sparse, dựa trên tần suất từ và IDF) mạnh về khớp chính xác nhưng không hiểu đồng nghĩa",
+          "points": 2.5
+        },
+        {
+          "key": "Điểm của hai bộ truy xuất khác thang đo nên không cộng trực tiếp điểm thô",
+          "points": 2
+        },
+        {
+          "key": "Nêu một cách gộp hợp lệ: gộp theo thứ hạng như RRF (không cần đọc công thức) hoặc chuẩn hóa điểm rồi cộng có trọng số",
+          "points": 3
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cộng thẳng điểm cosine và điểm BM25 thô rồi xếp hạng",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng dense retrieval luôn tốt hơn BM25 nên không cần tìm theo từ khóa",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "RAG-Architectures-for-AI-Engineers.pdf",
+        "page": 28,
+        "question_label": null
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "genai_rag_004",
+      "topic": "GenAI_RAG_Agents",
+      "difficulty_tier": "advanced",
+      "question": "Reranking trong RAG là gì? Cross-encoder khác bi-encoder thế nào và vì sao chỉ dùng cross-encoder ở bước rerank?",
+      "core_technical_truth": "Bi-encoder embed câu hỏi và tài liệu riêng rẽ nên embedding tài liệu tính sẵn được và tìm nhanh bằng ANN. Cross-encoder đưa cặp (câu hỏi, tài liệu) vào cùng một model để chấm độ liên quan, chính xác hơn nhưng phải chạy cho từng cặp nên chậm. Vì vậy pipeline thường truy xuất rộng vài chục ứng viên rồi rerank xuống vài chunk; rerank cải thiện precision chứ không cứu được khi chunk đúng không có trong tập ứng viên.",
+      "must_have_keys": [
+        {
+          "key": "Bi-encoder: embed câu hỏi và tài liệu riêng, tài liệu tính trước, tìm nhanh bằng ANN",
+          "points": 2.5
+        },
+        {
+          "key": "Cross-encoder: chấm điểm cặp câu hỏi–tài liệu cùng lúc trong một model, chính xác hơn",
+          "points": 2.5
+        },
+        {
+          "key": "Cross-encoder chậm vì chạy cho từng cặp, không tính trước được, nên chỉ dùng trên tập ứng viên nhỏ",
+          "points": 2.5
+        },
+        {
+          "key": "Pipeline: truy xuất rộng (vd 20–50) rồi rerank xuống ít chunk (vd 3–8); hữu ích khi recall ổn mà precision thấp",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Dùng cross-encoder quét toàn bộ kho tài liệu thay cho bước truy xuất ban đầu",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng reranking sửa được trường hợp chunk đúng không nằm trong tập ứng viên",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "RAG-Architectures-for-AI-Engineers.pdf",
+        "page": 8,
+        "question_label": null
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "genai_rag_005",
+      "topic": "GenAI_RAG_Agents",
+      "difficulty_tier": "advanced",
+      "question": "Làm sao bạn biết hệ thống RAG của mình thực sự hoạt động tốt? Bạn đánh giá nó như thế nào?",
+      "core_technical_truth": "Xây một golden set gồm câu hỏi, bằng chứng đúng và đáp án mong đợi, rồi đánh giá riêng hai tầng: retrieval bằng recall@k hoặc MRR, generation bằng faithfulness (mọi khẳng định có căn cứ trong ngữ cảnh), độ đúng và độ liên quan của câu trả lời, độ đúng của trích dẫn. LLM-as-judge giúp chấm quy mô lớn nhưng phải kiểm định với đánh giá của người trên một mẫu.",
+      "must_have_keys": [
+        {
+          "key": "Xây golden set: câu hỏi, bằng chứng/chunk đúng, đáp án mong đợi",
+          "points": 2
+        },
+        {
+          "key": "Metric retrieval: recall@k/hit rate, MRR",
+          "points": 2.5
+        },
+        {
+          "key": "Metric generation: faithfulness (có căn cứ trong ngữ cảnh), độ đúng/độ liên quan của câu trả lời, độ đúng trích dẫn",
+          "points": 2.5
+        },
+        {
+          "key": "Tách hai tầng để biết lỗi nằm ở retrieval hay generation",
+          "points": 1.5
+        },
+        {
+          "key": "LLM-as-judge để chấm quy mô lớn nhưng phải kiểm định với đánh giá của người trên một mẫu",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Đánh giá bằng cách thử vài câu demo thấy ổn",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng câu trả lời trôi chảy, nghe hợp lý nghĩa là có căn cứ trong tài liệu",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "AI_Engineer_Interview_Notes.pdf",
+        "page": 6,
+        "question_label": null
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "genai_rag_006",
+      "topic": "GenAI_RAG_Agents",
+      "difficulty_tier": "advanced",
+      "question": "Hệ thống RAG của bạn trả lời trôi chảy nhưng sai. Bạn debug theo thứ tự nào?",
+      "core_technical_truth": "Tách retrieval khỏi generation: kiểm tra chunk chứa thông tin đúng có nằm trong top-k không. Nếu không, xem dữ liệu nguồn có thật sự chứa thông tin đó và có được nạp, parse đúng không (PDF, bảng, OCR); nếu nguồn ổn thì là lỗi retrieval (chunking, embedding, metadata filter, cần hybrid search hay viết lại câu truy vấn). Nếu chunk đúng có trong top-k mà vẫn sai, đó là lỗi generation (prompt không ép bám ngữ cảnh và trích dẫn, ngữ cảnh nhiễu). Mỗi lần chỉ thay một thứ và đo lại.",
+      "must_have_keys": [
+        {
+          "key": "Kiểm tra đầu tiên: chunk chứa thông tin đúng có nằm trong top-k không",
+          "points": 3
+        },
+        {
+          "key": "Kiểm tra dữ liệu nguồn có chứa thông tin đó và được nạp/parse đúng (PDF, bảng, OCR) hay không",
+          "points": 1.5
+        },
+        {
+          "key": "Nguồn ổn mà chunk đúng không lên top-k: lỗi retrieval, xem chunking, embedding, metadata filter, thử hybrid/rerank/viết lại truy vấn",
+          "points": 2.5
+        },
+        {
+          "key": "Chunk đúng có trong top-k mà vẫn sai: lỗi generation, ép chỉ trả lời từ ngữ cảnh kèm trích dẫn, giảm nhiễu ngữ cảnh, cho phép trả lời không biết",
+          "points": 2
+        },
+        {
+          "key": "Mỗi lần thay một thứ và đo lại trên tập đánh giá cố định",
+          "points": 1
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Chỉ liên tục sửa prompt mà không kiểm tra kết quả truy xuất",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Đổi sang LLM lớn hơn là bước sửa đầu tiên",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "AI_Engineer_Interview_Notes.pdf",
+        "page": 6,
+        "question_label": "Q?"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "genai_rag_007",
+      "topic": "GenAI_RAG_Agents",
+      "difficulty_tier": "fundamental",
+      "question": "Khi nào nên dùng prompting, khi nào dùng RAG và khi nào nên fine-tune mô hình?",
+      "core_technical_truth": "Prompting nên thử trước vì rẻ và đổi nhanh, đủ cho chỉ dẫn, định dạng, giọng văn. RAG dùng khi cần kiến thức ngoài, nội bộ hoặc thay đổi thường xuyên và cần trích dẫn nguồn. Fine-tuning dùng khi cần hành vi, phong cách, định dạng nhất quán hoặc muốn chưng cất sang model nhỏ hơn, và có đủ dữ liệu chất lượng; nó kém phù hợp cho kiến thức thay đổi thường xuyên hoặc cần trích dẫn nguồn, vì phải train lại và không chỉ ra được nguồn.",
+      "must_have_keys": [
+        {
+          "key": "Prompting trước tiên: rẻ, lặp nhanh, đủ cho chỉ dẫn, định dạng, giọng văn",
+          "points": 2.5
+        },
+        {
+          "key": "RAG khi cần kiến thức ngoài/nội bộ/thay đổi thường xuyên và cần trích dẫn nguồn",
+          "points": 3
+        },
+        {
+          "key": "Fine-tuning khi cần hành vi/phong cách/định dạng nhất quán hoặc chưng cất sang model nhỏ, rẻ hơn, và có đủ dữ liệu chất lượng",
+          "points": 2.5
+        },
+        {
+          "key": "Fine-tuning kém phù hợp với kiến thức thay đổi thường xuyên hoặc cần trích dẫn nguồn (phải train lại, tốn chi phí)",
+          "points": 2
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Chọn fine-tuning để mô hình nắm tài liệu được cập nhật hằng tuần",
+          "penalty": 2.5,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng fine-tuning loại bỏ được hallucination",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "AI_Engineer_Interview_Notes.pdf",
+        "page": 10,
+        "question_label": "Q?"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "genai_rag_008",
+      "topic": "GenAI_RAG_Agents",
+      "difficulty_tier": "fundamental",
+      "question": "Agent khác một chain cố định ở điểm nào? Giải thích vòng lặp ReAct.",
+      "core_technical_truth": "Chain là chuỗi bước cố định do lập trình viên định sẵn; agent để LLM tự quyết định bước và tool tiếp theo lúc chạy. ReAct lặp Thought, Action (gọi tool qua structured output), Observation (kết quả tool) cho đến khi có câu trả lời hoặc chạm giới hạn số vòng. Agent linh hoạt nhưng khó kiểm soát, khó debug và tốn hơn; khi luồng biết trước thì chain đơn giản và dễ kiểm thử hơn.",
+      "must_have_keys": [
+        {
+          "key": "Chain: các bước cố định do lập trình viên định nghĩa; agent: LLM tự chọn bước/tool lúc chạy",
+          "points": 2.5
+        },
+        {
+          "key": "ReAct: vòng Thought, Action (gọi tool), Observation (kết quả) lặp lại",
+          "points": 3
+        },
+        {
+          "key": "Dừng khi có câu trả lời cuối hoặc chạm giới hạn số vòng/ngân sách",
+          "points": 2
+        },
+        {
+          "key": "Đánh đổi: agent linh hoạt nhưng khó kiểm soát, khó debug, tốn hơn; luồng biết trước thì dùng chain",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng agent luôn tốt hơn pipeline cố định nên dùng cho mọi bài toán",
+          "penalty": 1.5,
+          "critical": false
+        },
+        {
+          "trap": "Không đặt giới hạn số vòng lặp vì tin rằng mô hình sẽ tự biết khi nào dừng",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "AI_Engineer_Interview_Notes.pdf",
+        "page": 8,
+        "question_label": "Q?"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "genai_rag_009",
+      "topic": "GenAI_RAG_Agents",
+      "difficulty_tier": "fundamental",
+      "question": "Tool calling (function calling) của LLM hoạt động như thế nào? Làm sao giảm việc model gọi sai tool hoặc truyền sai tham số?",
+      "core_technical_truth": "LLM không tự thực thi gì: nó sinh structured output (thường là JSON) theo schema của hàm, code ứng dụng kiểm tra tham số, thực thi hàm rồi đưa kết quả trở lại context cho model tiếp tục. Giảm gọi sai bằng schema rõ ràng (mô tả, kiểu, trường bắt buộc, enum), ít tool với mô tả tách biệt, chế độ structured output/strict schema nếu có, validate trước khi chạy và trả lỗi validate về như một observation để model tự sửa, có giới hạn retry.",
+      "must_have_keys": [
+        {
+          "key": "Model chỉ sinh structured output (JSON) theo schema; code ứng dụng mới thực thi hàm",
+          "points": 3
+        },
+        {
+          "key": "Kết quả tool được đưa lại vào context để model tiếp tục suy luận",
+          "points": 2
+        },
+        {
+          "key": "Schema rõ ràng: mô tả, kiểu dữ liệu, trường bắt buộc, enum; ít tool với mô tả tách biệt, dùng strict schema nếu có",
+          "points": 2.5
+        },
+        {
+          "key": "Validate tham số trước khi chạy, trả lỗi validate về để model tự sửa, giới hạn số lần retry",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng LLM tự chạy code hoặc gọi API trực tiếp",
+          "penalty": 2.5,
+          "critical": false
+        },
+        {
+          "trap": "Thực thi ngay tham số do model sinh ra mà không validate",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "AI_Engineer_Interview_Notes.pdf",
+        "page": 8,
+        "question_label": null
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "genai_rag_010",
+      "topic": "GenAI_RAG_Agents",
+      "difficulty_tier": "advanced",
+      "question": "Prompt injection là gì? Một agent vừa đọc nội dung web vừa có tool ghi dữ liệu thì có rủi ro gì và phòng chống thế nào?",
+      "core_technical_truth": "Prompt injection là chỉ dẫn độc hại nằm trong nội dung không tin cậy (input người dùng, trang web, tài liệu truy xuất, output của tool) khiến model bỏ qua chỉ dẫn hệ thống. Indirect injection nguy hiểm vì nằm trong dữ liệu model đọc chứ không chỉ trong ô chat. Không biện pháp đơn lẻ nào chặn tuyệt đối nên cần nhiều lớp: tách nội dung ngoài khỏi chỉ dẫn và coi nó là dữ liệu, quyền tối thiểu cho tool, người xác nhận hành động không đảo ngược, lọc và validate, log và giám sát.",
+      "must_have_keys": [
+        {
+          "key": "Định nghĩa: chỉ dẫn độc hại trong nội dung không tin cậy ghi đè chỉ dẫn hệ thống",
+          "points": 2
+        },
+        {
+          "key": "Indirect injection: nằm trong trang web, tài liệu truy xuất, output của tool chứ không chỉ ô chat",
+          "points": 2
+        },
+        {
+          "key": "Coi nội dung bên ngoài là dữ liệu, phân tách rõ khỏi chỉ dẫn",
+          "points": 2
+        },
+        {
+          "key": "Quyền tối thiểu cho tool và cần người xác nhận với hành động không đảo ngược",
+          "points": 2.5
+        },
+        {
+          "key": "Phòng thủ nhiều lớp kèm log/giám sát, vì không có biện pháp đơn lẻ nào chặn tuyệt đối",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng chỉ cần thêm câu dặn mô hình bỏ qua chỉ dẫn trong tài liệu vào system prompt là đủ",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng chỉ input người dùng gõ vào mới cần kiểm soát, tài liệu truy xuất được thì an toàn",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "AI_Engineer_Interview_Notes.pdf",
+        "page": 9,
+        "question_label": "Q?"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "genai_rag_011",
+      "topic": "GenAI_RAG_Agents",
+      "difficulty_tier": "advanced",
+      "question": "Dùng LLM làm giám khảo (LLM-as-judge) để chấm output có những thiên lệch gì và giảm thiểu ra sao?",
+      "core_technical_truth": "LLM-as-judge dùng một model mạnh chấm output theo tiêu chí, giúp đánh giá quy mô lớn. Các thiên lệch đã biết gồm verbosity bias (thích câu trả lời dài), position bias (bị ảnh hưởng bởi thứ tự phương án khi so sánh cặp) và self-preference (thích output giống văn phong của chính nó). Giảm bằng tiêu chí chấm cụ thể có tham chiếu, đảo vị trí khi so sánh cặp, và hiệu chỉnh với nhãn của người trên một mẫu trước khi tin.",
+      "must_have_keys": [
+        {
+          "key": "Dùng LLM chấm output theo tiêu chí để đánh giá nhanh, quy mô lớn",
+          "points": 1
+        },
+        {
+          "key": "Nêu và giải thích đúng ít nhất hai thiên lệch phổ biến: thích câu dài (verbosity), bị ảnh hưởng bởi thứ tự phương án (position), thích văn phong của chính nó (self-preference)",
+          "points": 5
+        },
+        {
+          "key": "Giảm thiểu bằng tiêu chí chấm cụ thể có tham chiếu và đảo vị trí khi so sánh cặp",
+          "points": 2
+        },
+        {
+          "key": "Hiệu chỉnh, đối chiếu điểm của giám khảo với nhãn của người trên một mẫu trước khi tin",
+          "points": 2
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Coi điểm của LLM giám khảo là sự thật, không cần đối chiếu với người",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "AI_Engineer_Interview_Notes.pdf",
+        "page": 12,
+        "question_label": "Q?"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "data_pipe_001",
+      "topic": "Data_Pipeline",
+      "difficulty_tier": "fundamental",
+      "question": "Data leakage là gì? Cho ví dụ và cách phát hiện, phòng tránh.",
+      "core_technical_truth": "Data leakage là khi thông tin không có sẵn lúc dự đoán thật (từ tập test/validation, từ tương lai hoặc suy ra từ nhãn) lọt vào quá trình train hay chọn mô hình, làm điểm đánh giá cao ảo. Ví dụ: fit scaler hay imputer trên toàn bộ dữ liệu trước khi chia, chia ngẫu nhiên dữ liệu thời gian, cùng một thực thể nằm ở cả train và test, feature chỉ có sau khi biết kết quả. Dấu hiệu là điểm cao bất thường rồi sụt khi triển khai.",
+      "must_have_keys": [
+        {
+          "key": "Định nghĩa: thông tin không có lúc dự đoán thật (từ test, tương lai, nhãn) lọt vào lúc train, làm điểm đánh giá cao ảo",
+          "points": 3
+        },
+        {
+          "key": "Nêu được ít nhất hai ví dụ cụ thể: fit scaler/imputer trên toàn bộ dữ liệu trước khi chia, chia ngẫu nhiên dữ liệu thời gian, trùng thực thể giữa train và test, feature chỉ có sau khi biết kết quả",
+          "points": 3
+        },
+        {
+          "key": "Phòng tránh: chia tập trước, fit mọi bước tiền xử lý chỉ trên train (dùng pipeline), chia theo thời gian/nhóm khi cần",
+          "points": 2.5
+        },
+        {
+          "key": "Phát hiện: điểm cao bất thường, sụt mạnh khi triển khai, một feature quan trọng bất thường",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng chuẩn hóa toàn bộ dữ liệu rồi mới chia tập là đúng",
+          "penalty": 3,
+          "critical": true
+        },
+        {
+          "trap": "Cho rằng điểm validation càng cao thì càng chứng tỏ pipeline không có vấn đề",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "data_pipe_002",
+      "topic": "Data_Pipeline",
+      "difficulty_tier": "fundamental",
+      "question": "Vai trò của tập train, validation và test là gì? Bạn chia dữ liệu như thế nào để kết quả đánh giá đáng tin?",
+      "core_technical_truth": "Tập train để học tham số, validation để chọn hyperparameter, mô hình và early stopping, test giữ riêng và chỉ dùng ở cuối để ước lượng hiệu năng trên dữ liệu mới. Cách chia phải mô phỏng lúc triển khai: theo thời gian với dữ liệu thời gian, theo nhóm khi có nhiều bản ghi của cùng một thực thể, stratified khi lớp mất cân bằng.",
+      "must_have_keys": [
+        {
+          "key": "Train học tham số; validation chọn hyperparameter/mô hình/early stopping; test chỉ dùng ở cuối để ước lượng khách quan",
+          "points": 3.5
+        },
+        {
+          "key": "Không dùng test để tinh chỉnh, nếu không ước lượng sẽ lạc quan",
+          "points": 2
+        },
+        {
+          "key": "Chia mô phỏng điều kiện triển khai: theo thời gian với dữ liệu thời gian, theo nhóm/thực thể để tránh trùng",
+          "points": 2.5
+        },
+        {
+          "key": "Stratified split giữ tỉ lệ lớp khi dữ liệu mất cân bằng",
+          "points": 1
+        },
+        {
+          "key": "Khi dữ liệu ít có thể dùng cross-validation thay cho một tập validation cố định",
+          "points": 1
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Chọn hyperparameter dựa trên điểm của tập test",
+          "penalty": 3,
+          "critical": true
+        },
+        {
+          "trap": "Cho rằng tập validation và tập test là một, dùng thay nhau được",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "data_pipe_003",
+      "topic": "Data_Pipeline",
+      "difficulty_tier": "fundamental",
+      "question": "Bạn xử lý giá trị thiếu (missing values) trong dữ liệu dạng bảng như thế nào?",
+      "core_technical_truth": "Trước hết tìm hiểu vì sao dữ liệu thiếu, vì việc thiếu có thể mang thông tin. Có thể bỏ dòng hoặc cột khi hợp lý, impute bằng median/mean cho số, mode hoặc nhãn riêng cho categorical, hoặc impute bằng mô hình, kèm cờ đánh dấu bị thiếu. Thống kê dùng để impute phải tính trên tập train rồi áp cho validation/test.",
+      "must_have_keys": [
+        {
+          "key": "Tìm hiểu nguyên nhân thiếu trước; việc thiếu có thể mang thông tin",
+          "points": 2
+        },
+        {
+          "key": "Bỏ dòng/cột khi hợp lý và nêu được rủi ro mất dữ liệu hoặc gây lệch",
+          "points": 2
+        },
+        {
+          "key": "Impute: median/mean cho số (median bền với outlier), mode hoặc nhãn riêng cho categorical, hoặc impute bằng mô hình",
+          "points": 2.5
+        },
+        {
+          "key": "Thêm cờ missing indicator để giữ thông tin bị thiếu",
+          "points": 1.5
+        },
+        {
+          "key": "Fit imputer chỉ trên train rồi áp cho validation/test",
+          "points": 2
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Thay mọi giá trị thiếu bằng 0 cho tất cả các cột mà không xét ý nghĩa",
+          "penalty": 1.5,
+          "critical": false
+        },
+        {
+          "trap": "Tính mean để impute trên toàn bộ dữ liệu, gồm cả tập test",
+          "penalty": 3,
+          "critical": true
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "data_pipe_004",
+      "topic": "Data_Pipeline",
+      "difficulty_tier": "fundamental",
+      "question": "Standardization và min-max scaling khác nhau thế nào? Mô hình nào cần scale feature, mô hình nào không?",
+      "core_technical_truth": "Standardization đưa feature về mean 0, độ lệch chuẩn 1; min-max đưa về khoảng [0, 1] và nhạy với outlier. Các mô hình dựa trên khoảng cách, gradient hoặc regularization (KNN, SVM, k-means, PCA, mô hình tuyến tính có regularization, neural network) cần scale; mô hình cây gần như không bị ảnh hưởng. Scaler fit trên train rồi dùng đúng tham số đó cho validation, test và lúc production.",
+      "must_have_keys": [
+        {
+          "key": "Standardization: trừ mean rồi chia độ lệch chuẩn, đưa feature về mean 0 và độ lệch chuẩn 1",
+          "points": 2
+        },
+        {
+          "key": "Min-max: đưa về khoảng [0, 1], nhạy với outlier",
+          "points": 2
+        },
+        {
+          "key": "Cần cho mô hình dựa khoảng cách/gradient/regularization: KNN, SVM, k-means, PCA, tuyến tính có regularization, neural network",
+          "points": 2.5
+        },
+        {
+          "key": "Mô hình cây (decision tree, random forest, gradient boosting) gần như không bị ảnh hưởng bởi scale",
+          "points": 1.5
+        },
+        {
+          "key": "Fit scaler trên train, lưu lại và dùng đúng tham số đó cho validation/test và lúc production",
+          "points": 2
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Fit lại scaler riêng trên tập test hoặc trên dữ liệu lúc serving",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng mọi mô hình đều bắt buộc phải scale feature",
+          "penalty": 1,
+          "critical": false
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "data_pipe_005",
+      "topic": "Data_Pipeline",
+      "difficulty_tier": "advanced",
+      "question": "Bạn mã hóa biến categorical như thế nào? So sánh one-hot, label/ordinal encoding và target encoding.",
+      "core_technical_truth": "One-hot tạo một cột nhị phân cho mỗi giá trị, không áp thứ tự giả nhưng nổ chiều khi có nhiều giá trị. Ordinal/label encoding gán số nguyên, chỉ hợp khi biến có thứ tự thật hoặc dùng với mô hình cây. Target encoding thay giá trị bằng thống kê của nhãn theo nhóm, mạnh với biến nhiều giá trị nhưng dễ gây leakage nên phải tính out-of-fold hoặc chỉ trên train; cần xử lý giá trị chưa gặp lúc inference.",
+      "must_have_keys": [
+        {
+          "key": "One-hot: mỗi giá trị một cột nhị phân, không áp thứ tự giả; nhược điểm nổ chiều khi nhiều giá trị",
+          "points": 2.5
+        },
+        {
+          "key": "Label/ordinal encoding: số nguyên, chỉ hợp khi có thứ tự thật hoặc dùng với mô hình cây",
+          "points": 2.5
+        },
+        {
+          "key": "Nhiều giá trị: target encoding/hashing/embedding; target encoding phải tính trên train (out-of-fold) để tránh leakage",
+          "points": 3
+        },
+        {
+          "key": "Xử lý giá trị chưa gặp lúc inference (nhóm other, handle_unknown)",
+          "points": 2
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Gán 0, 1, 2... cho biến không có thứ tự rồi đưa vào mô hình tuyến tính như một số liên tục",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Tính target encoding trên toàn bộ dữ liệu, gồm cả tập test",
+          "penalty": 3,
+          "critical": true
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "data_pipe_006",
+      "topic": "Data_Pipeline",
+      "difficulty_tier": "advanced",
+      "question": "Training–serving skew, data drift và concept drift là gì? Bạn phòng tránh và theo dõi chúng như thế nào sau khi triển khai?",
+      "core_technical_truth": "Training–serving skew là khi dữ liệu hoặc cách tính feature lúc serving khác lúc train (code tiền xử lý viết lại, nguồn khác, tham số khác). Data drift là phân phối input thay đổi theo thời gian; concept drift là quan hệ giữa input và nhãn thay đổi. Phòng tránh bằng một pipeline tiền xử lý dùng chung, đóng gói cùng mô hình; theo dõi phân phối feature, dự đoán và metric khi có nhãn, retrain theo lịch hoặc khi có cảnh báo.",
+      "must_have_keys": [
+        {
+          "key": "Training–serving skew: feature lúc serving được tính khác lúc train (code viết lại, nguồn khác, tham số khác)",
+          "points": 2.5
+        },
+        {
+          "key": "Data drift: phân phối input thay đổi theo thời gian",
+          "points": 2
+        },
+        {
+          "key": "Concept drift: quan hệ giữa input và nhãn thay đổi, mô hình cũ sai dù input trông bình thường",
+          "points": 2
+        },
+        {
+          "key": "Phòng tránh: dùng chung một pipeline tiền xử lý đóng gói cùng mô hình",
+          "points": 2
+        },
+        {
+          "key": "Theo dõi phân phối feature/dự đoán và metric khi có nhãn, retrain theo lịch hoặc khi có cảnh báo",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng mô hình đạt điểm tốt offline thì không cần giám sát sau khi triển khai",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Cho rằng data drift và concept drift là một",
+          "penalty": 1,
+          "critical": false
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "data_pipe_007",
+      "topic": "Data_Pipeline",
+      "difficulty_tier": "advanced",
+      "question": "Làm thế nào để kết quả huấn luyện của bạn tái lập được (reproducible)?",
+      "core_technical_truth": "Cần ghi lại và cố định mọi thứ ảnh hưởng tới kết quả: phiên bản dữ liệu và cách chia tập, commit code, cấu hình và hyperparameter, môi trường (khóa phiên bản dependency), random seed. Các bước tiền xử lý viết thành pipeline chạy lại được thay vì sửa tay, có kiểm tra schema và chất lượng dữ liệu đầu vào. Cố định seed vẫn chưa đủ vì một số phép toán trên GPU không tất định.",
+      "must_have_keys": [
+        {
+          "key": "Version dữ liệu (snapshot/hash/công cụ như DVC) và ghi lại cách chia tập",
+          "points": 2.5
+        },
+        {
+          "key": "Ghi lại commit code, cấu hình/hyperparameter, môi trường (khóa phiên bản dependency)",
+          "points": 2
+        },
+        {
+          "key": "Cố định random seed, biết rằng một số phép toán trên GPU vẫn có thể không tất định",
+          "points": 1.5
+        },
+        {
+          "key": "Tiền xử lý là pipeline có thứ tự, chạy lại được, không sửa tay trong notebook",
+          "points": 2
+        },
+        {
+          "key": "Theo dõi thí nghiệm (experiment tracking): log metric, lưu artifact/checkpoint gắn với từng lần chạy",
+          "points": 2
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Cho rằng chỉ cần cố định random seed là đủ để tái lập kết quả",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "data_pipe_008",
+      "topic": "Data_Pipeline",
+      "difficulty_tier": "fundamental",
+      "question": "Trước khi huấn luyện mô hình trên một tập dữ liệu mới, bạn khám phá dữ liệu (EDA) như thế nào?",
+      "core_technical_truth": "EDA giúp hiểu dữ liệu trước khi mô hình hóa: kiểm tra kích thước, kiểu dữ liệu, giá trị thiếu, bản ghi trùng; xem phân phối từng feature và nhãn (mất cân bằng lớp); tìm outlier và giá trị bất thường rồi đối chiếu nghiệp vụ; xem quan hệ giữa feature và nhãn, cảnh giác với feature mạnh bất thường vì có thể là leakage.",
+      "must_have_keys": [
+        {
+          "key": "Kiểm tra cấu trúc: số dòng/cột, kiểu dữ liệu, giá trị thiếu, bản ghi trùng",
+          "points": 2.5
+        },
+        {
+          "key": "Xem phân phối feature và nhãn, phát hiện mất cân bằng lớp",
+          "points": 2.5
+        },
+        {
+          "key": "Tìm outlier/giá trị bất thường và quyết định xử lý dựa trên nghiệp vụ (lỗi nhập liệu hay giá trị thật)",
+          "points": 2.5
+        },
+        {
+          "key": "Xem quan hệ giữa feature và nhãn, cảnh giác feature mạnh bất thường có thể là leakage",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Xóa mọi outlier một cách máy móc mà không xem chúng có phải giá trị thật quan trọng",
+          "penalty": 1.5,
+          "critical": false
+        },
+        {
+          "trap": "Làm EDA và quyết định quy tắc lọc dữ liệu hay chọn feature dựa trên cả tập test",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "behav_001",
+      "topic": "Behavioral",
+      "difficulty_tier": "fundamental",
+      "question": "Hãy kể về một khó khăn hoặc thử thách kỹ thuật bạn gặp trong một dự án, cách bạn xử lý nó và bạn rút ra được gì.",
+      "core_technical_truth": "Câu trả lời tốt theo cấu trúc STAR: bối cảnh cụ thể, nhiệm vụ của chính ứng viên, các hành động cụ thể do ứng viên làm kèm lý do, kết quả đo được nếu có, và bài học rút ra. Chấm theo mức đầy đủ và cụ thể của câu chuyện, không chấm đúng sai về quan điểm.",
+      "must_have_keys": [
+        {
+          "key": "Situation: bối cảnh cụ thể, ngắn gọn (dự án, vai trò, ràng buộc)",
+          "points": 2
+        },
+        {
+          "key": "Task: nêu rõ trách nhiệm/mục tiêu của chính ứng viên",
+          "points": 1.5
+        },
+        {
+          "key": "Action: các bước cụ thể do chính ứng viên làm, có lý do cho lựa chọn",
+          "points": 3
+        },
+        {
+          "key": "Result: kết quả cụ thể, có số liệu nếu được",
+          "points": 2
+        },
+        {
+          "key": "Bài học rút ra hoặc điều đã áp dụng về sau",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Kể chung chung hoặc giả định điều mình sẽ làm, không có tình huống thật",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Đổ lỗi cho người khác, không nói đến phần việc của mình",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Top_26_Cau_Hoi_Phong_Van_Xin_Viec.pdf",
+        "page": 4,
+        "question_label": "Q8"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "behav_002",
+      "topic": "Behavioral",
+      "difficulty_tier": "fundamental",
+      "question": "Hãy kể về một lần bạn thất bại hoặc mắc sai lầm trong học tập hay dự án. Bạn đã học được gì?",
+      "core_technical_truth": "Câu trả lời tốt chọn một thất bại thật, nhận rõ phần trách nhiệm của mình, mô tả hành động khắc phục, bài học cụ thể và cách đã áp dụng bài học đó ở lần sau. Chấm theo mức đầy đủ và trung thực của câu chuyện, không chấm đúng sai về quan điểm.",
+      "must_have_keys": [
+        {
+          "key": "Chọn một thất bại thật, có thực chất",
+          "points": 2
+        },
+        {
+          "key": "Nhận rõ phần trách nhiệm của mình",
+          "points": 2.5
+        },
+        {
+          "key": "Hành động khắc phục cụ thể sau khi nhận ra sai sót",
+          "points": 2
+        },
+        {
+          "key": "Bài học rút ra cụ thể",
+          "points": 2.5
+        },
+        {
+          "key": "Nguyên tắc hoặc cách làm cụ thể đã áp dụng hay sẽ áp dụng từ bài học đó",
+          "points": 1
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Nói rằng mình chưa từng thất bại",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Đổ lỗi hoàn toàn cho người khác hoặc hoàn cảnh",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Top_26_Cau_Hoi_Phong_Van_Xin_Viec.pdf",
+        "page": 9,
+        "question_label": "Q19"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "behav_003",
+      "topic": "Behavioral",
+      "difficulty_tier": "fundamental",
+      "question": "Điểm yếu lớn nhất của bạn liên quan đến công việc là gì, và bạn đang làm gì để cải thiện?",
+      "core_technical_truth": "Câu trả lời tốt nêu một điểm yếu thật, cụ thể, kèm hành động cải thiện đang làm và tiến bộ có thể chỉ ra. Chấm theo mức cụ thể và tự nhận thức, không chấm đúng sai về quan điểm.",
+      "must_have_keys": [
+        {
+          "key": "Nêu một điểm yếu cụ thể liên quan đến công việc, không phải điểm mạnh trá hình",
+          "points": 3.5
+        },
+        {
+          "key": "Hành động cụ thể, có kế hoạch rõ ràng đang làm để cải thiện (việc gì, tần suất, nguồn học hoặc người hỗ trợ)",
+          "points": 5
+        },
+        {
+          "key": "Nêu được dấu hiệu tiến bộ hoặc minh chứng ban đầu",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Nêu điểm yếu sáo rỗng kiểu điểm mạnh trá hình mà không có hành động cải thiện",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Top_26_Cau_Hoi_Phong_Van_Xin_Viec.pdf",
+        "page": 7,
+        "question_label": "Q14"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "behav_004",
+      "topic": "Behavioral",
+      "difficulty_tier": "advanced",
+      "question": "Hãy kể về một lần bạn không đồng ý với quyết định của nhóm hoặc của người hướng dẫn. Bạn đã xử lý ra sao?",
+      "core_technical_truth": "Câu trả lời tốt có tình huống bất đồng cụ thể về công việc, cách trao đổi tôn trọng và đúng kênh, lắng nghe lý do của bên kia, dùng dữ liệu hoặc thử nghiệm để thuyết phục, và cách cam kết thực hiện quyết định cuối cùng kể cả khi không theo ý mình. Chấm theo cách xử lý, không chấm ai đúng ai sai.",
+      "must_have_keys": [
+        {
+          "key": "Tình huống bất đồng cụ thể về công việc",
+          "points": 2.5
+        },
+        {
+          "key": "Trao đổi tôn trọng, đúng kênh, lắng nghe lý do của bên kia",
+          "points": 2.5
+        },
+        {
+          "key": "Dựa vào dữ liệu, bằng chứng hoặc thử nghiệm để thuyết phục thay vì cảm tính",
+          "points": 2.5
+        },
+        {
+          "key": "Kết quả và cách cam kết thực hiện quyết định cuối cùng kể cả khi không theo ý mình",
+          "points": 2.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Tự làm theo ý mình, bỏ qua quyết định chung mà không trao đổi",
+          "penalty": 2,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Top_26_Cau_Hoi_Phong_Van_Xin_Viec.pdf",
+        "page": 8,
+        "question_label": "Q16"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "behav_005",
+      "topic": "Behavioral",
+      "difficulty_tier": "fundamental",
+      "question": "Bạn xử lý thế nào khi gặp áp lực, ví dụ deadline gấp trong một dự án? Kể một tình huống cụ thể.",
+      "core_technical_truth": "Câu trả lời tốt có tình huống áp lực cụ thể, cách ưu tiên và chia nhỏ công việc, giao tiếp sớm với nhóm về rủi ro hoặc thương lượng phạm vi, kết quả cụ thể và cách giữ chất lượng. Chấm theo mức đầy đủ và cụ thể, không chấm đúng sai về quan điểm.",
+      "must_have_keys": [
+        {
+          "key": "Ví dụ cụ thể về một tình huống áp lực",
+          "points": 2
+        },
+        {
+          "key": "Sắp xếp ưu tiên: chia nhỏ việc, xác định việc quan trọng nhất",
+          "points": 2.5
+        },
+        {
+          "key": "Giao tiếp sớm với nhóm/người liên quan về rủi ro, thương lượng phạm vi khi cần",
+          "points": 2.5
+        },
+        {
+          "key": "Kết quả cụ thể",
+          "points": 1.5
+        },
+        {
+          "key": "Cách giữ chất lượng công việc khi bị gấp (không bỏ qua kiểm tra quan trọng)",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Giấu việc chậm tiến độ đến phút chót",
+          "penalty": 2,
+          "critical": false
+        },
+        {
+          "trap": "Khẳng định mình không bao giờ bị áp lực mà không đưa ra ví dụ",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Top_26_Cau_Hoi_Phong_Van_Xin_Viec.pdf",
+        "page": 11,
+        "question_label": "Q21"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "behav_006",
+      "topic": "Behavioral",
+      "difficulty_tier": "advanced",
+      "question": "Hãy kể về một lần bạn phải tự học một công nghệ hoặc thư viện mới trong thời gian ngắn để hoàn thành công việc.",
+      "core_technical_truth": "Câu trả lời tốt nêu công nghệ và bối cảnh cụ thể, cách học có hệ thống (tài liệu chính thức, ví dụ nhỏ, thử nghiệm), việc áp dụng vào sản phẩm thật, cách kiểm chứng mình hiểu đúng và kết quả đạt được. Chấm theo mức cụ thể của câu chuyện, không chấm đúng sai về quan điểm.",
+      "must_have_keys": [
+        {
+          "key": "Công nghệ và bối cảnh cụ thể cần học",
+          "points": 2
+        },
+        {
+          "key": "Cách học có hệ thống: tài liệu chính thức, ví dụ nhỏ, thử nghiệm",
+          "points": 2.5
+        },
+        {
+          "key": "Áp dụng vào việc thật, có sản phẩm hoặc kết quả cụ thể",
+          "points": 2.5
+        },
+        {
+          "key": "Cách kiểm chứng mình hiểu đúng: viết test, hỏi người có kinh nghiệm, nhờ review",
+          "points": 1.5
+        },
+        {
+          "key": "Cách xoay xở với giới hạn thời gian/áp lực tiến độ khi vừa học vừa làm",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Chỉ kể đã xem khóa học mà không áp dụng vào việc gì",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": null,
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "behav_007",
+      "topic": "Behavioral",
+      "difficulty_tier": "fundamental",
+      "question": "Vì sao bạn ứng tuyển vào vị trí này?",
+      "core_technical_truth": "Câu trả lời tốt cho thấy đã tìm hiểu vị trí và sản phẩm, liên hệ yêu cầu trong mô tả công việc với kỹ năng hoặc dự án cụ thể của mình, nêu định hướng phát triển phù hợp, với thái độ tích cực. Chấm theo mức cụ thể và mức liên hệ với vị trí, không chấm đúng sai về quan điểm.",
+      "must_have_keys": [
+        {
+          "key": "Nêu điểm cụ thể bám theo thông tin trong JD hoặc lĩnh vực/sản phẩm của vị trí",
+          "points": 2.5
+        },
+        {
+          "key": "Liên hệ yêu cầu của vị trí với kỹ năng/dự án cụ thể của mình",
+          "points": 4
+        },
+        {
+          "key": "Định hướng phát triển và động lực cụ thể của bản thân khớp với vị trí",
+          "points": 3.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Trả lời chung chung, dùng được cho bất kỳ công ty nào",
+          "penalty": 1.5,
+          "critical": false
+        },
+        {
+          "trap": "Chê bai công ty, trường hay nhóm cũ để giải thích lý do ứng tuyển",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Top_26_Cau_Hoi_Phong_Van_Xin_Viec.pdf",
+        "page": 2,
+        "question_label": "Q4"
+      },
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    }
+  ]
+}

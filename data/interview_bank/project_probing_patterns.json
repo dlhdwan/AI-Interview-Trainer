@@ -1,0 +1,275 @@
+{
+  "schema_version": 1,
+  "patterns": [
+    {
+      "id": "probe_data_leakage_01",
+      "category": "data_leakage",
+      "intent": "Tìm hiểu cách ứng viên chia dữ liệu và lý do chọn cách đó",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Bạn chia dữ liệu để huấn luyện và đánh giá mô hình như thế nào, và vì sao chọn cách đó?"
+        },
+        {
+          "lang": "en",
+          "text": "How did you split your data for training and evaluation, and why?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_data_leakage_02",
+      "category": "data_leakage",
+      "intent": "Tìm hiểu trình tự xử lý dữ liệu trong dự án",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Bạn có thể kể lại theo thứ tự các bước xử lý dữ liệu, từ dữ liệu thô đến lúc đưa vào mô hình không?"
+        },
+        {
+          "lang": "en",
+          "text": "Can you walk me through, in order, every data processing step from raw data to model input?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_data_leakage_03",
+      "category": "data_leakage",
+      "intent": "Tìm hiểu cơ sở để ứng viên tin vào kết quả đánh giá",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Bạn dựa vào đâu để tin vào kết quả đánh giá của mô hình?"
+        },
+        {
+          "lang": "en",
+          "text": "What gives you confidence in your model's evaluation results?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_data_leakage_04",
+      "category": "data_leakage",
+      "intent": "Tìm hiểu nguồn gốc và cách tạo các feature",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Những feature nào quan trọng nhất trong mô hình của bạn, và bạn tạo ra chúng như thế nào?"
+        },
+        {
+          "lang": "en",
+          "text": "Which features mattered most in your model, and how did you build them?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_model_baseline_01",
+      "category": "model_baseline",
+      "intent": "Tìm hiểu cách ứng viên đánh giá hiệu quả mô hình",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Bạn dựa vào đâu hoặc mốc tham chiếu nào để đánh giá hiệu quả mô hình của mình?"
+        },
+        {
+          "lang": "en",
+          "text": "What benchmark or reference did you use to evaluate your model's performance?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_model_baseline_02",
+      "category": "model_baseline",
+      "intent": "Tìm hiểu lý do chọn mô hình",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Vì sao bạn chọn mô hình này mà không chọn một phương án khác?"
+        },
+        {
+          "lang": "en",
+          "text": "Why did you choose this model over the alternatives?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_model_baseline_03",
+      "category": "model_baseline",
+      "intent": "Tìm hiểu các hướng đã thử trước phiên bản cuối",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Bạn đã thử những hướng nào trước khi đến phiên bản cuối, và hướng nào không hiệu quả?"
+        },
+        {
+          "lang": "en",
+          "text": "What approaches did you try before the final version, and which ones did not work?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_model_baseline_04",
+      "category": "model_baseline",
+      "intent": "Tìm hiểu cách chọn hyperparameter",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Bạn chọn các hyperparameter chính như thế nào?"
+        },
+        {
+          "lang": "en",
+          "text": "How did you choose the main hyperparameters?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_loss_metric_01",
+      "category": "loss_metric",
+      "intent": "Tìm hiểu lựa chọn metric đánh giá",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Bạn dùng metric nào để đánh giá mô hình, và vì sao metric đó phù hợp với bài toán?"
+        },
+        {
+          "lang": "en",
+          "text": "Which metric did you use to evaluate the model, and why does it fit the problem?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_loss_metric_02",
+      "category": "loss_metric",
+      "intent": "Tìm hiểu lựa chọn hàm loss khi huấn luyện",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Bạn huấn luyện mô hình với hàm loss nào, và vì sao chọn nó?"
+        },
+        {
+          "lang": "en",
+          "text": "Which loss function did you train with, and why?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_loss_metric_03",
+      "category": "loss_metric",
+      "intent": "Liên hệ kết quả kỹ thuật với tác động thực tế",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Kết quả đánh giá bạn đạt được có ý nghĩa gì với người dùng cuối hoặc với bài toán thực tế?"
+        },
+        {
+          "lang": "en",
+          "text": "What does your evaluation result mean for end users or for the real problem?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_failure_practicality_01",
+      "category": "failure_practicality",
+      "intent": "Tìm hiểu cách ứng viên phân tích các trường hợp mô hình sai",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Mô hình của bạn thường sai ở những trường hợp nào, và bạn phát hiện ra điều đó bằng cách nào?"
+        },
+        {
+          "lang": "en",
+          "text": "Where does your model tend to fail, and how did you find out?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_failure_practicality_02",
+      "category": "failure_practicality",
+      "intent": "Tìm hiểu cách triển khai và vận hành hệ thống",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Nếu đưa hệ thống này cho người dùng thật, bạn sẽ triển khai và vận hành nó như thế nào?"
+        },
+        {
+          "lang": "en",
+          "text": "If real users started using this system, how would you deploy and operate it?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_failure_practicality_03",
+      "category": "failure_practicality",
+      "intent": "Tìm hiểu các ràng buộc vận hành ứng viên quan tâm",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Nếu hệ thống chạy trong điều kiện thực tế, những ràng buộc vận hành nào bạn quan tâm nhất và bạn đã đo chúng ra sao?"
+        },
+        {
+          "lang": "en",
+          "text": "If this system ran under real-world usage, which operational constraints matter most to you and how did you measure them?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    },
+    {
+      "id": "probe_failure_practicality_04",
+      "category": "failure_practicality",
+      "intent": "Tìm hiểu điều ứng viên sẽ làm khác đi",
+      "templates": [
+        {
+          "lang": "vi",
+          "text": "Nếu được làm lại dự án này, bạn sẽ thay đổi điều gì đầu tiên và vì sao?"
+        },
+        {
+          "lang": "en",
+          "text": "If you could redo this project, what would you change first and why?"
+        }
+      ],
+      "review_status": "draft",
+      "reviewed_by": null,
+      "reviewed_at": null
+    }
+  ]
+}
