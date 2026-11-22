@@ -16,6 +16,7 @@ data/reference_books/
 data/vector_db/
 data/interview_bank/ocr_markdown/
 *.pdf
+data/cache/
 
 # Script thu thập dữ liệu dùng một lần (giữ cục bộ, không đưa lên repo)
 data/interview_bank/source_notes_and_images/*.py

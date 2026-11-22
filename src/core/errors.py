@@ -81,3 +81,24 @@ class ExternalProviderError(AppError):
 
     default_code = "external_provider_error"
     default_http_status = 502
+
+
+class BankValidationError(AppError):
+    """Kho câu hỏi hoặc markdown nguồn không hợp lệ."""
+
+    default_code = "bank_validation_error"
+    default_http_status = 500
+
+
+class IndexIntegrityError(AppError):
+    """Index RAG thiếu file, sai hash hoặc sai định dạng."""
+
+    default_code = "index_integrity_error"
+    default_http_status = 500
+
+
+class IndexMismatchError(ConfigurationError):
+    """Index RAG được dựng bằng embedding hoặc tokenizer khác với cấu hình hiện tại."""
+
+    default_code = "index_mismatch"
+    default_http_status = 500
