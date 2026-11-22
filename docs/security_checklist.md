@@ -33,7 +33,7 @@ Agent 1 giữ rubric niêm phong. Agent 2 phỏng vấn ứng viên và không b
 
 ## 5. Dữ liệu
 
-- Không mục nào trong ngân hàng câu hỏi bị đặt `"review_status": "approved"` bởi code hoặc agent. Chỉ người duyệt làm việc đó.
+- Không mục nào trong ngân hàng câu hỏi bị đặt `"review_status": "reviewed"` bởi code hoặc agent. Chỉ người duyệt làm việc đó (kèm `reviewed_by`, `reviewed_at`).
 - Không commit PDF ghi chú, `data/reference_books/`, `ocr_markdown/`, `.env`, state Terraform.
 
 ## 6. Liêm chính nội dung sinh ra

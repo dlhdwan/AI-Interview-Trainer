@@ -62,8 +62,8 @@ flowchart TD
 | Dọn transcript | **Bỏ ở MVP** (cập nhật 2026-11-05) | Agent 2 đọc bản thô, judge chịu lỗi STT; tiết kiệm một lời gọi mỗi lượt | Gộp `term_corrections` vào lời gọi Agent 2 nếu STT benchmark cho thấy cần |
 | SDK | `anthropic` (Python), `client.messages.parse()` với model Pydantic | API tự ép đầu ra đúng schema, SDK tự kiểm tra | LangChain (để sau, khi đã hiểu lớp dưới) |
 | Điều phối luồng | State machine Python thuần + Pydantic | Luồng 6 giai đoạn gần như tuyến tính, tự viết giúp thấy rõ mọi quyết định | LangGraph (Blueprint cho phép cả hai) |
-| OCR 45 trang ảnh | Claude vision, gửi qua Message Batches API | Đọc được tiếng Việt lẫn thuật ngữ; batch rẻ hơn 50% | Tesseract làm mốc so sánh |
-| Embedding | API embedding đa ngôn ngữ (Voyage AI hoặc Vertex AI) | Ảnh Docker nhẹ, không phải kèm PyTorch | `bge-m3` chạy local khi học offline |
+| OCR 45 trang ảnh + nguồn thứ 4 có lớp văn bản | **Quyết định 2026-11-21 (cách A):** Claude Code đọc ảnh và chép ra markdown (không dùng Batches API). Nguồn thứ 4 (`RAG-Architectures-for-AI-Engineers.pdf`, 41 trang) có lớp văn bản nên trích bằng PyMuPDF (`scripts/ocr_ingest.py extract-pdf`) | Đọc được tiếng Việt lẫn thuật ngữ; một lần, không cần dựng pipeline API | Message Batches API (rẻ hơn 50%) nếu phải OCR lại nhiều; Tesseract làm mốc so sánh |
+| Embedding | `fastembed` (ONNX Runtime, chạy local, không PyTorch), mặc định `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` 768 chiều | Không gọi API, không gửi dữ liệu ra ngoài, kho nhỏ | `intfloat/multilingual-e5-large` khi eval cho thấy cần (adapter tự thêm tiền tố `passage: `/`query: `); API embedding (Voyage AI hoặc Vertex AI) |
 | Lưu và tìm vector | numpy (file `.npy`) + `rank_bm25`, gộp bằng RRF | Kho dưới 500 mẩu, tìm vét cạn mất vài mili giây. **Đề xuất thay đổi** so với FAISS / ChromaDB | FAISS hoặc ChromaDB khi kho lên hàng chục nghìn mẩu |
 | STT | Whisper large-v3 qua Groq API | Như Blueprint, chốt bằng benchmark | Gemini audio, Whisper local |
 | Cắt khoảng lặng (VAD) | Silero VAD chạy trên trình duyệt (ONNX) | Giảm việc Whisper bịa chữ trên đoạn im lặng; server không phải kèm ONNX/ffmpeg | Silero VAD trên server |
@@ -85,6 +85,8 @@ Bước 0 biến 45 trang ảnh thành `concept_questions.json` đã duyệt. LL
 **Làm gì.** Đầu vào là 45 ảnh trong `source_notes_and_images/images*/` (17 + 13 + 15 trang). Đầu ra gồm `ocr_markdown/`, `concept_questions.json` và `project_probing_patterns.json`. Code nằm ở `scripts/ocr_ingest.py` và một script soạn nháp câu hỏi (chạy offline, không thuộc ứng dụng deploy).
 
 **Dùng gì.** Claude vision (gửi ảnh dạng base64 trong nội dung tin nhắn), Message Batches API, Pydantic cho schema câu hỏi. Nên viết thành script gọi API thay vì nhờ Claude Code đọc ảnh trực tiếp: chạy lại được, và bạn học được cách gọi API đa phương thức.
+
+> **Quyết định 2026-11-21:** chọn cách A, tức Claude Code đọc ảnh và chép ra `ocr_markdown/` (không gọi Batches API); bước kiểm tra đếm câu và liệt kê `[?]` do `scripts/ocr_ingest.py check` làm. Thêm nguồn thứ 4, `RAG-Architectures-for-AI-Engineers.pdf` (41 trang, **có lớp văn bản**), được trích bằng PyMuPDF (`scripts/ocr_ingest.py extract-pdf`) ra cùng định dạng markdown (header `source_image: text_layer`). `ConceptQuestion` có thêm trường tùy chọn `core_technical_truth` (1–3 câu), không đưa vào `embed_text`/`bm25_text`.
 
 **Hoạt động thế nào.**
 
@@ -138,15 +140,17 @@ RAG trong dự án này là tra cứu trên vài trăm mẩu, chỉ Agent 1 dùn
 
 **Cắt mẩu (chunking).**
 
-- Mỗi bản ghi `ConceptQuestion` là một mẩu. Văn bản đem đi embed là câu hỏi cộng tên chủ đề; keys và traps đi kèm dưới dạng dữ liệu.
-- Ghi chú markdown cắt theo từng cặp hỏi–đáp, không cắt theo số ký tự cố định. Cắt giữa một câu trả lời sẽ làm mất ngữ cảnh.
+- Mỗi bản ghi `ConceptQuestion` là một mẩu. Văn bản đem đi embed là tên chủ đề cộng câu hỏi; văn bản cho BM25 là câu hỏi cộng các key (không đưa trap và `core_technical_truth` vào). Toàn bộ bản ghi, gồm keys, traps và truth, đi kèm dưới dạng dữ liệu của mẩu.
+- Ghi chú markdown cắt theo cấu trúc, không theo số ký tự cố định (cắt giữa một câu trả lời sẽ làm mất ngữ cảnh). Có **3 loại mẩu**: `concept_question` (mỗi bản ghi JSON một mẩu), `note_qa` (một cặp hỏi–đáp, bắt đầu ở `### Q<n>:`/`### Q?:`) và `note_section` (mục không phải hỏi–đáp như glossary, cheat sheet, key concepts; mục dài hơn `rag_section_max_chars` được cắt tại ranh giới đoạn, heading `###` hoặc hàng bảng, mỗi phần gắn lại tiêu đề mục).
+- **Nối trang:** các trang của một nguồn được ghép thành một dòng chảy (bỏ header, footer, marker `<!-- tiếp theo -->`). Trang có marker `tiếp theo` thì dòng nội dung đầu được nối vào dòng cuối trang trước bằng một dấu cách, để câu hoặc câu trả lời bị ngắt trang không bị vỡ.
+- Mẩu `note_qa` gần trùng nhau trong cùng nguồn (`difflib` ratio ≥ `rag_dedup_ratio`, mặc định 0.9) bị bỏ, số lượng ghi vào manifest.
 - Mỗi mẩu mang metadata: `topic`, `difficulty_tier`, `review_status`, `source`.
 
 **Tìm kiếm kết hợp (hybrid search).**
 
 1. Lọc theo metadata trước (ví dụ chỉ lấy `topic = GenAI_RAG_Agents`).
 2. **Dense:** embedding của truy vấn so với embedding của từng mẩu bằng cosine. Bắt được đồng nghĩa, ví dụ "rò rỉ dữ liệu" gần với "data leakage".
-3. **Sparse (BM25):** khớp từ khóa chính xác như "LoRA", "PyTorch", là thứ embedding hay làm mờ. Tiếng Việt nên tách từ bằng `underthesea` trước khi đếm.
+3. **Sparse (BM25):** khớp từ khóa chính xác như "LoRA", "PyTorch", là thứ embedding hay làm mờ. Tách từ bằng tokenizer tự viết `vi_syllable_bigram_v1` (`src/knowledge/tokenizer.py`): tách âm tiết/từ theo regex rồi thêm bigram âm tiết liền kề trong cùng cụm (`rò_rỉ`, `data_leakage`). Lý do: BM25 chủ yếu khớp thuật ngữ tiếng Anh; bigram xấp xỉ từ ghép tiếng Việt mà không cần model; tokenizer phải chạy giống hệt lúc dựng index và lúc truy vấn nên không kéo thêm dependency nặng (`underthesea` kéo scikit-learn, nltk, python-crfsuite). `tokenizer_id` được ghi trong manifest; thử `underthesea` sau thí nghiệm recall@5 bằng cách tăng phiên bản và dựng lại index.
 4. Gộp hai bảng xếp hạng bằng Reciprocal Rank Fusion, với k = 60:
 
 ```latex

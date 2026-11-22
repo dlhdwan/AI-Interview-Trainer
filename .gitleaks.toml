@@ -1,0 +1,12 @@
+# Cấu hình Gitleaks: giữ toàn bộ luật mặc định, chỉ bỏ qua dữ liệu kho câu hỏi.
+title = "AI Interview Trainer"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Kho câu hỏi: trường \"key\" là ý chấm điểm viết bằng lời, không phải khóa bí mật"
+paths = [
+  '''^data/interview_bank/concept_questions\.json$''',
+  '''^data/interview_bank/project_probing_patterns\.json$''',
+]
