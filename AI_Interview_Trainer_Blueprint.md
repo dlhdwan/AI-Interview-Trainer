@@ -144,7 +144,7 @@ flowchart TD
   1. `core_technical_truth` *(giữ kín tại Agent 1)*
   2. `common_misconceptions_traps` *(giữ kín)*
   3. `must_have_keys` kèm điểm, **tổng điểm các key của một chủ đề được chuẩn hóa về 10** *(giữ kín)*
-  4. `payload_for_agent2`: chỉ gồm tên chủ đề, bước (Intro / Project / Skills / Fundamental / Advanced / JD-gap / Scenario), câu seed (nếu có) và `probe_hints`. *(Không lộ tiêu chí chấm hay Product Thinking.)*
+  4. `payload_for_agent2`: chỉ gồm tên chủ đề, bước (một trong 6 bước ở mục 2.3; bước Technical kèm mức `fundamental` / `advanced`), câu seed (nếu có) và `probe_hints`. *(Không lộ tiêu chí chấm hay Product Thinking.)*
 - **Từ JD và CV ra truy vấn (Decompose-then-Retrieve):** không bao giờ đem nguyên JD hay CV đi tìm kiếm, vì một văn bản dài nhiều ý sẽ tạo truy vấn bị "loãng". Agent 1 dùng một lời gọi LLM có schema để tách JD, Project Pitch, Skills, CV thành từng **nhu cầu kiểm tra** (mỗi nhu cầu đúng một ý, kèm câu trích làm bằng chứng, chủ đề, mức độ, mức ưu tiên) và viết **2–3 truy vấn ngắn song ngữ Việt/Anh** cho mỗi nhu cầu. Code loại nhu cầu có câu trích không thật sự nằm trong đầu vào (chặn ý bịa) và gộp nhu cầu trùng.
 - **Dùng lại hay sinh mới:** mỗi truy vấn chạy hybrid search (BM25 + embedding, gộp bằng RRF) lấy top-k. Vì điểm RRF không phải độ liên quan tuyệt đối, việc chọn **dùng lại** câu đã duyệt hay **sinh mới** do LLM quyết định (kèm một ngưỡng cosine tối thiểu). Nhu cầu không thuộc nhóm chủ đề nào được gắn `Other` và tìm trên toàn kho; không có câu khớp thì sinh câu mới, lấy câu gần nhất trong kho làm ví dụ mẫu. **Kho câu hỏi không phải điều kiện để hệ thống chạy:** kho rỗng thì mọi rubric là `generated`; kho càng nhiều câu đã duyệt thì độ tin cậy khi chấm càng cao. Chi tiết ở `docs/TECHNICAL_DESIGN.md` Bước 1 và Bước 3.
 
@@ -204,7 +204,7 @@ Chi tiết từng thành phần, thư viện và luồng chạy thật nằm ở
   - **Agent 1 (lập kế hoạch, chấm điểm):** model mạnh về đọc RAG context, sinh JSON Schema và suy luận chấm điểm.
   - **Agent 2:** model phản xạ hội thoại tự nhiên, nhanh, hỏi xoáy sắc bén.
   - **Trích xuất (CV, tách nhu cầu từ JD):** model nhỏ, rẻ, nếu đo thấy đủ chất lượng.
-- **Document Parsing & RAG:** **OCR / LLM Vision** cho 3 PDF dạng ảnh; `PyMuPDF` cho CV tùy chọn (mở từ bytes trong bộ nhớ) và cho PDF thứ 4 có lớp văn bản; embedding chạy local bằng `fastembed` (ONNX Runtime, mặc định `paraphrase-multilingual-mpnet-base-v2`); RAG nhẹ bằng `numpy` (embedding) + `rank_bm25`, gộp bằng RRF, index đóng gói sẵn trong ảnh Docker. Thay cho FAISS/ChromaDB vì kho dưới 500 mẩu.
+- **Document Parsing & RAG:** **OCR / LLM Vision** cho 3 PDF dạng ảnh; `PyMuPDF` cho CV tùy chọn (mở từ bytes trong bộ nhớ) và cho PDF thứ 4 có lớp văn bản; embedding chạy local bằng `fastembed` (ONNX Runtime, mặc định `BAAI/bge-m3`); RAG nhẹ bằng `numpy` (embedding) + `rank_bm25`, gộp bằng RRF, index đóng gói sẵn trong ảnh Docker. Thay cho FAISS/ChromaDB vì kho dưới 500 mẩu.
 - **Ẩn PII:** regex + Presidio (tiếng Anh) + `underthesea` (tiếng Việt), chạy local.
 - **Backend & Frontend:** **FastAPI** cho backend; **React 18 + Vite + TypeScript + Tailwind + Zustand** cho frontend. Các màn hình: nhập liệu (JD hoặc JD mẫu, Project Pitch, Skills, CV, công tắc EN/VI, ô đồng ý), chuẩn bị, phỏng vấn (câu hỏi text, nút ghi âm, transcript xem nhanh), chấm điểm, báo cáo (kèm CSAT).
 
