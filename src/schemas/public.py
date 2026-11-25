@@ -423,7 +423,7 @@ class JdCoverageEntry(BaseModel):
 
 
 class IsolatedInterviewSessionState(BaseModel):
-    """State của Agent 2: chỉ chứa kiểu công khai; không chứa kế hoạch (lưu tách ở Firestore)."""
+    """State của Agent 2: chỉ chứa kiểu công khai; kế hoạch lưu riêng qua SessionStore."""
 
     model_config = ConfigDict(extra="forbid")
 
