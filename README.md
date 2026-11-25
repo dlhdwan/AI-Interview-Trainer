@@ -41,7 +41,7 @@ uv run pip-audit
 
 - [AI_Interview_Trainer_Blueprint.md](AI_Interview_Trainer_Blueprint.md) — Thiết kế sản phẩm và quy trình phỏng vấn 6 giai đoạn (nguồn sự thật duy nhất).
 - [docs/TECHNICAL_DESIGN.md](docs/TECHNICAL_DESIGN.md) — Cơ chế GenAI từng bước (RAG, ẩn PII, chấm điểm, mini-eval).
-- [docs/deployment.md](docs/deployment.md) — Kiến trúc triển khai GCP (`api` + `worker`), Firestore, bảo mật và Terraform.
+- [docs/deployment.md](docs/deployment.md) — Kiến trúc chạy local bằng docker compose (`api` + `worker` + PostgreSQL), bảo mật, và phương án deploy lên AWS hoặc GCP (chưa chốt).
 - [docs/quy_uoc_du_an.md](docs/quy_uoc_du_an.md) — Quy ước môi trường, cấu trúc và quy trình Git.
 - [docs/STYLE.md](docs/STYLE.md) — Quy ước viết code Python và kiểm thử.
 - [docs/security_checklist.md](docs/security_checklist.md) — Checklist bảo mật trước khi merge.

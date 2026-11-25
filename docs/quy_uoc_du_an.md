@@ -23,7 +23,7 @@ Trình mô phỏng phỏng vấn agentic RAG cho vị trí AI/ML intern/fresher.
 
 - **Agent 1 – Planner, Rubric & Evaluator:** chạy trước và sau buổi phỏng vấn. Đọc JD và Project Pitch, tra RAG trên `interview_bank`, tạo `jd_requirements`, `stage_plan` (mục tiêu từng giai đoạn + câu seed), `probe_hints` và **rubric niêm phong theo chủ đề** (`core_technical_truth`, `common_misconceptions_traps`, `must_have_keys`, điểm các key của mỗi chủ đề chuẩn hóa về 10). Sau buổi phỏng vấn, nhận transcript, gán từng cặp hỏi–đáp (kể cả câu hỏi vặn) vào chủ đề rubric và **chấm từng chủ đề riêng**.
 - **Agent 2 – Isolated Interviewer:** chạy phỏng vấn trực tiếp qua 6 giai đoạn: Intro + Project (luôn bằng tiếng Anh), Đào sâu Project, Skills, Technical, Kiểm tra độ phủ JD, Tình huống. Hỏi xoáy **tối đa 2 lượt cho mỗi câu chính**. **Không bao giờ được thấy rubric** (keys, traps, truth, tiêu chí Product Thinking); chỉ nhận payload công khai.
-- Hai agent dùng hai kiểu state tách biệt (`AcademicPlannerEvaluatorState`, `IsolatedInterviewSessionState`). `src/schemas/public.py` (payload công khai) tách khỏi `src/schemas/sealed.py` (rubric niêm phong). `retriever.py` chỉ gắn cho Agent 1. Agent 1 nằm ở `src/agent1_evaluator/` và chạy trong dịch vụ `worker`; Agent 2 nằm ở `src/agent2_interviewer/` và chạy trong dịch vụ `api`; luật phỏng vấn nằm ở `src/interview_flow.py`. Rubric lưu ở database Firestore `sealed` mà dịch vụ `api` không có quyền đọc.
+- Hai agent dùng hai kiểu state tách biệt (`AcademicPlannerEvaluatorState`, `IsolatedInterviewSessionState`). `src/schemas/public.py` (payload công khai) tách khỏi `src/schemas/sealed.py` (rubric niêm phong). `retriever.py` chỉ gắn cho Agent 1. Agent 1 nằm ở `src/agent1_evaluator/` và chạy trong dịch vụ `worker`; Agent 2 nằm ở `src/agent2_interviewer/` và chạy trong dịch vụ `api`; luật phỏng vấn nằm ở `src/interview_flow.py`. Rubric lưu ở database PostgreSQL riêng (`sealed`) mà role của dịch vụ `api` không có quyền đọc; truy cập qua cổng `SealedStore`, chỉ Agent 1 và `worker` được dùng.
 - `eval/leakage_test.py` kiểm tra Agent 2 không nhắc tới key/bẫy của rubric. Mọi thay đổi có truyền dữ liệu sang Agent 2 phải giữ được điều này.
 
 ### Quy tắc chấm điểm (blueprint mục 5.5)
@@ -52,8 +52,10 @@ Không cố định số câu. Dừng khi: mọi giai đoạn đã xong, mọi y
 - Ẩn PII và thuộc tính nhạy cảm (tên trường, giới tính, tuổi, quê quán) bằng `pii_redactor.py` **trước khi** dữ liệu tới LLM, log hoặc nơi lưu trữ, trên mọi ô nhập và mọi transcript.
 - File CV và audio chỉ xử lý trong bộ nhớ, không ghi ra đĩa.
 - Log chỉ chứa ID phiên và số liệu kỹ thuật, không chứa nội dung JD, CV hay transcript. Không dùng công cụ tracing LLM gửi nguyên prompt ra ngoài.
-- Triển khai trên GCP: Firebase Hosting (frontend), Cloud Run stateless (dịch vụ `api` và `worker`), Cloud Tasks, Secret Manager. Lưu state phiên vào **Firestore** sau mỗi lượt; dữ liệu phiên tự xóa sau **24 giờ** (job dọn mỗi giờ + TTL dự phòng). Không dùng state chỉ trong bộ nhớ hay SQLite cục bộ. `max-instances` đặt theo ngân sách.
-- Hạ tầng dựng bằng Terraform; `terraform apply` do người dùng tự chạy. Chi tiết ở `docs/deployment.md`.
+- **Lộ trình (chốt 2026-11-26):** làm xong **sản phẩm hoàn chỉnh chạy local** trước (`docker compose up`: `api` FastAPI, `worker`, frontend React, PostgreSQL), rồi mới chọn cloud để deploy. **Cloud chưa chốt (AWS hoặc GCP).**
+- Database: **PostgreSQL** cho cả local và cloud (AWS RDS hoặc GCP Cloud SQL). Hai database tách biệt: phiên phỏng vấn (`api` đọc/ghi) và `sealed` (rubric, chỉ role của `worker` đọc được). Lưu state phiên sau mỗi lượt; dữ liệu phiên tự xóa sau **24 giờ** (job dọn mỗi giờ). Không dùng state chỉ trong bộ nhớ hay SQLite.
+- Mọi thứ phụ thuộc hạ tầng đi qua cổng trong `src/ports/` (`SessionStore`, `SealedStore`, `TaskQueue`, LLM, STT, embedding): bản local dùng adapter local, khi chọn cloud chỉ thêm adapter. Agent và API không import SDK của cloud.
+- Chi tiết chạy local và bảng đối chiếu deploy AWS ↔ GCP ở `docs/deployment.md`. Hạ tầng cloud dựng bằng Terraform khi đã chốt cloud; `terraform apply` do người dùng tự chạy.
 
 ## 7. Quy trình git
 
