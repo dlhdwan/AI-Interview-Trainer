@@ -15,11 +15,51 @@ logger = logging.getLogger(__name__)
 
 _E5_PREFIX = "intfloat/multilingual-e5"
 
+# Model không có sẵn trong fastembed, đăng ký thêm từ bản ONNX chính thức trên HuggingFace.
+# BGE-M3 (dense): vector của token CLS từ đầu ra `token_embeddings`, chuẩn hóa L2, 1024 chiều.
+_CUSTOM_MODELS: dict[str, dict[str, Any]] = {
+    "BAAI/bge-m3": {
+        "pooling": "CLS",
+        "normalization": True,
+        "dim": 1024,
+        "model_file": "onnx/model.onnx",
+        "additional_files": ["onnx/model.onnx_data", "onnx/Constant_7_attr__value"],
+        "output_name": "token_embeddings",
+        "license": "mit",
+        "size_in_gb": 2.27,
+    },
+}
+
+
+def _ensure_custom_model_registered(model_name: str) -> None:
+    """Đăng ký model tùy chỉnh với fastembed (chỉ ghi metadata, không tải model)."""
+    spec = _CUSTOM_MODELS.get(model_name)
+    if spec is None:
+        return
+    from fastembed import TextEmbedding
+    from fastembed.common.model_description import ModelSource, PoolingType
+
+    if any(entry["model"] == model_name for entry in TextEmbedding.list_supported_models()):
+        return
+    TextEmbedding.add_custom_model(
+        model=model_name,
+        pooling=PoolingType[spec["pooling"]],
+        normalization=spec["normalization"],
+        sources=ModelSource(hf=model_name),
+        dim=spec["dim"],
+        model_file=spec["model_file"],
+        additional_files=spec["additional_files"],
+        output_name=spec["output_name"],
+        license=spec["license"],
+        size_in_gb=spec["size_in_gb"],
+    )
+
 
 def _supported_dimension(model_name: str) -> int:
     """Lấy số chiều từ metadata của fastembed, không tải model."""
     from fastembed import TextEmbedding
 
+    _ensure_custom_model_registered(model_name)
     for entry in TextEmbedding.list_supported_models():
         if entry["model"] == model_name:
             return int(entry["dim"])

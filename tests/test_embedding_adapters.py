@@ -5,11 +5,16 @@ from typing import Any
 
 import numpy as np
 import pytest
+from fastembed import TextEmbedding
 from pydantic import ValidationError
 
 from src.adapters.embedding_factory import build_embedding_client
 from src.adapters.fake_embedding import FakeEmbeddingClient
-from src.adapters.fastembed_embedding import FastEmbedEmbeddingClient
+from src.adapters.fastembed_embedding import (
+    _CUSTOM_MODELS,
+    FastEmbedEmbeddingClient,
+    _ensure_custom_model_registered,
+)
 from src.core.config import Settings
 from src.core.errors import ConfigurationError, ExternalProviderError
 
@@ -179,6 +184,88 @@ def test_build_embedding_client_factory_and_production_guard() -> None:
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None, app_env="production", embedding_provider="fake")
+
+
+def _fail_if_loaded(**_kwargs: Any) -> Any:
+    """Factory giả làm fail test ngay lập tức nếu client cố nạp model thật."""
+    pytest.fail("Không được phép nạp model trong bước chỉ kiểm tra metadata.")
+
+
+def test_fastembed_bge_m3_metadata_and_lazy_load() -> None:
+    """Client BAAI/bge-m3 trả đúng metadata 1024 chiều mà chưa gọi model_factory."""
+    client = FastEmbedEmbeddingClient("BAAI/bge-m3", model_factory=_fail_if_loaded)
+
+    assert client.dimension == 1024
+    assert client.model_id == "BAAI/bge-m3"
+    assert client.provider == "fastembed"
+
+
+def test_fastembed_bge_m3_registers_single_supported_model_entry() -> None:
+    """Sau khi tạo client, fastembed liệt kê đúng một mục BAAI/bge-m3 với dim 1024."""
+    FastEmbedEmbeddingClient("BAAI/bge-m3", model_factory=_fail_if_loaded)
+
+    matches = [
+        entry for entry in TextEmbedding.list_supported_models() if entry["model"] == "BAAI/bge-m3"
+    ]
+    assert len(matches) == 1
+    assert int(matches[0]["dim"]) == 1024
+
+
+def test_fastembed_bge_m3_repeated_registration_is_idempotent() -> None:
+    """Đăng ký lặp lại BAAI/bge-m3 nhiều lần không raise và không tạo mục trùng."""
+    FastEmbedEmbeddingClient("BAAI/bge-m3", model_factory=_fail_if_loaded)
+    FastEmbedEmbeddingClient("BAAI/bge-m3", model_factory=_fail_if_loaded)
+    _ensure_custom_model_registered("BAAI/bge-m3")
+    _ensure_custom_model_registered("BAAI/bge-m3")
+
+    matches = [
+        entry for entry in TextEmbedding.list_supported_models() if entry["model"] == "BAAI/bge-m3"
+    ]
+    assert len(matches) == 1
+    assert int(matches[0]["dim"]) == 1024
+
+
+def test_fastembed_ensure_custom_model_registered_ignores_non_custom_model() -> None:
+    """_ensure_custom_model_registered bỏ qua model không nằm trong _CUSTOM_MODELS."""
+    builtin_model = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+    assert builtin_model not in _CUSTOM_MODELS
+
+    before = list(TextEmbedding.list_supported_models())
+    _ensure_custom_model_registered(builtin_model)
+    after = TextEmbedding.list_supported_models()
+
+    assert after == before
+
+
+def test_fastembed_bge_m3_embeds_without_e5_prefix_and_l2_normalizes() -> None:
+    """BAAI/bge-m3 không thêm tiền tố e5 và chuẩn hóa L2 đầu ra với shape (n, 1024)."""
+    recorded: list[list[str]] = []
+
+    def stub_factory(**_kwargs: Any) -> _RecordingEmbedModelStub:
+        return _RecordingEmbedModelStub(dim=1024, recorded=recorded)
+
+    client = FastEmbedEmbeddingClient("BAAI/bge-m3", model_factory=stub_factory)
+    docs = client.embed_documents(["rò rỉ dữ liệu", "overfitting"])
+    queries = client.embed_queries(["data leakage", "bias variance"])
+
+    assert recorded == [
+        ["rò rỉ dữ liệu", "overfitting"],
+        ["data leakage", "bias variance"],
+    ]
+    for vectors in (docs, queries):
+        assert vectors.shape == (2, 1024)
+        assert vectors.dtype == np.float32
+        assert np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-5)
+        assert np.allclose(vectors[:, :2], [0.6, 0.8], atol=1e-5)
+
+
+def test_fastembed_unknown_model_outside_custom_models_raises_configuration_error() -> None:
+    """Model lạ không có trong fastembed và _CUSTOM_MODELS báo ConfigurationError."""
+    unknown_model = "unsupported-org/nonexistent-custom-model-999"
+    assert unknown_model not in _CUSTOM_MODELS
+
+    with pytest.raises(ConfigurationError):
+        FastEmbedEmbeddingClient(unknown_model, model_factory=_fail_if_loaded)
 
 
 @pytest.mark.integration

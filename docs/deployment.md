@@ -60,7 +60,7 @@ Toàn bộ chạy trên GCP:
 | STT | **Chưa chốt** (ứng viên: Whisper large-v3 qua API) | Chưa chốt | Gọi qua port `SpeechToText`. Chọn bằng benchmark (Blueprint mục 8) |
 | Cắt khoảng lặng (VAD) | Silero VAD chạy trên trình duyệt (ONNX) | Đề xuất, **Thay đổi** | Giảm tải server, ảnh Docker không phải kèm ONNX/ffmpeg. Server chỉ kiểm tra lại thời lượng tối thiểu |
 | Ẩn PII | Regex + Microsoft Presidio (EN) + `underthesea` (VI), chạy local | Đề xuất (TECHNICAL_DESIGN) | Dùng model spaCy cỡ nhỏ/vừa để giảm thời gian khởi động lạnh |
-| RAG | numpy + `rank_bm25`, gộp bằng RRF; index đóng gói trong ảnh Docker | Đề xuất (TECHNICAL_DESIGN) | Embedding chạy local bằng `fastembed` (ONNX) trong `worker`; model (khoảng 1 GB) nằm trong ảnh hoặc được tải lúc khởi động (xem mục 14). Index lưu bằng `.npy` + JSON, không dùng pickle |
+| RAG | numpy + `rank_bm25`, gộp bằng RRF; index đóng gói trong ảnh Docker | Đề xuất (TECHNICAL_DESIGN) | Embedding chạy local bằng `fastembed` (ONNX) trong `worker`; model `BAAI/bge-m3` (khoảng 2,3 GB) nằm trong ảnh hoặc được tải lúc khởi động (xem mục 14). Index lưu bằng `.npy` + JSON, không dùng pickle |
 | Đọc CV | PyMuPDF, mở thẳng từ bytes trong bộ nhớ | Đề xuất | Giới hạn số trang và thời gian xử lý |
 | Hosting frontend | Firebase Hosting | Đã chốt | CDN, HTTPS tự động, rewrite `/api/**` sang Cloud Run |
 | Chạy backend | Cloud Run (2 dịch vụ: `api`, `worker`) | Đã chốt | Không dùng VM |
@@ -918,7 +918,7 @@ Tạo từ log (log-based metrics) và từ chỉ số có sẵn của Cloud Run
 | Việc | Ảnh hưởng tới |
 | --- | --- |
 | Chọn provider LLM và STT (embedding đã chốt: `fastembed` local) | Adapter trong `adapters/`, chi phí, hạn mức (9.2), điều khoản dữ liệu (8.5) |
-| Kích thước ảnh `worker` và nơi lưu index cho CI (model embedding ~1 GB, Cloud Run cần ≥ 2 GiB RAM; `data/vector_db/` và `ocr_markdown/` bị gitignore nên CI không dựng được index, cần bucket private hoặc cách khác); tách nhóm dependency theo dịch vụ để ảnh `api` không kéo `fastembed` | Giai đoạn 4, mục 6.1 và 11.2 |
+| Kích thước ảnh `worker` và nơi lưu index cho CI (model embedding `BAAI/bge-m3` ~2,3 GB, Cloud Run cần ≥ 4 GiB RAM, nạp model mất khoảng 25 giây trên CPU; `data/vector_db/` và `ocr_markdown/` bị gitignore nên CI không dựng được index, cần bucket private hoặc cách khác); tách nhóm dependency theo dịch vụ để ảnh `api` không kéo `fastembed` | Giai đoạn 4, mục 6.1 và 11.2 |
 | Bản quyền nguồn thứ 4 ("All rights reserved"): nội dung trích nằm trong index trong ảnh Docker private, không public | Giai đoạn 4 |
 | Giấy phép PyMuPDF là AGPL-3.0; người dùng đã chấp nhận. Dịch vụ web đọc CV trong `api` có thể chịu điều khoản mạng của AGPL; phương án thay là `pypdf` (BSD) | Giai đoạn 3 (CV parser) |
 | Kết quả STT benchmark: có cần bật `term_corrections` không | 7.7, TECHNICAL_DESIGN Bước 5 |
