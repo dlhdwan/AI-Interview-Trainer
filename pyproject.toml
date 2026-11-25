@@ -44,8 +44,10 @@ ban-relative-imports = "all"
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "src.schemas.sealed".msg = "Cấm import rubric niêm phong ngoài vùng Agent 1 (src/agent1_evaluator/, src/worker/, src/adapters/sealed_store.py)."
+"src.adapters.sealed_store".msg = "Cấm dùng adapter database sealed ngoài vùng Agent 1 (src/agent1_evaluator/, src/worker/)."
 "src.agent1_evaluator.retriever".msg = "Cấm import retriever ngoài vùng Agent 1 (src/agent1_evaluator/, src/worker/)."
 "src.agent1_evaluator".msg = "Cấm import vùng Agent 1 ngoài src/agent1_evaluator/, src/worker/ và script offline được miễn trừ."
+"src.worker".msg = "Cấm import vùng worker (được thấy rubric) ngoài src/worker/ và src/agent1_evaluator/."
 
 [tool.ruff.lint.per-file-ignores]
 "src/agent1_evaluator/**/*.py" = ["TID251"]
