@@ -44,7 +44,7 @@ class Settings(BaseSettings):
     # Embedding chạy local bằng fastembed (ONNX); "fake" chỉ dành cho test/dev
     embedding_provider: Literal["unconfigured", "fastembed", "fake"] = "fastembed"
     embedding_api_key: SecretStr | None = None
-    embedding_model: str = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+    embedding_model: str = "BAAI/bge-m3"
     embedding_cache_dir: Path | None = None
     embedding_batch_size: int = Field(default=32, ge=1, le=256)
 
@@ -69,10 +69,11 @@ class Settings(BaseSettings):
     cv_max_bytes: int = Field(default=5 * 1024 * 1024, ge=1024)
     cv_max_pages: int = Field(default=10, ge=1, le=50)
 
-    # GCP & Firestore
-    gcp_project_id: str | None = None
-    firestore_default_db: str = "(default)"
-    firestore_sealed_db: str = "sealed"
+    # PostgreSQL: hai database tách biệt. Dịch vụ `api` chỉ được cấp SESSION_DATABASE_URL;
+    # SEALED_DATABASE_URL (rubric niêm phong) chỉ cấp cho `worker`.
+    # URL chứa mật khẩu nên dùng SecretStr.
+    session_database_url: SecretStr | None = None
+    sealed_database_url: SecretStr | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",

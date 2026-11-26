@@ -109,7 +109,7 @@ flowchart TD
         SecretRubric[("🔒 Sealed Hidden Rubric theo chủ đề<br/>(Keys, Traps)<br/>Chỉ Agent 1 được đọc")]
 
         Bank <-->|"Câu có sẵn & few-shot"| Agent1_Plan
-        Agent1_Plan -->|"Lưu ngầm (Firestore)"| SecretRubric
+        Agent1_Plan -->|"Lưu ngầm (PostgreSQL sealed)"| SecretRubric
 
         Agent1_Eval["Pha 3: Gán hỏi–đáp vào chủ đề<br/>Chấm từng chủ đề -> Tổng hợp<br/>Điểm mạnh/yếu + Product Thinking + Văn phong"]
         SecretRubric -->|"Mở niêm phong để chấm"| Agent1_Eval
@@ -144,7 +144,7 @@ flowchart TD
   1. `core_technical_truth` *(giữ kín tại Agent 1)*
   2. `common_misconceptions_traps` *(giữ kín)*
   3. `must_have_keys` kèm điểm, **tổng điểm các key của một chủ đề được chuẩn hóa về 10** *(giữ kín)*
-  4. `payload_for_agent2`: chỉ gồm tên chủ đề, bước (Intro / Project / Skills / Fundamental / Advanced / JD-gap / Scenario), câu seed (nếu có) và `probe_hints`. *(Không lộ tiêu chí chấm hay Product Thinking.)*
+  4. `payload_for_agent2`: chỉ gồm tên chủ đề, bước (một trong 6 bước ở mục 2.3; bước Technical kèm mức `fundamental` / `advanced`), câu seed (nếu có) và `probe_hints`. *(Không lộ tiêu chí chấm hay Product Thinking.)*
 - **Từ JD và CV ra truy vấn (Decompose-then-Retrieve):** không bao giờ đem nguyên JD hay CV đi tìm kiếm, vì một văn bản dài nhiều ý sẽ tạo truy vấn bị "loãng". Agent 1 dùng một lời gọi LLM có schema để tách JD, Project Pitch, Skills, CV thành từng **nhu cầu kiểm tra** (mỗi nhu cầu đúng một ý, kèm câu trích làm bằng chứng, chủ đề, mức độ, mức ưu tiên) và viết **2–3 truy vấn ngắn song ngữ Việt/Anh** cho mỗi nhu cầu. Code loại nhu cầu có câu trích không thật sự nằm trong đầu vào (chặn ý bịa) và gộp nhu cầu trùng.
 - **Dùng lại hay sinh mới:** mỗi truy vấn chạy hybrid search (BM25 + embedding, gộp bằng RRF) lấy top-k. Vì điểm RRF không phải độ liên quan tuyệt đối, việc chọn **dùng lại** câu đã duyệt hay **sinh mới** do LLM quyết định (kèm một ngưỡng cosine tối thiểu). Nhu cầu không thuộc nhóm chủ đề nào được gắn `Other` và tìm trên toàn kho; không có câu khớp thì sinh câu mới, lấy câu gần nhất trong kho làm ví dụ mẫu. **Kho câu hỏi không phải điều kiện để hệ thống chạy:** kho rỗng thì mọi rubric là `generated`; kho càng nhiều câu đã duyệt thì độ tin cậy khi chấm càng cao. Chi tiết ở `docs/TECHNICAL_DESIGN.md` Bước 1 và Bước 3.
 
@@ -196,15 +196,15 @@ $$\text{Topic Score} = \min\Big(10,\; \max\big(0,\; \sum(\text{Điểm Key đún
 ### 6.1. Công nghệ sử dụng (Tech Stack)
 Chi tiết từng thành phần, thư viện và luồng chạy thật nằm ở `docs/deployment.md`.
 
-- **Ngôn ngữ & Cloud:** Python 3.12, quản lý bằng `uv` (`pyproject.toml` + `uv.lock`). Triển khai trên **GCP**: Firebase Hosting cho frontend, **Cloud Run** cho backend (2 dịch vụ `api` và `worker`), Firestore, Cloud Tasks, Cloud Scheduler, Secret Manager. Hạ tầng dựng bằng **Terraform**, CI/CD bằng **GitHub Actions**; hai môi trường staging và production.
-- **Agentic Workflow & State Isolation:** state machine Python thuần + `Pydantic` (structured output) với **2 Context States tách biệt** (`AcademicPlannerEvaluatorState` cho Agent 1, `IsolatedInterviewSessionState` cho Agent 2). Agent 2 chạy trong dịch vụ `api` (phục vụ từng lượt); Agent 1 chạy trong dịch vụ `worker`, nhận việc lập kế hoạch và chấm điểm qua hàng đợi Cloud Tasks. **Rubric niêm phong nằm ở một database Firestore riêng (`sealed`) mà dịch vụ `api` không có quyền đọc.**
-- **Lưu trạng thái phiên (Session State):** vì **Cloud Run là stateless** (container có thể bị tắt khi nghỉ, hoặc có nhiều bản sao chạy cùng lúc), rubric niêm phong và transcript **không được chỉ giữ trong bộ nhớ**. Lưu vào **Firestore** sau mỗi lượt, có TTL và job dọn dữ liệu hết hạn mỗi giờ. Ổ đĩa cục bộ của Cloud Run cũng bị xóa khi container tắt nên **không dùng SQLite cục bộ**. `max-instances` đặt theo ngân sách (không cố định 1 nữa, vì state đã nằm hết ở Firestore); `min-instances=1` khi đã có người dùng thật để tránh khởi động lạnh.
+- **Ngôn ngữ & Cloud:** Python 3.12, quản lý bằng `uv` (`pyproject.toml` + `uv.lock`). **Làm sản phẩm hoàn chỉnh chạy local trước** (`docker compose`: `api` FastAPI, `worker`, frontend React, **PostgreSQL**), rồi mới deploy; **cloud chưa chốt (AWS hoặc GCP)**, mọi phụ thuộc hạ tầng đi qua cổng trong `src/ports/` nên chỉ cần thêm adapter cho cloud được chọn. Hạ tầng cloud dựng bằng **Terraform**, CI/CD bằng **GitHub Actions**; hai môi trường staging và production.
+- **Agentic Workflow & State Isolation:** state machine Python thuần + `Pydantic` (structured output) với **2 Context States tách biệt** (`AcademicPlannerEvaluatorState` cho Agent 1, `IsolatedInterviewSessionState` cho Agent 2). Agent 2 chạy trong dịch vụ `api` (phục vụ từng lượt); Agent 1 chạy trong dịch vụ `worker`, nhận việc lập kế hoạch và chấm điểm qua cổng `TaskQueue` (local: hàng đợi trong PostgreSQL; cloud: dịch vụ hàng đợi của cloud được chọn). **Rubric niêm phong nằm ở một database PostgreSQL riêng (`sealed`) mà role của dịch vụ `api` không có quyền đọc.**
+- **Lưu trạng thái phiên (Session State):** vì container trên cloud là **stateless** (có thể bị tắt khi nghỉ, hoặc có nhiều bản sao chạy cùng lúc), rubric niêm phong và transcript **không được chỉ giữ trong bộ nhớ**. Lưu vào **PostgreSQL** sau mỗi lượt (local chạy trong docker compose; cloud dùng AWS RDS hoặc GCP Cloud SQL), job dọn dữ liệu hết hạn mỗi giờ. Hai database tách biệt: phiên phỏng vấn và `sealed` (rubric, role của `api` không có quyền đọc). **Không dùng SQLite cục bộ**. Số bản sao tối đa đặt theo ngân sách (state đã nằm hết ở PostgreSQL); `min-instances=1` khi đã có người dùng thật để tránh khởi động lạnh.
 - **Voice Input (STT):** gọi qua port `SpeechToText`; ứng viên là Whisper large-v3 qua API hoặc tương đương, **chốt bằng benchmark** (mục 8). VAD chạy trên trình duyệt. Quy trình ở 5.6.
-- **LLM API & Model Routing:** **provider chưa chốt**; mọi lời gọi đi qua port `LLMClient` theo vai, nên đổi provider chỉ cần thêm adapter:
+- **LLM API & Model Routing:** provider **Gemini** (Gemini API); STT **Whisper large-v3 qua Groq**. Tên model cấu hình qua `.env` (`AGENT1_MODEL`, `AGENT2_MODEL`, `EXTRACTOR_MODEL`). Mọi lời gọi vẫn đi qua port `LLMClient` theo vai, nên đổi provider chỉ cần thêm adapter:
   - **Agent 1 (lập kế hoạch, chấm điểm):** model mạnh về đọc RAG context, sinh JSON Schema và suy luận chấm điểm.
   - **Agent 2:** model phản xạ hội thoại tự nhiên, nhanh, hỏi xoáy sắc bén.
   - **Trích xuất (CV, tách nhu cầu từ JD):** model nhỏ, rẻ, nếu đo thấy đủ chất lượng.
-- **Document Parsing & RAG:** **OCR / LLM Vision** cho 3 PDF dạng ảnh; `PyMuPDF` cho CV tùy chọn (mở từ bytes trong bộ nhớ) và cho PDF thứ 4 có lớp văn bản; embedding chạy local bằng `fastembed` (ONNX Runtime, mặc định `paraphrase-multilingual-mpnet-base-v2`); RAG nhẹ bằng `numpy` (embedding) + `rank_bm25`, gộp bằng RRF, index đóng gói sẵn trong ảnh Docker. Thay cho FAISS/ChromaDB vì kho dưới 500 mẩu.
+- **Document Parsing & RAG:** **OCR / LLM Vision** cho 3 PDF dạng ảnh; `PyMuPDF` cho CV tùy chọn (mở từ bytes trong bộ nhớ) và cho PDF thứ 4 có lớp văn bản; embedding chạy local bằng `fastembed` (ONNX Runtime, mặc định `BAAI/bge-m3`); RAG nhẹ bằng `numpy` (embedding) + `rank_bm25`, gộp bằng RRF, index đóng gói sẵn trong ảnh Docker. Thay cho FAISS/ChromaDB vì kho dưới 500 mẩu.
 - **Ẩn PII:** regex + Presidio (tiếng Anh) + `underthesea` (tiếng Việt), chạy local.
 - **Backend & Frontend:** **FastAPI** cho backend; **React 18 + Vite + TypeScript + Tailwind + Zustand** cho frontend. Các màn hình: nhập liệu (JD hoặc JD mẫu, Project Pitch, Skills, CV, công tắc EN/VI, ô đồng ý), chuẩn bị, phỏng vấn (câu hỏi text, nút ghi âm, transcript xem nhanh), chấm điểm, báo cáo (kèm CSAT).
 
@@ -283,7 +283,7 @@ Mục tiêu từ đầu là một sản phẩm deploy cho người dùng thật.
 - **Giai đoạn 3 — Giọng nói và web:**
   - `eval/stt_benchmark.py` trên ~10 câu trả lời thật để chọn STT; adapter STT.
   - `intake/` (đọc CV, ẩn PII và thuộc tính nhạy cảm).
-  - FastAPI (`api`, `worker`), Firestore emulator; frontend React (JD mẫu, ghi âm + VAD trên trình duyệt, báo cáo, CSAT).
+  - FastAPI (`api`, `worker`), PostgreSQL trong docker compose; frontend React (JD mẫu, ghi âm + VAD trên trình duyệt, báo cáo, CSAT).
 - **Giai đoạn 4 — Triển khai MVP:**
   - Terraform cho staging và production; CI/CD (gitleaks, ruff, pytest, quét ảnh Docker); deploy staging, load test, kiểm thử bảo mật, rồi phát hành production bằng tag.
   - `README.md` nhấn mạnh **Context Isolation** và kết quả mini-eval.
@@ -326,7 +326,7 @@ Mục tiêu từ đầu là một sản phẩm deploy cho người dùng thật.
 | **Ẩn thông tin cá nhân (PII) & Chống thiên vị (Fairness Guardrail)** | `pii_redactor.py` xóa họ tên, email, số điện thoại, địa chỉ/quê quán, link mạng xã hội, ngày sinh, tên trường đại học, giới tính, tuổi... **trước khi** đưa vào LLM, vào log hoặc vào nơi lưu trữ (kết hợp cơ chế allow-list chỉ lấy `projects` và `skills` từ CV) để chấm thuần năng lực kỹ thuật, không thiên vị trường lớp hay lý lịch. Dùng regex cho email/điện thoại/link và NER chạy local cho tên/địa chỉ. Đây là biện pháp **tốt nhất có thể, không tuyệt đối**, nên UI nhắc người dùng không đưa thông tin nhạy cảm vào ô nhập. |
 | **Không lưu file gốc** | File CV chỉ xử lý trong bộ nhớ rồi bỏ, không ghi ra đĩa hay Cloud Storage. |
 | **Âm thanh không lưu** | Audio chỉ tồn tại trong bộ nhớ đến khi STT xong rồi xóa. Chỉ giữ transcript. Lưu ý audio và transcript vẫn có thể chứa tên người nói hoặc tên trường; bước ẩn PII chạy trên transcript trước khi lưu. |
-| **Dữ liệu phiên có hạn dùng** | Rubric, transcript và báo cáo lưu ở Firestore, tự xóa **24 giờ** sau khi kết thúc phiên (con số này tùy chỉnh được). Một job chạy mỗi giờ xóa phiên hết hạn; TTL của Firestore là lớp dự phòng (vì TTL có thể xóa trễ tới 24 giờ). Không có tài khoản, không có hồ sơ dài hạn trong MVP. |
+| **Dữ liệu phiên có hạn dùng** | Rubric, transcript và báo cáo lưu ở PostgreSQL, tự xóa **24 giờ** sau khi kết thúc phiên (con số này tùy chỉnh được). Một job chạy mỗi giờ xóa phiên hết hạn (`DELETE ... WHERE expires_at < now()`). Không có tài khoản, không có hồ sơ dài hạn trong MVP. |
 | **Đồng ý trước khi ghi âm** | Ô xác nhận bắt buộc ở màn hình nhập liệu, kèm trang chính sách quyền riêng tư nói rõ thu gì, gửi tới đâu, lưu bao lâu. Tuân thủ quy định bảo vệ dữ liệu cá nhân của Việt Nam (Nghị định 13/2023/NĐ-CP và văn bản cập nhật). |
 | **Phản hồi CSAT ẩn danh** | Điểm 1–5 và góp ý ngắn (đã ẩn PII) lưu riêng, **không gắn với phiên**, giữ 90 ngày để đo chất lượng sản phẩm. |
 | **Nút xóa dữ liệu** | UI có nút "Xóa dữ liệu của tôi ngay" xóa toàn bộ dữ liệu phiên. Báo cáo cuối buổi cho phép tải về để người dùng tự giữ. |

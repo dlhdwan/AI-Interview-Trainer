@@ -1,12 +1,16 @@
 """Unit tests xác minh luật ruff TID251/TID252 và ranh giới cô lập rubric."""
 
 import ast
+import json
 import shutil
 import subprocess
 import sys
+import types
 from pathlib import Path
+from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
 import pytest
+from pydantic import BaseModel, ConfigDict, Field
 
 from src.core.config import PROJECT_ROOT
 
@@ -22,6 +26,15 @@ FORBIDDEN_RUBRIC_FIELDS: frozenset[str] = frozenset(
         "points",
         "expected_answer",
     }
+)
+EXTRA_FORBIDDEN_PUBLIC_FIELDS: frozenset[str] = frozenset(
+    {"product_thinking", "criteria", "rubric", "score"}
+)
+FORBIDDEN_DYNAMIC_IMPORT_SUBSTRINGS: tuple[str, ...] = (
+    "schemas.sealed",
+    "agent1_evaluator",
+    "sealed_store",
+    "src.worker",
 )
 
 
@@ -57,13 +70,16 @@ def _run_ruff_on_stdin(relative_path: str, code: str) -> subprocess.CompletedPro
     "relative_path",
     [
         "src/agent2_interviewer/interviewer.py",
+        "src/agent2_interviewer/prompts.py",
         "src/interview_flow.py",
         "src/api/routes/sessions.py",
         "src/core/config.py",
         "src/schemas/public.py",
         "src/knowledge/notes_markdown.py",
         "src/ports/embedding.py",
+        "src/ports/llm.py",
         "src/adapters/fastembed_embedding.py",
+        "src/adapters/fake_llm.py",
         "scripts/ocr_ingest.py",
     ],
 )
@@ -84,6 +100,64 @@ def test_banned_rubric_and_retriever_imports_blocked_outside_agent1(
 
     assert result.returncode != 0
     assert "TID251" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "src/agent2_interviewer/interviewer.py",
+        "src/interview_flow.py",
+        "src/api/routes/sessions.py",
+    ],
+)
+def test_from_schemas_import_sealed_blocked_outside_agent1(relative_path: str) -> None:
+    """Chặn dạng 'from src.schemas import sealed' trong Agent 2, luồng phỏng vấn và API."""
+    snippet = "from src.schemas import sealed\n\n_ = sealed\n"
+    result = _run_ruff_on_stdin(relative_path, snippet)
+
+    assert result.returncode != 0
+    assert "TID251" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "src/api/routes/sessions.py",
+        "src/agent2_interviewer/interviewer.py",
+        "src/interview_flow.py",
+    ],
+)
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "import src.adapters.sealed_store as blocked\n\n_ = blocked\n",
+        "from src.adapters import sealed_store\n\n_ = sealed_store\n",
+    ],
+)
+def test_sealed_store_adapter_blocked_outside_agent1(
+    relative_path: str,
+    snippet: str,
+) -> None:
+    """Chặn import adapter database sealed ngoài vùng Agent 1 bằng TID251."""
+    result = _run_ruff_on_stdin(relative_path, snippet)
+
+    assert result.returncode != 0
+    assert "TID251" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "src/worker/tasks.py",
+        "src/agent1_evaluator/planner.py",
+    ],
+)
+def test_sealed_store_adapter_allowed_inside_agent1_boundary(relative_path: str) -> None:
+    """Cho phép worker và Agent 1 import src.adapters.sealed_store."""
+    snippet = "import src.adapters.sealed_store as sealed_store\n\n_ = sealed_store\n"
+    result = _run_ruff_on_stdin(relative_path, snippet)
+
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize(
@@ -232,7 +306,9 @@ def test_no_file_outside_whitelist_directly_imports_sealed_schema() -> None:
         "src.knowledge.tokenizer",
         "src.knowledge.pdf_text",
         "src.ports.embedding",
+        "src.ports.llm",
         "src.adapters.fake_embedding",
+        "src.adapters.fake_llm",
         "src.adapters.fastembed_embedding",
         "src.adapters.embedding_factory",
     ],
@@ -267,3 +343,334 @@ def test_probing_schemas_exclude_rubric_fields_and_forbid_extra() -> None:
         field_names = set(model_cls.model_fields.keys())
         assert field_names.isdisjoint(FORBIDDEN_RUBRIC_FIELDS)
         assert model_cls.model_config.get("extra") == "forbid"
+
+
+def _iter_nested_models(annotation: Any) -> list[type[BaseModel]]:
+    """Trích các lớp BaseModel từ type annotation (mở list, dict, tuple, set, Union, Annotated)."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return [annotation]
+
+    origin = get_origin(annotation)
+    if origin is None or origin is Literal:
+        return []
+    if origin is Annotated:
+        args = get_args(annotation)
+        return _iter_nested_models(args[0]) if args else []
+    if origin in (list, dict, tuple, set, frozenset, Union, types.UnionType):
+        found: list[type[BaseModel]] = []
+        for arg in get_args(annotation):
+            found.extend(_iter_nested_models(arg))
+        return found
+    return []
+
+
+def _find_model_isolation_violations(root_model: type[BaseModel]) -> list[str]:
+    """Duyệt đệ quy model con: tìm rò rỉ module sealed, tên trường cấm hoặc thiếu extra."""
+    all_forbidden_fields = FORBIDDEN_RUBRIC_FIELDS | EXTRA_FORBIDDEN_PUBLIC_FIELDS
+    violations: list[str] = []
+    visited: set[type[BaseModel]] = set()
+    stack: list[type[BaseModel]] = [root_model]
+
+    while stack:
+        current = stack.pop()
+        if current in visited:
+            continue
+        visited.add(current)
+
+        if current.__module__ == "src.schemas.sealed" or current.__module__.startswith(
+            "src.schemas.sealed."
+        ):
+            violations.append(f"{current.__name__}: thuộc module {current.__module__}")
+
+        if current.model_config.get("extra") != "forbid":
+            violations.append(f"{current.__name__}: thiếu extra='forbid'")
+
+        for field_name, field_info in current.model_fields.items():
+            if field_name in all_forbidden_fields:
+                violations.append(f"{current.__name__}.{field_name}: trùng tên trường bị cấm")
+            for nested_cls in _iter_nested_models(field_info.annotation):
+                if nested_cls not in visited:
+                    stack.append(nested_cls)
+
+    return violations
+
+
+def test_agent2_public_models_recursively_isolated_from_sealed() -> None:
+    """Duyệt đệ quy state/plan/transcript Agent 2: không kiểu sealed, trường cấm hay thiếu extra."""
+    from src.schemas.public import (
+        IsolatedInterviewSessionState,
+        PublicInterviewPlan,
+        Transcript,
+    )
+
+    for model_cls in (IsolatedInterviewSessionState, PublicInterviewPlan, Transcript):
+        assert _find_model_isolation_violations(model_cls) == []
+
+
+def test_recursive_model_inspector_detects_nested_sealed_forbidden_and_extra() -> None:
+    """Kiểm chứng bộ duyệt đệ quy bắt model giả __module__='src.schemas.sealed' lồng bên trong."""
+
+    class _FakeSealedItem(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        note: str
+
+    _FakeSealedItem.__module__ = "src.schemas.sealed"
+
+    class _FakeForbiddenFieldItem(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        penalty: float
+
+    class _FakePermissiveExtraItem(BaseModel):
+        text: str
+
+    class _LeakyWrapper(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        nested_list: list[_FakeSealedItem]
+        nested_dict: dict[str, _FakeForbiddenFieldItem | None]
+        nested_permissive: Annotated[_FakePermissiveExtraItem, Field(description="mẫu")]
+
+    violations = _find_model_isolation_violations(_LeakyWrapper)
+    joined = "\n".join(violations)
+    assert "src.schemas.sealed" in joined
+    assert "penalty" in joined
+    assert "extra='forbid'" in joined
+
+
+def _collect_docstring_constant_ids(tree: ast.AST) -> set[int]:
+    """Thu thập id các node ast.Constant là docstring đầu module/class/hàm để tránh báo nhầm."""
+    docstring_ids: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            if not node.body:
+                continue
+            first_stmt = node.body[0]
+            if (
+                isinstance(first_stmt, ast.Expr)
+                and isinstance(first_stmt.value, ast.Constant)
+                and isinstance(first_stmt.value.value, str)
+            ):
+                docstring_ids.add(id(first_stmt.value))
+    return docstring_ids
+
+
+def _find_forbidden_dynamic_import_strings(source: str, filename: str) -> list[str]:
+    """Quét chuỗi hằng AST tìm tham chiếu ẩn tới vùng sealed (trừ docstring)."""
+    tree = ast.parse(source, filename=filename)
+    docstring_ids = _collect_docstring_constant_ids(tree)
+    findings: list[str] = []
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and id(node) not in docstring_ids
+        ):
+            for forbidden_sub in FORBIDDEN_DYNAMIC_IMPORT_SUBSTRINGS:
+                if forbidden_sub in node.value:
+                    findings.append(f"{filename}:{node.lineno} chứa '{forbidden_sub}'")
+    return findings
+
+
+def test_no_dynamic_import_strings_referencing_sealed_in_agent2_api_flow() -> None:
+    """Agent 2, API và interview_flow không chứa chuỗi hằng trỏ tới sealed hay agent1_evaluator."""
+    targets: list[Path] = []
+    for folder_name in ("agent2_interviewer", "api"):
+        folder_path = PROJECT_ROOT / "src" / folder_name
+        if folder_path.exists():
+            targets.extend(sorted(folder_path.rglob("*.py")))
+
+    flow_path = PROJECT_ROOT / "src" / "interview_flow.py"
+    if flow_path.exists():
+        targets.append(flow_path)
+
+    findings: list[str] = []
+    for py_file in targets:
+        rel = py_file.relative_to(PROJECT_ROOT).as_posix()
+        findings.extend(
+            _find_forbidden_dynamic_import_strings(py_file.read_text(encoding="utf-8"), rel)
+        )
+
+    assert findings == [], f"Phát hiện chuỗi tham chiếu vùng niêm phong: {findings}"
+
+
+def test_dynamic_import_string_scanner_catches_importlib_and_dunder_import() -> None:
+    """Bộ quét AST phát hiện importlib/__import__/chuỗi gán và bỏ qua docstring."""
+    safe_source = '''"""Module tuyệt đối không dùng src.schemas.sealed hay agent1_evaluator."""
+
+def hello() -> str:
+    """Nhắc tên src.adapters.sealed_store trong docstring vẫn an toàn."""
+    return "ok"
+'''
+    assert _find_forbidden_dynamic_import_strings(safe_source, "safe.py") == []
+
+    unsafe_source = """import importlib
+
+m1 = importlib.import_module("src.schemas.sealed")
+m2 = __import__("src.agent1_evaluator.retriever")
+target = "src.adapters.sealed_store"
+"""
+    findings = _find_forbidden_dynamic_import_strings(unsafe_source, "unsafe.py")
+    assert len(findings) == 3
+
+
+def test_agent2_json_schemas_exclude_rubric_keywords() -> None:
+    """JSON schema PublicInterviewPlan, IsolatedInterviewSessionState không có từ khóa rubric."""
+    from src.schemas.public import IsolatedInterviewSessionState, PublicInterviewPlan
+
+    rubric_keywords = (
+        "must_have_keys",
+        "common_misconceptions_traps",
+        "core_technical_truth",
+        "red_flags",
+        "penalty",
+    )
+    for model_cls in (PublicInterviewPlan, IsolatedInterviewSessionState):
+        dumped_schema = json.dumps(model_cls.model_json_schema(), ensure_ascii=False)
+        for keyword in rubric_keywords:
+            assert keyword not in dumped_schema
+
+
+def _collect_dict_keys(obj: object) -> set[str]:
+    """Thu thập toàn bộ khóa dict lồng nhau trong cấu trúc JSON đã serialize."""
+    keys: set[str] = set()
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            keys.add(str(k))
+            keys.update(_collect_dict_keys(v))
+    elif isinstance(obj, list):
+        for item in obj:
+            keys.update(_collect_dict_keys(item))
+    return keys
+
+
+def test_agent2_serialized_payload_contains_no_rubric_fields() -> None:
+    """Payload JSON của PublicInterviewPlan và IsolatedInterviewSessionState sạch trường rubric."""
+    from src.schemas.public import (
+        IsolatedInterviewSessionState,
+        JdRequirement,
+        PublicInterviewPlan,
+        StageGoal,
+        StagePlan,
+        TopicPublic,
+    )
+
+    plan = PublicInterviewPlan(
+        technical_language="vi",
+        jd_requirements=[
+            JdRequirement(
+                id="R1",
+                summary="Nắm chắc phân tách tập huấn luyện và kiểm thử.",
+                evidence="Có kiến thức phòng tránh rò rỉ dữ liệu.",
+                topic="ML_Fundamentals",
+                difficulty_tier="fundamental",
+                importance="must",
+            )
+        ],
+        stage_plan=StagePlan(
+            goals=[
+                StageGoal(
+                    stage="intro_project",
+                    objective="Giới thiệu bản thân và dự án.",
+                    seed_question="Could you introduce yourself and your project?",
+                ),
+                StageGoal(
+                    stage="project_deep_dive",
+                    objective="Đào sâu thiết kế dữ liệu dự án.",
+                ),
+                StageGoal(
+                    stage="skills",
+                    objective="Kiểm tra kỹ năng khai báo.",
+                    seed_question="Bạn xử lý mất cân bằng dữ liệu với PyTorch thế nào?",
+                ),
+                StageGoal(
+                    stage="technical",
+                    objective="Kiểm tra kiến thức nền tảng.",
+                ),
+                StageGoal(
+                    stage="jd_gap",
+                    objective="Hỏi bổ sung yêu cầu JD còn thiếu.",
+                ),
+                StageGoal(
+                    stage="scenario",
+                    objective="Kiểm tra xử lý tình huống.",
+                    seed_question="Khi mô hình bị lệch dữ liệu trên production, bạn làm gì?",
+                ),
+            ],
+            projects=["Pipeline phân loại văn bản dùng PyTorch."],
+            skills=["PyTorch"],
+        ),
+        topics=[
+            TopicPublic(
+                topic_id="T1",
+                name="Phòng tránh rò rỉ dữ liệu",
+                stage="technical",
+                difficulty_tier="fundamental",
+                jd_requirement_ids=["R1"],
+                seed_question="Rò rỉ dữ liệu trong tiền xử lý là gì?",
+                probe_hints=["Hỏi thêm về quy trình chuẩn hóa tập dữ liệu."],
+            )
+        ],
+        glossary=["PyTorch"],
+    )
+    state = IsolatedInterviewSessionState.from_plan("sess_iso_01", plan)
+
+    forbidden = FORBIDDEN_RUBRIC_FIELDS | EXTRA_FORBIDDEN_PUBLIC_FIELDS
+    for payload_obj in (plan, state):
+        keys = _collect_dict_keys(payload_obj.model_dump(mode="json"))
+        assert keys.isdisjoint(forbidden)
+        raw_json = payload_obj.model_dump_json()
+        for rubric_key in (
+            "must_have_keys",
+            "common_misconceptions_traps",
+            "core_technical_truth",
+            "red_flags",
+        ):
+            assert rubric_key not in raw_json
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "src/agent2_interviewer/interviewer.py",
+        "src/agent2_interviewer/prompts.py",
+        "src/interview_flow.py",
+        "src/api/routes/sessions.py",
+        "src/schemas/public.py",
+        "src/ports/llm.py",
+        "src/adapters/fake_llm.py",
+    ],
+)
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "import src.worker as blocked\n\n_ = blocked\n",
+        "import src.worker.tasks as blocked\n\n_ = blocked\n",
+        "from src import worker\n\n_ = worker\n",
+        "from src.worker import tasks\n\n_ = tasks\n",
+        "from src.worker.tasks import run_plan\n\n_ = run_plan\n",
+    ],
+)
+def test_worker_package_blocked_outside_agent1_boundary(
+    relative_path: str,
+    snippet: str,
+) -> None:
+    """V4: Chặn import src.worker ngoài vùng Agent 1/worker bằng TID251."""
+    result = _run_ruff_on_stdin(relative_path, snippet)
+
+    assert result.returncode != 0
+    assert "TID251" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "relative_path",
+    [
+        "src/worker/app.py",
+        "src/agent1_evaluator/planner.py",
+    ],
+)
+def test_worker_package_allowed_inside_agent1_boundary(relative_path: str) -> None:
+    """V4: Cho phép src/worker và src/agent1_evaluator import src.worker."""
+    snippet = "import src.worker.tasks as worker_tasks\n\n_ = worker_tasks\n"
+    result = _run_ruff_on_stdin(relative_path, snippet)
+
+    assert result.returncode == 0, result.stdout + result.stderr

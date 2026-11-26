@@ -2,7 +2,9 @@
 
 > Ngày viết: 2026-11-02. Bản đề xuất kỹ thuật, chưa phải quyết định cuối.
 >
-> **Cập nhật 2026-11-05.** Đã chốt: giao diện React + backend FastAPI (bỏ Streamlit); triển khai GCP với 2 dịch vụ Cloud Run (`api` chạy Agent 2, `worker` chạy Agent 1) và database Firestore `sealed` riêng cho rubric (chi tiết ở `docs/deployment.md`); MVP chưa có bước dọn transcript riêng; provider LLM/STT chưa chốt, mọi lời gọi đi qua port `LLMClient` và `SpeechToText`. Code đổi chỗ: `src/agents.py` tách thành `src/agent1_evaluator/` và `src/agent2_interviewer/`, `src/workflow.py` thành `src/interview_flow.py`. Các ghi chú gắn với model Claude cụ thể (effort, adaptive thinking, temperature) chỉ áp dụng nếu chọn Claude.
+> **Cập nhật 2026-11-05.** Đã chốt: giao diện React + backend FastAPI (bỏ Streamlit); 2 dịch vụ tách riêng (`api` chạy Agent 2, `worker` chạy Agent 1) và database `sealed` riêng cho rubric (chi tiết ở `docs/deployment.md`; từ 2026-11-26 là PostgreSQL, xem đoạn cập nhật bên dưới); MVP chưa có bước dọn transcript riêng; provider LLM/STT chưa chốt, mọi lời gọi đi qua port `LLMClient` và `SpeechToText`. Code đổi chỗ: `src/agents.py` tách thành `src/agent1_evaluator/` và `src/agent2_interviewer/`, `src/workflow.py` thành `src/interview_flow.py`. Các ghi chú gắn với model Claude cụ thể (effort, adaptive thinking, temperature) chỉ áp dụng nếu chọn Claude.
+>
+> **Cập nhật 2026-11-26.** Làm sản phẩm hoàn chỉnh **chạy local trước** bằng `docker compose` (`frontend`, `api`, `worker`, `postgres`), chạy ổn rồi mới deploy; **cloud chưa chốt (AWS hoặc GCP)**. Database là **PostgreSQL** cho cả local và cloud, thay cho Firestore: hai database `interview` và `sealed`, hai role (`api_app` không có quyền vào `sealed`). Hàng đợi việc nền là bảng `jobs` trong PostgreSQL (`SELECT ... FOR UPDATE SKIP LOCKED`) thay cho Cloud Tasks. Mọi thứ phụ thuộc hạ tầng đi qua cổng trong `src/ports/` (`SessionStore`, `SealedStore`, `TaskQueue`, `LLMClient`, `SpeechToText`, `EmbeddingClient`); đổi cloud chỉ thêm adapter. Các đoạn bên dưới đã đổi theo; chi tiết ở `docs/deployment.md`.
 
 ## Mục đích và cách đọc
 
@@ -33,10 +35,10 @@ flowchart TD
     Cand(["Ứng viên<br/>JD, Project Pitch, Skills, CV tùy chọn"]) -->|"dữ liệu thô"| PII["Ẩn PII<br/>regex + NER local"]
     subgraph A2["Agent 2 (không bao giờ thấy rubric)"]
         Voice["Giọng nói<br/>VAD trên trình duyệt + STT kèm glossary"] --> Interview["Phỏng vấn 6 giai đoạn<br/>LLM chọn câu hỏi, code giữ luật"]
-        Interview --> Store[("Transcript + state phiên<br/>Firestore sessions, TTL 24 giờ")]
+        Interview --> Store[("Transcript + state phiên<br/>PostgreSQL database interview, xóa sau 24 giờ")]
     end
     subgraph A1["Agent 1 (giữ rubric)"]
-        Plan["Pha 1: Lập kế hoạch<br/>tách nhu cầu, tra RAG, chọn chủ đề, sinh rubric"] --> Sealed[("Rubric niêm phong<br/>database Firestore sealed")]
+        Plan["Pha 1: Lập kế hoạch<br/>tách nhu cầu, tra RAG, chọn chủ đề, sinh rubric"] --> Sealed[("Rubric niêm phong<br/>database PostgreSQL sealed")]
         Sealed -->|"mở sau buổi"| Eval["Pha 3: Chấm điểm<br/>LLM phán key/bẫy kèm trích dẫn, code tính điểm"]
     end
     Bank -->|"tra RAG"| Plan
@@ -48,11 +50,11 @@ flowchart TD
     Eval --> Report["Báo cáo<br/>điểm theo chủ đề, Product Thinking, STAR"]
 ```
 
-Ứng viên chỉ nói chuyện với Agent 2. Rubric sinh ra ở Pha 1, nằm trong một collection Firestore riêng và chỉ được mở ở Pha 3, sau khi buổi phỏng vấn kết thúc. Các Bước 0–8 bên dưới đi theo đúng các ô trong sơ đồ.
+Ứng viên chỉ nói chuyện với Agent 2. Rubric sinh ra ở Pha 1, nằm trong một database PostgreSQL riêng (`sealed`) và chỉ được mở ở Pha 3, sau khi buổi phỏng vấn kết thúc. Các Bước 0–8 bên dưới đi theo đúng các ô trong sơ đồ.
 
 ## Tech stack đề xuất
 
-Đề xuất gồm: Python, state machine tự viết, RAG nhẹ bằng numpy + BM25, Whisper qua API, FastAPI + React, Firestore trên Cloud Run. Provider LLM chưa chốt; bảng dưới giữ phương án Claude làm ví dụ đề xuất ban đầu. Tiêu chí chọn: mỗi lớp phải đủ mỏng để bạn nhìn thấy cơ chế GenAI bên dưới, không bị framework che mất.
+Đề xuất gồm: Python, state machine tự viết, RAG nhẹ bằng numpy + BM25, Whisper qua API, FastAPI + React, PostgreSQL, chạy local bằng docker compose trước (cloud chưa chốt). Provider LLM chưa chốt; bảng dưới giữ phương án Claude làm ví dụ đề xuất ban đầu. Tiêu chí chọn: mỗi lớp phải đủ mỏng để bạn nhìn thấy cơ chế GenAI bên dưới, không bị framework che mất.
 
 | Thành phần | Đề xuất | Lý do | Phương án khác |
 | --- | --- | --- | --- |
@@ -63,18 +65,18 @@ flowchart TD
 | SDK | `anthropic` (Python), `client.messages.parse()` với model Pydantic | API tự ép đầu ra đúng schema, SDK tự kiểm tra | LangChain (để sau, khi đã hiểu lớp dưới) |
 | Điều phối luồng | State machine Python thuần + Pydantic | Luồng 6 giai đoạn gần như tuyến tính, tự viết giúp thấy rõ mọi quyết định | LangGraph (Blueprint cho phép cả hai) |
 | OCR 45 trang ảnh + nguồn thứ 4 có lớp văn bản | **Quyết định 2026-11-21 (cách A):** Claude Code đọc ảnh và chép ra markdown (không dùng Batches API). Nguồn thứ 4 (`RAG-Architectures-for-AI-Engineers.pdf`, 41 trang) có lớp văn bản nên trích bằng PyMuPDF (`scripts/ocr_ingest.py extract-pdf`) | Đọc được tiếng Việt lẫn thuật ngữ; một lần, không cần dựng pipeline API | Message Batches API (rẻ hơn 50%) nếu phải OCR lại nhiều; Tesseract làm mốc so sánh |
-| Embedding | `fastembed` (ONNX Runtime, chạy local, không PyTorch), mặc định `sentence-transformers/paraphrase-multilingual-mpnet-base-v2` 768 chiều | Không gọi API, không gửi dữ liệu ra ngoài, kho nhỏ | `intfloat/multilingual-e5-large` khi eval cho thấy cần (adapter tự thêm tiền tố `passage: `/`query: `); API embedding (Voyage AI hoặc Vertex AI) |
+| Embedding | `fastembed` (ONNX Runtime, chạy local, không PyTorch), mặc định `BAAI/bge-m3` 1024 chiều (vector dense, đăng ký thêm vào fastembed từ bản ONNX chính thức, khoảng 2,3 GB) | Không gọi API, không gửi dữ liệu ra ngoài, kho nhỏ, đa ngôn ngữ tốt cho Việt/Anh | `paraphrase-multilingual-mpnet-base-v2` (768 chiều, nhẹ hơn) nếu RAM của `worker` không đủ; `intfloat/multilingual-e5-large` (adapter tự thêm tiền tố `passage: `/`query: `); API embedding (Voyage AI hoặc Vertex AI) |
 | Lưu và tìm vector | numpy (file `.npy`) + `rank_bm25`, gộp bằng RRF | Kho dưới 500 mẩu, tìm vét cạn mất vài mili giây. **Đề xuất thay đổi** so với FAISS / ChromaDB | FAISS hoặc ChromaDB khi kho lên hàng chục nghìn mẩu |
 | STT | Whisper large-v3 qua Groq API | Như Blueprint, chốt bằng benchmark | Gemini audio, Whisper local |
 | Cắt khoảng lặng (VAD) | Silero VAD chạy trên trình duyệt (ONNX) | Giảm việc Whisper bịa chữ trên đoạn im lặng; server không phải kèm ONNX/ffmpeg | Silero VAD trên server |
 | Ẩn PII | Regex + Microsoft Presidio (EN) + `underthesea` NER (VI), chạy local | **Đề xuất thay đổi:** bỏ phương án dùng LLM nhận diện tên, vì nó gửi chính PII đó cho LLM | — |
 | Đọc CV | PyMuPDF, chỉ trong bộ nhớ | Như Blueprint | — |
 | Giao diện | **Đã chốt (2026-11-05):** React 18 + Vite + TypeScript + Tailwind + Zustand, ghi âm bằng `MediaRecorder`; backend FastAPI | Tách rõ frontend/backend, triển khai chuyên nghiệp | Streamlit (đã bỏ) |
-| Lưu state phiên | Firestore (Native mode), 2 database `(default)` và `sealed`, TTL + job dọn mỗi giờ | Cloud Run không giữ state; rubric cách ly cả ở tầng quyền | — |
-| Triển khai | Firebase Hosting + Cloud Run (`api`, `worker`) + Cloud Tasks + Secret Manager; Terraform; GitHub Actions | Xem `docs/deployment.md` | — |
+| Lưu state phiên | **PostgreSQL** (chốt 2026-11-26), 2 database `interview` và `sealed` cùng một instance, 2 role; cột `expires_at` + job dọn mỗi giờ | Container stateless không giữ state; cùng một loại database cho local và cloud (AWS RDS hoặc GCP Cloud SQL); rubric cách ly ở tầng quyền database | Firestore (phương án cũ, đã bỏ) |
+| Triển khai | **Chạy local trước** bằng `docker compose` (`frontend`, `api`, `worker`, `postgres`); cloud chưa chốt (AWS hoặc GCP), khi chọn thì dựng bằng Terraform; GitHub Actions | Xem `docs/deployment.md` | Firebase Hosting + Cloud Run + Cloud Tasks (phương án GCP cũ, giờ chỉ còn trong phần đối chiếu cloud) |
 | Kiểm thử | pytest, ruff, script trong `eval/` | Đã chốt trong `docs/STYLE.md` | — |
 
-**Provider LLM.** Người dùng sẽ chốt sau. Mọi lời gọi đi qua port `LLMClient` (theo vai: planner, interviewer, judge, extractor), nên đổi provider chỉ cần thêm adapter. Hai điều cần cân nhắc khi chọn: Gemini trên Vertex AI dùng được credit 300 USD của GCP, còn Claude trên Vertex thì cần kiểm tra xem credit có trả được cho model đối tác không; và nên chạy `leakage_test` với cả hai trước khi chốt. Embedding bắt buộc phải là model **đa ngôn ngữ**.
+**Provider LLM.** Đã chọn **Gemini** (Gemini API, khóa trong `.env`); STT là **Whisper large-v3 qua Groq**. Tên model do người dùng chọn qua `.env`. Mọi lời gọi đi qua port `LLMClient` (theo vai: planner, interviewer, judge, extractor), nên đổi provider chỉ cần thêm adapter. Hai điều cần cân nhắc khi chọn: nếu sau này chọn GCP thì Gemini trên Vertex AI dùng được credit 300 USD của GCP, còn Claude trên Vertex thì cần kiểm tra xem credit có trả được cho model đối tác không (AWS có Bedrock, cũng cần kiểm tra điều khoản tương tự); và nên chạy `leakage_test` với cả hai trước khi chốt. Embedding bắt buộc phải là model **đa ngôn ngữ**.
 
 **Chi phí.** Ước tính thô từ bảng giá: khoảng 1–2 USD một buổi phỏng vấn, phần lớn nằm ở bước chấm điểm bằng Opus. Con số này chưa tính đủ token suy luận (thinking), nên phải đo lại bằng `response.usage` sau vài buổi thật.
 
@@ -205,7 +207,7 @@ class Need(BaseModel):                     # thứ tự field: bằng chứng tr
 
 ## Bước 2 – Nhập liệu và ẩn PII
 
-Mọi dữ liệu người dùng đi qua một cửa duy nhất: kiểm tra, ẩn PII bằng code chạy local, rồi mới tới LLM, log hay Firestore. Không module nào khác được đọc dữ liệu thô.
+Mọi dữ liệu người dùng đi qua một cửa duy nhất: kiểm tra, ẩn PII bằng code chạy local, rồi mới tới LLM, log hay nơi lưu trữ (PostgreSQL). Không module nào khác được đọc dữ liệu thô.
 
 **Làm gì.** Form React gửi JD (hoặc JD mẫu), Project Pitch, Skills, CV (tùy chọn), công tắc EN/VI và ô đồng ý tới `POST /api/v1/sessions` của dịch vụ `api`. `src/intake/cv_parser.py` đọc CV, `src/intake/pii_redactor.py` ẩn PII. Đầu ra là một object Pydantic `CandidateInput` đã sạch.
 
@@ -249,7 +251,7 @@ Agent 1 lập kế hoạch bằng một chuỗi lời gọi LLM nhỏ, mỗi l�
 3. **Lập danh sách chủ đề và chọn nguồn câu hỏi:** mỗi chủ đề gắn với một giai đoạn, các `jd_requirement_id` nó phủ, câu seed (giai đoạn 1, 3, 6) và `probe_hints`. LLM nhận top-k ứng viên của từng nhu cầu và quyết định **dùng lại** câu `reviewed` hay **sinh mới** (Bước 1, "Kết quả được dùng thế nào").
 4. **Sinh rubric từng chủ đề,** mỗi chủ đề một lời gọi, chạy song song bằng `asyncio` (có `Semaphore` giới hạn số lời gọi cùng lúc). Có câu `reviewed` khớp thì dùng lại, không có thì sinh mới; ví dụ mẫu trong kho chỉ để học phong cách đặt câu và đặt bẫy, không chép lại.
 5. **Code hậu kiểm:** chuẩn hóa tổng điểm key của mỗi chủ đề về đúng 10. Kiểm tra độ phủ lớp 1: mỗi yêu cầu JD phải có ít nhất một chủ đề, thiếu thì gọi bổ sung.
-6. **Tách và lưu:** ghi `SealedRubric` vào database Firestore `sealed` trước, rồi ghi `PublicInterviewPlan` vào database `(default)` và đặt phiên sang "sẵn sàng".
+6. **Tách và lưu:** ghi `SealedRubric` vào database PostgreSQL `sealed` trước (qua cổng `SealedStore`), rồi ghi `PublicInterviewPlan` vào database `interview` (qua `SessionStore`) và đặt phiên sang "sẵn sàng".
 
 **Tách schema công khai và niêm phong** trong `src/schemas/public.py` và `src/schemas/sealed.py` (rút gọn):
 
@@ -299,7 +301,7 @@ Agent 2 chạy theo nhịp từng lượt. Code giữ luật (giai đoạn, số
 ```mermaid
 flowchart TD
     A["Câu trả lời mới<br/>transcript từ STT, đã ẩn PII"] --> B["Agent 2: một lời gọi LLM<br/>nhận xét, cập nhật chủ đề, đề xuất hành động + câu hỏi"]
-    B --> C["Code ghi state<br/>lượt mới, bảng phủ JD, chủ đề, lưu Firestore"]
+    B --> C["Code ghi state<br/>lượt mới, bảng phủ JD, chủ đề, lưu PostgreSQL"]
     C --> R1{"Chạm trần thời gian?<br/>khoảng 30 phút hoặc 10 câu chính"}
     R1 -->|có| Stop(["Kết thúc buổi<br/>gửi transcript sang Agent 1 (Pha 3)"])
     R1 -->|không| R2{"Đủ tín hiệu để dừng?<br/>xong 6 giai đoạn, phủ đủ JD, hết chủ đề chưa rõ"}
@@ -307,7 +309,7 @@ flowchart TD
     R2 -->|không| R3{"LLM muốn hỏi vặn<br/>và câu chính này mới hỏi vặn dưới 2 lượt?"}
     R3 -->|có| P["Hỏi vặn<br/>1 trong 5 đòn, cùng chủ đề"]
     R3 -->|không| N["Câu chính mới<br/>hoặc sang giai đoạn kế tiếp"]
-    P --> S["Hiển thị câu hỏi<br/>lưu Firestore rồi chờ trả lời"]
+    P --> S["Hiển thị câu hỏi<br/>lưu PostgreSQL rồi chờ trả lời"]
     N --> S
     S -->|"ứng viên trả lời câu tiếp theo"| A
 ```
@@ -338,7 +340,7 @@ Hai luật dừng được kiểm tra trước, nên LLM không thể kéo dài 
 - Kết thúc sớm chỉ khi xong mọi giai đoạn, phủ đủ JD và không còn chủ đề "chưa rõ".
 - Giai đoạn 1–2 luôn tiếng Anh; từ giai đoạn 3 theo công tắc EN/VI.
 
-**Cô lập ngữ cảnh bằng code.** Hàm dựng prompt của Agent 2 chỉ nhận kiểu `PublicInterviewPlan`. Module của Agent 2 không import `TopicRubric`, `retriever` hay collection niêm phong trong Firestore. Một test quét import để đảm bảo điều này không bị ai sửa vô tình.
+**Cô lập ngữ cảnh bằng code.** Hàm dựng prompt của Agent 2 chỉ nhận kiểu `PublicInterviewPlan`. Module của Agent 2 không import `TopicRubric`, `retriever`, `SealedStore` hay chuỗi kết nối database `sealed`. Một test quét import để đảm bảo điều này không bị ai sửa vô tình.
 
 **System prompt của Agent 2** gồm: vai Senior Engineer, mục tiêu giai đoạn hiện tại, 5 đòn hỏi vặn, mỗi lượt một câu ngắn. Nó cũng cấm giảng bài, gợi ý đáp án hay nói điểm. Câu trả lời của ứng viên luôn nằm trong thẻ `<candidate_answer>`.
 
@@ -371,10 +373,10 @@ Giọng nói đi qua ba chặng: ghi âm và cắt khoảng lặng trên trình 
    - `language`: `en` cho giai đoạn 1–2, sau đó theo công tắc.
    - `prompt` (glossary): danh sách thuật ngữ lấy từ Pitch, Skills, JD, ví dụ "PyTorch, LoRA, overfitting, RAG". Whisper sẽ nghiêng về cách viết đúng của các từ này. Prompt của Whisper ngắn (khoảng 224 token), nên chỉ đưa thuật ngữ quan trọng nhất. Glossary **không** lấy từ keys của rubric.
    - Định dạng trả về có thời điểm từng đoạn, để sau này đo tốc độ nói nếu cần.
-4. **Ẩn PII và thuộc tính nhạy cảm** trên transcript trước khi lưu Firestore, vì ứng viên có thể tự nói tên mình hoặc tên trường.
+4. **Ẩn PII và thuộc tính nhạy cảm** trên transcript trước khi lưu vào PostgreSQL, vì ứng viên có thể tự nói tên mình hoặc tên trường.
 5. **Hiển thị** transcript để ứng viên liếc qua, có ô gõ text thay thế.
 
-**Vì sao MVP chưa có bước dọn lỗi.** Agent 2 là LLM nên đọc hiểu được câu có vài lỗi nhận dạng; Agent 1 chấm theo quy tắc chịu lỗi STT (Blueprint 5.5). Bỏ bước này bớt một lời gọi LLM mỗi lượt, nhanh hơn 1–2 giây, và loại rủi ro model dọn "quá nhiệt tình" sửa luôn lỗi kiến thức. Tự chạy một model nhỏ trên Cloud Run cho bước này cũng không đáng: chạy CPU thì chậm ngay trên đường người dùng chờ, chạy GPU thì đắt và thường phải xin quota.
+**Vì sao MVP chưa có bước dọn lỗi.** Agent 2 là LLM nên đọc hiểu được câu có vài lỗi nhận dạng; Agent 1 chấm theo quy tắc chịu lỗi STT (Blueprint 5.5). Bỏ bước này bớt một lời gọi LLM mỗi lượt, nhanh hơn 1–2 giây, và loại rủi ro model dọn "quá nhiệt tình" sửa luôn lỗi kiến thức. Tự chạy một model nhỏ trong container cho bước này cũng không đáng: chạy CPU thì chậm ngay trên đường người dùng chờ, chạy GPU thì đắt và thường phải xin quota.
 
 **Nâng cấp khi STT benchmark cho thấy cần.** Không thêm model riêng mà gộp vào lời gọi Agent 2: `InterviewerDecision` có thêm trường `term_corrections` (ví dụ `"lo ra" -> "LoRA"`). Code chỉ áp dụng một chỗ sửa khi từ gốc có trong bản thô **và** từ mới nằm trong glossary; luôn giữ bản thô. Nguyên tắc: chỉ sửa lỗi nhận dạng thuật ngữ, không sửa lỗi kiến thức. Nếu ứng viên nói sai "chuẩn hóa trước khi chia tập" thì transcript phải giữ nguyên cái sai đó, vì đó là thứ cần chấm.
 
@@ -453,33 +455,34 @@ def topic_score(rubric: TopicRubric, j: TopicJudgement) -> float:
 
 ## Bước 7 – State, lưu trữ và triển khai
 
-Mỗi lượt phỏng vấn là một lần xử lý độc lập: đọc state từ Firestore, xử lý, ghi lại. Container Cloud Run có tắt hay khởi động lại giữa buổi thì cũng không mất gì.
+Mỗi lượt phỏng vấn là một lần xử lý độc lập: đọc state từ PostgreSQL, xử lý, ghi lại. Container `api` có tắt hay khởi động lại giữa buổi thì cũng không mất gì.
 
-**Làm gì.** Adapter Firestore trong `src/adapters/` (cài cho port `SessionStore` và `SealedStore`), `src/core/config.py` đọc cấu hình từ biến môi trường bằng `pydantic-settings`, còn `Dockerfile` đóng gói ứng dụng. **Thiết kế đầy đủ (dịch vụ, API, IAM, bảo mật, scale, Terraform, CI/CD) ở `docs/deployment.md`**; mục này chỉ tóm tắt phần liên quan tới GenAI.
+**Làm gì.** Adapter PostgreSQL trong `src/adapters/` (cài cho port `SessionStore`, `SealedStore` và `TaskQueue`), `src/core/config.py` đọc cấu hình từ biến môi trường bằng `pydantic-settings` (`SESSION_DATABASE_URL` cho `api` và `worker`, `SEALED_DATABASE_URL` chỉ cho `worker`), còn `Dockerfile` và `docker-compose.yml` đóng gói ứng dụng. **Thiết kế đầy đủ (dịch vụ, API, quyền database, bảo mật, chạy local, phương án cloud) ở `docs/deployment.md`**; mục này chỉ tóm tắt phần liên quan tới GenAI.
 
-**Cách chia dữ liệu trong Firestore** (cập nhật 2026-11-05):
+**Cách chia dữ liệu trong PostgreSQL** (cập nhật 2026-11-26; thay cho bản Firestore 2026-11-05):
 
-| Database / đường dẫn | Nội dung | Ai được đọc |
+| Database / bảng | Nội dung | Ai được đọc |
 | --- | --- | --- |
-| `(default)` `sessions/{session_id}` | `PublicInterviewPlan`, state phiên, bảng theo dõi, giai đoạn, hash của token phiên | `api` (Agent 2), `worker` (Agent 1) |
-| `(default)` `sessions/{session_id}/turns/{turn_id}` | Từng lượt hỏi–đáp | `api`, `worker` |
-| `(default)` `reports/{session_id}` | `EvaluationReport` | `api` (trả cho giao diện) |
-| **`sealed`** `rubrics/{session_id}` | `SealedRubric` | **Chỉ `worker`**: service account của `api` không có quyền IAM vào database này |
+| `interview` bảng `sessions` | `PublicInterviewPlan`, state phiên, bảng theo dõi, giai đoạn, hash của token phiên | `api` (Agent 2), `worker` (Agent 1) |
+| `interview` bảng `turns` | Từng lượt hỏi–đáp (transcript thô từ STT, đã ẩn PII) | `api`, `worker` |
+| `interview` bảng `reports` | `EvaluationReport` | `api` (trả cho giao diện) |
+| `interview` bảng `jobs` | Hàng đợi việc nền (`plan`, `score`, `purge`) | `api` thêm job, `worker` lấy và xử lý |
+| **`sealed`** bảng `rubrics` | `SealedRubric` | **Chỉ `worker`**: role `api_app` không có quyền `CONNECT` vào database này |
 
-Mọi document có trường `expires_at` (24 giờ sau khi kết thúc). Một job Cloud Scheduler mỗi giờ xóa document hết hạn; TTL của Firestore chỉ là lớp dự phòng vì có thể xóa trễ tới 24 giờ. Nút "Xóa dữ liệu của tôi ngay" xóa ngay ở cả hai database.
+Các bảng phiên có cột `expires_at` (24 giờ sau khi kết thúc). Một job dọn chạy mỗi giờ trong `worker` và chạy `DELETE ... WHERE expires_at < now()` trên cả hai database. Không còn lớp TTL dự phòng của nền tảng như Firestore. Nút "Xóa dữ liệu của tôi ngay" xóa ngay phần của `interview`, và `api` thêm một job `purge` để `worker` xóa rubric ở `sealed`.
 
 **Phiên và ghi dữ liệu.**
 
-- `session_id` là UUID4 ngẫu nhiên; trình duyệt giữ một cookie `__session` (`HttpOnly`, `Secure`, `SameSite=Strict`) chứa token 256 bit, server chỉ lưu hash. Tải lại trang vẫn tiếp tục được; không có token thì không đọc được phiên.
-- Mỗi lượt ghi bằng transaction và khóa theo `turn_id`, để ứng viên bấm gửi hai lần cũng không tạo hai lượt.
-- Lập kế hoạch và chấm điểm chạy nền qua Cloud Tasks, vì request đi qua Firebase Hosting bị cắt sau 60 giây.
+- `session_id` là UUID4 ngẫu nhiên; trình duyệt giữ một cookie phiên (`HttpOnly`, `Secure` khi chạy HTTPS, `SameSite=Strict`) chứa token 256 bit, server chỉ lưu hash. Tải lại trang vẫn tiếp tục được; không có token thì không đọc được phiên.
+- Mỗi lượt ghi bằng transaction PostgreSQL (khóa dòng phiên bằng `SELECT ... FOR UPDATE`) và khóa theo `turn_id`, để ứng viên bấm gửi hai lần cũng không tạo hai lượt.
+- Lập kế hoạch và chấm điểm chạy nền qua cổng `TaskQueue` (bảng `jobs`), vì hai việc này kéo dài hơn thời gian một request nên chờ được. `api` thêm job trong cùng transaction với việc đổi `status`; `worker` lấy job bằng `SELECT ... FOR UPDATE SKIP LOCKED`, có số lần thử lại và trạng thái.
 
-**Triển khai Cloud Run.**
+**Chạy và triển khai.**
 
-- Ảnh Docker từ `python:3.12-slim`, cài bằng `uv`, chạy bằng user không phải root. Index RAG trong `data/vector_db/` đóng gói sẵn vào ảnh và chỉ `worker` nạp.
-- `max-instances` đặt theo ngân sách (không cố định 1 nữa, vì state đã nằm hết ở Firestore).
-- Khóa API (LLM, STT, embedding) nằm ở Secret Manager, đưa vào dưới dạng biến môi trường.
-- Mỗi dịch vụ một service account tối thiểu quyền.
+- Ảnh Docker từ `python:3.12-slim`, cài bằng `uv`, chạy bằng user không phải root. Chạy local bằng `docker compose up` (bốn dịch vụ `frontend`, `api`, `worker`, `postgres`). Index RAG ở `data/vector_db/` và cache model embedding ở `data/cache/fastembed` được mount vào `worker` (model `BAAI/bge-m3` khoảng 2,3 GB, `worker` cần từ 4 GiB RAM); chỉ `worker` nạp index.
+- Khóa API (LLM, STT) nằm trong `.env` khi chạy local (không commit). Trên cloud dùng dịch vụ quản lý secret của cloud được chọn (Secret Manager của GCP hoặc AWS Secrets Manager).
+- Cloud chưa chốt (AWS hoặc GCP): xem phần "Deploy lên cloud" của `docs/deployment.md`. Số bản sao tối đa sẽ đặt theo ngân sách, vì state đã nằm hết ở PostgreSQL.
+- Mỗi dịch vụ một role database tối thiểu quyền (`api_app`, `worker_app`).
 
 **Log sạch.** Mỗi lời gọi LLM ghi một dòng log JSON: `session_id`, tên lời gọi, model, token vào/ra/cache, độ trễ, mã lỗi. Không bao giờ có nội dung. Các công cụ tracing LLM thường lưu nguyên prompt, nên chỉ dùng chúng khi chạy local với dữ liệu giả.
 
@@ -516,10 +519,10 @@ Eval biến câu hỏi "hệ thống có chạy đúng không" thành con số. 
 | Chất lượng phản hồi | Một LLM judge riêng chấm báo cáo theo 4 tiêu chí: cụ thể, làm theo được, đúng kiến thức, không bịa; kiểm tay một mẫu nhỏ để biết judge có đáng tin không | Đặt sau lần đo đầu |
 | Liêm chính khi viết lại STAR | Code kiểm tra con số và tên riêng trong bản viết lại có trong câu trả lời gốc | 0 trường hợp thêm thông tin |
 | STT | 10 câu trả lời thật (EN, VI chen thuật ngữ), chạy 2–3 lựa chọn STT, đếm thuật ngữ nhận sai | Chọn cái ít lỗi thuật ngữ nhất |
-| Rò rỉ PII | CV/JD/transcript giả có PII; client LLM giả ghi lại payload; kiểm payload, log, Firestore emulator | 0 PII lọt |
+| Rò rỉ PII | CV/JD/transcript giả có PII; client LLM giả ghi lại payload; kiểm payload, log, bảng PostgreSQL thử nghiệm | 0 PII lọt |
 | Độ phủ JD | 3–5 JD mẫu, chạy với ứng viên giả | Mọi yêu cầu đều có câu trả lời |
 | Độ trễ và chi phí | Đo từ lúc gửi audio tới lúc câu hỏi hiện; token và USD mỗi phiên | Đặt sau lần đo đầu tiên |
-| Tải | Locust bắn vào staging với adapter LLM/STT giả có độ trễ như thật, không tốn tiền LLM | Biết số buổi chạy cùng lúc chịu được |
+| Tải | Locust bắn vào bản chạy local bằng docker compose (và vào staging khi đã có cloud) với adapter LLM/STT giả có độ trễ như thật, không tốn tiền LLM | Biết số buổi chạy cùng lúc chịu được |
 
 Các ngưỡng là đề xuất ban đầu, chỉnh lại sau lần chạy thật đầu tiên.
 
@@ -579,7 +582,7 @@ Dự án chạm vào khoảng 20 khái niệm GenAI ở tầng xây ứng dụng
 
 Làm "bộ não" bằng text trước, rồi mới thêm giọng nói và giao diện. Như vậy bạn kiểm tra được logic GenAI mà không bị lỗi STT làm nhiễu. Thứ tự này đã được đưa vào mục 7 của Blueprint (cập nhật 2026-11-05).
 
-**Chia việc khi dùng đội agent viết code.** Phần **lõi GenAI** (prompt, schema đầu ra của LLM, lớp `LLMClient`, `retriever`, judge và `scoring.py`, bộ eval) là phần bạn nên tự viết, agent chỉ dựng khung, viết test, review và giải thích. Phần **bao quanh** (FastAPI routes, Firestore, Cloud Tasks, React, Terraform, CI) để agent viết, bạn đọc lại và duyệt.
+**Chia việc khi dùng đội agent viết code.** Phần **lõi GenAI** (prompt, schema đầu ra của LLM, lớp `LLMClient`, `retriever`, judge và `scoring.py`, bộ eval) là phần bạn nên tự viết, agent chỉ dựng khung, viết test, review và giải thích. Phần **bao quanh** (FastAPI routes, adapter PostgreSQL, hàng đợi `jobs`, React, docker compose, Terraform khi đã chọn cloud, CI) để agent viết, bạn đọc lại và duyệt.
 
 Mỗi bước có một việc **tự làm tay**. Phần đó không giao cho AI, vì nó là chỗ bạn thật sự học.
 
@@ -607,10 +610,10 @@ Mỗi bước có một việc **tự làm tay**. Phần đó không giao cho AI
 8. **Voice** (Bước 5).
    - Tự làm tay: thu 10 câu trả lời thật cho STT benchmark.
    - Xong khi: chọn được STT bằng số liệu.
-9. **Ẩn PII, FastAPI + React, Firestore** (Bước 2 và 7).
+9. **Ẩn PII, FastAPI + React, PostgreSQL** (Bước 2 và 7).
    - Tự làm tay: viết 10 ca PII khó (tên riêng trùng từ thường, số điện thoại có dấu cách, tên trường viết tắt) cho bộ test.
-   - Xong khi: một buổi phỏng vấn trọn vẹn chạy local (`api` + `worker` + frontend) với Firestore emulator.
-10. **Triển khai: Terraform, CI/CD, staging rồi production, README** (`docs/deployment.md`).
+   - Xong khi: một buổi phỏng vấn trọn vẹn chạy local (`api` + `worker` + frontend) với PostgreSQL chạy trong `docker compose`.
+10. **Triển khai: chọn cloud (AWS hoặc GCP), Terraform, CD, staging rồi production, README** (`docs/deployment.md`; làm sau khi bản local ở bước 9 chạy ổn).
     - Xong khi: link production chạy được, load test và kiểm thử bảo mật đã qua, README ghi kết quả các bài eval.
 
 **Khi giao task cho AI.** Gửi kèm mục "Hoạt động thế nào" của bước tương ứng để AI làm đúng thiết kế bạn đã chọn. Sau khi AI code xong, yêu cầu nó chỉ ra từng chỗ gọi LLM và giải thích tham số. Chỉ sang bước sau khi bạn tự trả lời được phần "Tự kiểm tra".
