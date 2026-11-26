@@ -18,7 +18,7 @@ Agent 1 giữ rubric niêm phong. Agent 2 phỏng vấn ứng viên và không b
 ## 2. PII và log
 
 - Nội dung JD, CV, transcript, audio không được xuất hiện trong log, exception message hay file trên đĩa. Log chỉ chứa ID phiên và số liệu kỹ thuật.
-- Dữ liệu phải đi qua `pii_redactor` trước khi tới LLM, log hoặc Firestore. Ngoài PII (tên, email, số điện thoại, địa chỉ, link, ngày sinh), phải ẩn cả **thuộc tính nhạy cảm**: tên trường, giới tính, tuổi, quê quán. Áp dụng cho JD, Project Pitch, CV **và mọi transcript**, không chỉ CV.
+- Dữ liệu phải đi qua `pii_redactor` trước khi tới LLM, log hoặc database (PostgreSQL). Ngoài PII (tên, email, số điện thoại, địa chỉ, link, ngày sinh), phải ẩn cả **thuộc tính nhạy cảm**: tên trường, giới tính, tuổi, quê quán. Áp dụng cho JD, Project Pitch, CV **và mọi transcript**, không chỉ CV.
 - Góp ý CSAT cũng phải qua `pii_redactor`, và bản ghi `feedback/` không được chứa `session_id`.
 - File upload (CV, audio) xử lý trong bộ nhớ. Ghi ra file tạm, kể cả qua cơ chế spool của `UploadFile` (file trên 1 MB), là lỗi.
 

@@ -83,6 +83,13 @@ class ExternalProviderError(AppError):
     default_http_status = 502
 
 
+class LLMOutputError(ExternalProviderError):
+    """LLM trả đầu ra không khớp schema sau khi đã thử lại."""
+
+    default_code = "llm_invalid_output"
+    default_http_status = 502
+
+
 class BankValidationError(AppError):
     """Kho câu hỏi hoặc markdown nguồn không hợp lệ."""
 

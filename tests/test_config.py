@@ -95,7 +95,7 @@ def test_settings_embedding_and_rag_defaults() -> None:
     settings = Settings(_env_file=None)
 
     assert settings.embedding_provider == "fastembed"
-    assert settings.embedding_model == "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+    assert settings.embedding_model == "BAAI/bge-m3"
     assert settings.embedding_cache_dir is None
     assert settings.embedding_batch_size == 32
     assert settings.rag_section_min_chars == 80

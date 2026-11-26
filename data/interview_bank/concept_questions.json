@@ -549,7 +549,7 @@
       "core_technical_truth": "Mỗi bước gồm forward lấy output, tính loss, optimizer.zero_grad(), loss.backward() để autograd tính gradient, rồi optimizer.step() để cập nhật tham số. PyTorch cộng dồn gradient vào thuộc tính .grad qua các lần backward, nên không xóa thì gradient của batch trước bị cộng vào batch sau.",
       "must_have_keys": [
         {
-          "key": "Thứ tự: forward lấy output, tính loss, backward, rồi optimizer.step() cập nhật tham số, lặp qua các batch và epoch",
+          "key": "Thứ tự mỗi bước: forward, tính loss, zero_grad, backward, optimizer.step(); lặp qua các batch và epoch",
           "points": 3.5
         },
         {
@@ -568,7 +568,7 @@
       "red_flags": [
         {
           "trap": "Cho rằng loss.backward() tự cập nhật trọng số, không cần optimizer.step()",
-          "penalty": 2.5,
+          "penalty": 3,
           "critical": true
         },
         {
@@ -1041,7 +1041,7 @@
       "red_flags": [
         {
           "trap": "Cho rằng embedding từ các model khác nhau có thể so sánh trực tiếp với nhau",
-          "penalty": 2.5,
+          "penalty": 1.5,
           "critical": false
         },
         {
@@ -1927,8 +1927,12 @@
           "points": 1
         },
         {
-          "key": "Nêu và giải thích đúng ít nhất hai thiên lệch phổ biến: thích câu dài (verbosity), bị ảnh hưởng bởi thứ tự phương án (position), thích văn phong của chính nó (self-preference)",
-          "points": 5
+          "key": "Nêu và giải thích đúng một thiên lệch phổ biến: thích câu dài (verbosity), bị ảnh hưởng bởi thứ tự phương án (position) hoặc thích văn phong của chính nó (self-preference)",
+          "points": 2.5
+        },
+        {
+          "key": "Nêu và giải thích đúng thêm một thiên lệch khác trong số verbosity, position, self-preference",
+          "points": 2.5
         },
         {
           "key": "Giảm thiểu bằng tiêu chí chấm cụ thể có tham chiếu và đảo vị trí khi so sánh cặp",
@@ -2355,7 +2359,7 @@
       "core_technical_truth": "Câu trả lời tốt chọn một thất bại thật, nhận rõ phần trách nhiệm của mình, mô tả hành động khắc phục, bài học cụ thể và cách đã áp dụng bài học đó ở lần sau. Chấm theo mức đầy đủ và trung thực của câu chuyện, không chấm đúng sai về quan điểm.",
       "must_have_keys": [
         {
-          "key": "Chọn một thất bại thật, có thực chất",
+          "key": "Chọn một thất bại cụ thể, có hậu quả rõ ràng (không phải thất bại trá hình)",
           "points": 2
         },
         {
@@ -2408,8 +2412,12 @@
           "points": 3.5
         },
         {
-          "key": "Hành động cụ thể, có kế hoạch rõ ràng đang làm để cải thiện (việc gì, tần suất, nguồn học hoặc người hỗ trợ)",
-          "points": 5
+          "key": "Hành động cải thiện cụ thể đang làm (làm việc gì để khắc phục điểm yếu)",
+          "points": 3
+        },
+        {
+          "key": "Kế hoạch có nhịp độ hoặc nguồn lực rõ ràng (tần suất, nguồn học, người hỗ trợ)",
+          "points": 2
         },
         {
           "key": "Nêu được dấu hiệu tiến bộ hoặc minh chứng ban đầu",
