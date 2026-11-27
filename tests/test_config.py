@@ -184,3 +184,73 @@ def test_settings_validation_error_hides_api_keys() -> None:
     model_error_text = str(model_exc_info.value)
     assert fake_llm_key not in model_error_text
     assert fake_emb_key not in model_error_text
+
+
+def test_settings_stage_budget_defaults() -> None:
+    """Mặc định 6 ngân sách câu chính theo giai đoạn khớp thiết kế (1/2/2/3/2/1)."""
+    settings = Settings(_env_file=None)
+
+    assert settings.stage_budget_intro_project == 1
+    assert settings.stage_budget_project_deep_dive == 2
+    assert settings.stage_budget_skills == 2
+    assert settings.stage_budget_technical == 3
+    assert settings.stage_budget_jd_gap == 2
+    assert settings.stage_budget_scenario == 1
+
+
+def test_settings_stage_budget_override_via_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Biến môi trường STAGE_BUDGET_* ghi đè được ngân sách mặc định."""
+    monkeypatch.setenv("STAGE_BUDGET_TECHNICAL", "4")
+    settings = Settings(_env_file=None)
+
+    assert settings.stage_budget_technical == 4
+    assert settings.stage_budget_intro_project == 1
+    assert settings.stage_budget_scenario == 1
+
+
+@pytest.mark.parametrize(
+    "field_name",
+    [
+        "stage_budget_intro_project",
+        "stage_budget_project_deep_dive",
+        "stage_budget_skills",
+        "stage_budget_technical",
+        "stage_budget_jd_gap",
+        "stage_budget_scenario",
+    ],
+)
+@pytest.mark.parametrize("bad_value", [0, 6])
+def test_settings_stage_budget_rejects_out_of_bounds(field_name: str, bad_value: int) -> None:
+    """Báo lỗi ValidationError khi ngân sách giai đoạn nằm ngoài khoảng 1..5."""
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **{field_name: bad_value})
+
+
+def test_settings_stage_budget_accepts_boundaries() -> None:
+    """Chấp nhận hai giá trị biên hợp lệ 1 và 5 cho ngân sách giai đoạn."""
+    settings = Settings(
+        _env_file=None,
+        stage_budget_intro_project=1,
+        stage_budget_technical=5,
+    )
+    assert settings.stage_budget_intro_project == 1
+    assert settings.stage_budget_technical == 5
+
+
+def test_env_example_contains_all_stage_budget_keys() -> None:
+    """File .env.example khai báo đủ 6 khóa STAGE_BUDGET_*."""
+    env_example = (PROJECT_ROOT / ".env.example").read_text(encoding="utf-8")
+    keys = {
+        line.split("=", 1)[0].strip()
+        for line in env_example.splitlines()
+        if line.strip() and not line.lstrip().startswith("#") and "=" in line
+    }
+    expected_keys = {
+        "STAGE_BUDGET_INTRO_PROJECT",
+        "STAGE_BUDGET_PROJECT_DEEP_DIVE",
+        "STAGE_BUDGET_SKILLS",
+        "STAGE_BUDGET_TECHNICAL",
+        "STAGE_BUDGET_JD_GAP",
+        "STAGE_BUDGET_SCENARIO",
+    }
+    assert expected_keys <= keys
