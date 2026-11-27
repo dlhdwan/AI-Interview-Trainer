@@ -10,6 +10,7 @@ Vùng này chỉ dành cho Agent 1. Chỉ `src/agent1_evaluator/`, `src/worker/`
 Module này được import `src/schemas/public.py`; chiều ngược lại bị cấm.
 """
 
+from collections.abc import Sequence
 from typing import Annotated, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -118,6 +119,7 @@ KEY_ID_PATTERN: Final = r"^K[0-9]+$"
 TRAP_ID_PATTERN: Final = r"^M[0-9]+$"
 _QUESTION_ID_PATTERN: Final = r"^[a-z0-9_]+$"
 _MAX_CRITICAL_SCORE: Final = 5.0
+_MAX_TOPIC_SCORE: Final = 10.0
 
 
 class RubricKey(MustHaveKey):
@@ -281,7 +283,11 @@ class KeyVerdict(BaseModel):
 
 
 class TrapVerdict(BaseModel):
-    """Phán quyết một bẫy: bằng chứng trước, kết luận sau."""
+    """Phán quyết một bẫy: bằng chứng trước, kết luận sau.
+
+    Tự sửa hoặc bảo vệ cái sai cần bằng chứng RIÊNG ở lượt hỏi vặn sau đó
+    (`followup_turn_id`, `followup_quote`), khác lượt dính bẫy.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -289,6 +295,8 @@ class TrapVerdict(BaseModel):
     turn_id: str | None = Field(pattern=TURN_ID_PATTERN)
     evidence_quote: str | None = Field(min_length=1, max_length=500)
     triggered: bool
+    followup_turn_id: str | None = Field(default=None, pattern=TURN_ID_PATTERN)
+    followup_quote: str | None = Field(default=None, min_length=1, max_length=500)
     self_corrected: bool = False
     defended_after_probe: bool = False
 
@@ -300,6 +308,14 @@ class TrapVerdict(BaseModel):
             raise ValueError("self_corrected và defended_after_probe chỉ hợp lệ khi bẫy dính.")
         if self.self_corrected and self.defended_after_probe:
             raise ValueError("self_corrected và defended_after_probe không thể cùng đúng.")
+        has_flag = self.self_corrected or self.defended_after_probe
+        has_followup = self.followup_turn_id is not None or self.followup_quote is not None
+        if has_flag and (self.followup_turn_id is None or self.followup_quote is None):
+            raise ValueError("Tự sửa hoặc bảo vệ bẫy phải kèm followup_turn_id và followup_quote.")
+        if not has_flag and has_followup:
+            raise ValueError("followup_* chỉ hợp lệ khi có cờ tự sửa hoặc bảo vệ.")
+        if self.followup_turn_id is not None and self.followup_turn_id == self.turn_id:
+            raise ValueError("followup_turn_id phải khác turn_id của lượt dính bẫy.")
         return self
 
 
@@ -327,13 +343,17 @@ class TopicJudgement(BaseModel):
 
 
 class TopicScoreResult(BaseModel):
-    """Điểm một chủ đề do code chấm điểm tạo ra (chỉ là schema ở đây)."""
+    """Điểm một chủ đề do code chấm điểm tạo ra.
+
+    `capped_by_critical`: có bẫy critical được xác nhận là bảo vệ sau hỏi vặn (luật chặn 5.0
+    đang áp dụng), kể cả khi điểm vốn đã không vượt 5.0.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     topic_id: str = Field(pattern=TOPIC_ID_PATTERN)
     score: float = Field(ge=0, le=10)
-    gained: float = Field(ge=0)
+    gained: float = Field(ge=0, le=10)
     lost: float = Field(ge=0)
     capped_by_critical: bool
     matched_key_ids: list[Annotated[str, Field(pattern=KEY_ID_PATTERN)]]
@@ -341,10 +361,98 @@ class TopicScoreResult(BaseModel):
     provenance: RubricProvenance
 
     @model_validator(mode="after")
-    def _check_critical_cap(self) -> Self:
-        if self.capped_by_critical and self.score > _MAX_CRITICAL_SCORE:
-            raise ValueError("Chủ đề dính Critical Red Flag tối đa 5.0 điểm.")
+    def _check_score_formula_and_ids(self) -> Self:
+        """Điểm đúng công thức `min(cap, clamp(gained - lost, 0, 10))`; mã key/bẫy không trùng."""
+        cap = _MAX_CRITICAL_SCORE if self.capped_by_critical else _MAX_TOPIC_SCORE
+        expected = min(cap, max(0.0, min(_MAX_TOPIC_SCORE, self.gained - self.lost)))
+        if abs(self.score - expected) > _POINT_TOLERANCE:
+            raise ValueError("score không khớp công thức clamp(gained - lost) và mức chặn.")
+        if len(self.matched_key_ids) != len(set(self.matched_key_ids)):
+            raise ValueError("matched_key_ids bị trùng.")
+        if len(self.triggered_trap_ids) != len(set(self.triggered_trap_ids)):
+            raise ValueError("triggered_trap_ids bị trùng.")
         return self
+
+
+def _check_assignments(
+    assignments: Sequence[TurnAssignment],
+    *,
+    rubric_topics: set[str] | None,
+    known_turns: set[str] | None,
+) -> None:
+    """Gán lượt: `turn_id` không trùng, trỏ tới lượt có thật, `topic_ids` thuộc rubric."""
+    turn_ids = [item.turn_id for item in assignments]
+    if len(turn_ids) != len(set(turn_ids)):
+        raise ValueError("turn_assignments có turn_id bị trùng.")
+    if known_turns is not None and any(item not in known_turns for item in turn_ids):
+        raise ValueError("turn_assignments trỏ tới lượt không có trong transcript.")
+    if rubric_topics is not None and any(
+        topic_id not in rubric_topics for item in assignments for topic_id in item.topic_ids
+    ):
+        raise ValueError("turn_assignments có chủ đề không nằm trong rubric.")
+
+
+def _check_judgement_refs(
+    rubric: SealedRubric, judgements: Sequence[TopicJudgement], known_turns: set[str] | None
+) -> None:
+    """Phán quyết: chủ đề không trùng; key, bẫy thuộc rubric chủ đề; lượt dẫn chứng có thật."""
+    topic_ids = [item.topic_id for item in judgements]
+    if len(topic_ids) != len(set(topic_ids)):
+        raise ValueError("judgements có topic_id bị trùng.")
+    rubric_topics = {item.topic_id for item in rubric.topic_rubrics}
+    for judgement in judgements:
+        if judgement.topic_id not in rubric_topics:
+            raise ValueError("judgements có chủ đề không nằm trong rubric.")
+        topic_rubric = rubric.rubric_for(judgement.topic_id)
+        key_ids = {item.key_id for item in topic_rubric.must_have_keys}
+        trap_ids = {item.trap_id for item in topic_rubric.common_misconceptions_traps}
+        if any(item.key_id not in key_ids for item in judgement.key_verdicts):
+            raise ValueError("key_verdicts có key_id không thuộc rubric của chủ đề.")
+        if any(item.trap_id not in trap_ids for item in judgement.trap_verdicts):
+            raise ValueError("trap_verdicts có trap_id không thuộc rubric của chủ đề.")
+        if known_turns is None:
+            continue
+        cited = [item.turn_id for item in judgement.key_verdicts]
+        for trap in judgement.trap_verdicts:
+            cited.extend((trap.turn_id, trap.followup_turn_id))
+        if any(turn_id is not None and turn_id not in known_turns for turn_id in cited):
+            raise ValueError("Phán quyết trỏ tới lượt không có trong transcript.")
+
+
+def _check_score_refs(rubric: SealedRubric, topic_scores: Sequence[TopicScoreResult]) -> None:
+    """Điểm: chủ đề không trùng; key và bẫy ghi nhận thuộc rubric của chủ đề."""
+    topic_ids = [item.topic_id for item in topic_scores]
+    if len(topic_ids) != len(set(topic_ids)):
+        raise ValueError("topic_scores có topic_id bị trùng.")
+    rubric_topics = {item.topic_id for item in rubric.topic_rubrics}
+    for score in topic_scores:
+        if score.topic_id not in rubric_topics:
+            raise ValueError("topic_scores có chủ đề không nằm trong rubric.")
+        topic_rubric = rubric.rubric_for(score.topic_id)
+        key_ids = {item.key_id for item in topic_rubric.must_have_keys}
+        trap_ids = {item.trap_id for item in topic_rubric.common_misconceptions_traps}
+        if any(item not in key_ids for item in score.matched_key_ids):
+            raise ValueError("matched_key_ids có key_id không thuộc rubric của chủ đề.")
+        if any(item not in trap_ids for item in score.triggered_trap_ids):
+            raise ValueError("triggered_trap_ids có trap_id không thuộc rubric của chủ đề.")
+
+
+def check_evaluation_consistency(
+    rubric: SealedRubric,
+    transcript: Transcript | None,
+    turn_assignments: Sequence[TurnAssignment],
+    judgements: Sequence[TopicJudgement],
+    topic_scores: Sequence[TopicScoreResult],
+) -> None:
+    """Kiểm tính nhất quán của kết quả chấm với rubric và transcript; sai thì raise `ValueError`.
+
+    Khi `transcript` là `None`, bỏ qua các kiểm tra tham chiếu tới lượt hỏi-đáp.
+    """
+    known_turns = None if transcript is None else {turn.turn_id for turn in transcript.turns}
+    rubric_topics = {item.topic_id for item in rubric.topic_rubrics}
+    _check_assignments(turn_assignments, rubric_topics=rubric_topics, known_turns=known_turns)
+    _check_judgement_refs(rubric, judgements, known_turns)
+    _check_score_refs(rubric, topic_scores)
 
 
 class AcademicPlannerEvaluatorState(BaseModel):
@@ -374,36 +482,23 @@ class AcademicPlannerEvaluatorState(BaseModel):
         return self
 
     @model_validator(mode="after")
-    def _check_judgements_and_scores(self) -> Self:
-        """Phán quyết và điểm chỉ trỏ tới chủ đề, key, bẫy có trong rubric."""
-        if not (self.judgements or self.topic_scores):
+    def _check_evaluation_results(self) -> Self:
+        """Gán lượt, phán quyết và điểm nhất quán với rubric và transcript."""
+        if not (self.turn_assignments or self.judgements or self.topic_scores):
             return self
-        if self.rubric is None:
-            raise ValueError("judgements và topic_scores cần có rubric.")
-        rubric_topics = {item.topic_id for item in self.rubric.topic_rubrics}
-        for score in self.topic_scores:
-            if score.topic_id not in rubric_topics:
-                raise ValueError("topic_scores có chủ đề không nằm trong rubric.")
-        for judgement in self.judgements:
-            if judgement.topic_id not in rubric_topics:
-                raise ValueError("judgements có chủ đề không nằm trong rubric.")
-            topic_rubric = self.rubric.rubric_for(judgement.topic_id)
-            key_ids = {item.key_id for item in topic_rubric.must_have_keys}
-            trap_ids = {item.trap_id for item in topic_rubric.common_misconceptions_traps}
-            if any(item.key_id not in key_ids for item in judgement.key_verdicts):
-                raise ValueError("key_verdicts có key_id không thuộc rubric của chủ đề.")
-            if any(item.trap_id not in trap_ids for item in judgement.trap_verdicts):
-                raise ValueError("trap_verdicts có trap_id không thuộc rubric của chủ đề.")
-        return self
-
-    @model_validator(mode="after")
-    def _check_turn_assignments(self) -> Self:
-        """Gán lượt cần có transcript và chỉ trỏ tới lượt có thật."""
-        if not self.turn_assignments:
-            return self
-        if self.transcript is None:
+        if self.turn_assignments and self.transcript is None:
             raise ValueError("turn_assignments cần có transcript.")
-        known_turns = {turn.turn_id for turn in self.transcript.turns}
-        if any(item.turn_id not in known_turns for item in self.turn_assignments):
-            raise ValueError("turn_assignments trỏ tới lượt không có trong transcript.")
+        if self.rubric is None:
+            if self.judgements or self.topic_scores:
+                raise ValueError("judgements và topic_scores cần có rubric.")
+            known = {turn.turn_id for turn in self.transcript.turns} if self.transcript else None
+            _check_assignments(self.turn_assignments, rubric_topics=None, known_turns=known)
+            return self
+        check_evaluation_consistency(
+            self.rubric,
+            self.transcript,
+            self.turn_assignments,
+            self.judgements,
+            self.topic_scores,
+        )
         return self
