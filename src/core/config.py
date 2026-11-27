@@ -48,10 +48,14 @@ class Settings(BaseSettings):
     embedding_cache_dir: Path | None = None
     embedding_batch_size: int = Field(default=32, ge=1, le=256)
 
-    # Cắt đoạn và lọc trùng khi dựng index RAG
+    # RAG: dựng index và tra kho
     rag_section_min_chars: int = Field(default=80, ge=0)
     rag_section_max_chars: int = Field(default=1500, ge=200)
     rag_dedup_ratio: float = Field(default=0.9, gt=0, le=1)
+    rag_top_k: int = Field(default=5, ge=1, le=50)
+    rag_rrf_k: int = Field(default=60, ge=1, le=1000)
+    rag_candidate_pool: int = Field(default=50, ge=1, le=1000)  # số mẩu tối đa mỗi nhánh vào RRF
+    rag_index_strict: bool = True  # index hỏng/không tương thích: True báo lỗi, False coi như rỗng
 
     # Luật bất biến của buổi phỏng vấn
     default_technical_language: Literal["vi", "en"] = "vi"
@@ -111,6 +115,8 @@ class Settings(BaseSettings):
             raise ValueError("jd_min_chars không được lớn hơn jd_max_chars.")
         if self.rag_section_min_chars > self.rag_section_max_chars:
             raise ValueError("rag_section_min_chars không được lớn hơn rag_section_max_chars.")
+        if self.rag_top_k > self.rag_candidate_pool:
+            raise ValueError("rag_top_k không được lớn hơn rag_candidate_pool.")
         if self.pitch_min_chars > self.pitch_max_chars:
             raise ValueError("pitch_min_chars không được lớn hơn pitch_max_chars.")
         return self
