@@ -57,6 +57,20 @@ class Settings(BaseSettings):
     rag_candidate_pool: int = Field(default=50, ge=1, le=1000)  # số mẩu tối đa mỗi nhánh vào RRF
     rag_index_strict: bool = True  # index hỏng/không tương thích: True báo lỗi, False coi như rỗng
 
+    # Agent 1 lập kế hoạch: ngưỡng ước lượng ban đầu, hiệu chỉnh bằng eval sau
+    planner_reuse_min_cosine: float = Field(default=0.55, ge=0, le=1)
+    planner_evidence_min_ratio: float = Field(default=85.0, ge=0, le=100)  # thang rapidfuzz
+    planner_need_dedup_ratio: float = Field(default=90.0, ge=0, le=100)
+    planner_max_jd_requirements: int = Field(default=12, ge=1, le=30)
+    planner_examples_per_topic: int = Field(default=3, ge=0, le=5)
+    planner_max_concurrency: int = Field(default=4, ge=1, le=16)
+    planner_semantic_retries: int = Field(default=1, ge=0, le=3)
+    # Kiểm chống rò rubric sang văn bản công khai
+    leak_cosine_threshold: float = Field(default=0.90, gt=0, le=1)
+    leak_min_overlap_ratio: float = Field(default=0.6, gt=0, le=1)
+    leak_truth_ngram: int = Field(default=8, ge=3, le=30)
+    leak_rewrite_attempts: int = Field(default=1, ge=0, le=3)
+
     # Luật bất biến của buổi phỏng vấn
     default_technical_language: Literal["vi", "en"] = "vi"
     max_probes_per_question: int = Field(default=2, ge=0, le=2)
