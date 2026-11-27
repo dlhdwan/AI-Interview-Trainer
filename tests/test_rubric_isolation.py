@@ -276,6 +276,9 @@ def test_no_file_outside_whitelist_directly_imports_sealed_schema() -> None:
     allowed_exact = {
         "src/adapters/sealed_store.py",
         "tests/test_schemas_sealed.py",
+        "tests/test_bank_agent1_leak_guard.py",
+        "tests/test_bank_agent1_planner.py",
+        "tests/test_bank_agent1_rubric_builder.py",
     }
     allowed_prefixes = (
         "src/agent1_evaluator/",

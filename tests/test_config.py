@@ -305,3 +305,106 @@ def test_settings_rag_retriever_override_via_env(monkeypatch: pytest.MonkeyPatch
     assert settings.rag_rrf_k == 40
     assert settings.rag_candidate_pool == 80
     assert settings.rag_index_strict is False
+
+
+def test_settings_agent1_planner_and_leak_guard_defaults() -> None:
+    """Mặc định cấu hình lập kế hoạch Agent 1 và kiểm chống rò khớp bảng trong plan."""
+    settings = Settings(_env_file=None)
+
+    assert settings.planner_reuse_min_cosine == 0.55
+    assert settings.planner_evidence_min_ratio == 85.0
+    assert settings.planner_need_dedup_ratio == 90.0
+    assert settings.planner_max_jd_requirements == 12
+    assert settings.planner_examples_per_topic == 3
+    assert settings.planner_max_concurrency == 4
+    assert settings.planner_semantic_retries == 1
+    assert settings.leak_cosine_threshold == 0.90
+    assert settings.leak_min_overlap_ratio == 0.6
+    assert settings.leak_truth_ngram == 8
+    assert settings.leak_rewrite_attempts == 1
+
+
+def test_settings_agent1_planner_accepts_boundaries() -> None:
+    """Chấp nhận các giá trị biên hợp lệ của cấu hình planner và leak_guard."""
+    low = Settings(
+        _env_file=None,
+        planner_reuse_min_cosine=0.0,
+        planner_evidence_min_ratio=0.0,
+        planner_need_dedup_ratio=0.0,
+        planner_max_jd_requirements=1,
+        planner_examples_per_topic=0,
+        planner_max_concurrency=1,
+        planner_semantic_retries=0,
+        leak_cosine_threshold=0.01,
+        leak_min_overlap_ratio=0.01,
+        leak_truth_ngram=3,
+        leak_rewrite_attempts=0,
+    )
+    high = Settings(
+        _env_file=None,
+        planner_reuse_min_cosine=1.0,
+        planner_evidence_min_ratio=100.0,
+        planner_need_dedup_ratio=100.0,
+        planner_max_jd_requirements=30,
+        planner_examples_per_topic=5,
+        planner_max_concurrency=16,
+        planner_semantic_retries=3,
+        leak_cosine_threshold=1.0,
+        leak_min_overlap_ratio=1.0,
+        leak_truth_ngram=30,
+        leak_rewrite_attempts=3,
+    )
+
+    assert low.planner_reuse_min_cosine == 0.0
+    assert low.planner_examples_per_topic == 0
+    assert low.leak_truth_ngram == 3
+    assert high.planner_max_jd_requirements == 30
+    assert high.planner_max_concurrency == 16
+    assert high.leak_rewrite_attempts == 3
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"planner_reuse_min_cosine": -0.1},
+        {"planner_reuse_min_cosine": 1.5},
+        {"planner_evidence_min_ratio": -1.0},
+        {"planner_evidence_min_ratio": 100.5},
+        {"planner_need_dedup_ratio": -1.0},
+        {"planner_need_dedup_ratio": 101.0},
+        {"planner_max_jd_requirements": 0},
+        {"planner_max_jd_requirements": 31},
+        {"planner_examples_per_topic": -1},
+        {"planner_examples_per_topic": 6},
+        {"planner_max_concurrency": 0},
+        {"planner_max_concurrency": 17},
+        {"planner_semantic_retries": -1},
+        {"planner_semantic_retries": 4},
+        {"leak_cosine_threshold": 0.0},
+        {"leak_cosine_threshold": 1.1},
+        {"leak_min_overlap_ratio": 0.0},
+        {"leak_min_overlap_ratio": 1.1},
+        {"leak_truth_ngram": 2},
+        {"leak_truth_ngram": 31},
+        {"leak_rewrite_attempts": -1},
+        {"leak_rewrite_attempts": 4},
+    ],
+)
+def test_settings_agent1_planner_rejects_out_of_bounds(kwargs: dict[str, object]) -> None:
+    """Báo ValidationError khi tham số planner hoặc leak_guard vượt ngoài biên cho phép."""
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **kwargs)
+
+
+def test_settings_agent1_planner_override_via_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Biến môi trường PLANNER_* và LEAK_* ghi đè được cấu hình mặc định."""
+    monkeypatch.setenv("PLANNER_REUSE_MIN_COSINE", "0.75")
+    monkeypatch.setenv("PLANNER_MAX_JD_REQUIREMENTS", "15")
+    monkeypatch.setenv("LEAK_TRUTH_NGRAM", "10")
+    monkeypatch.setenv("LEAK_REWRITE_ATTEMPTS", "2")
+    settings = Settings(_env_file=None)
+
+    assert settings.planner_reuse_min_cosine == 0.75
+    assert settings.planner_max_jd_requirements == 15
+    assert settings.leak_truth_ngram == 10
+    assert settings.leak_rewrite_attempts == 2
