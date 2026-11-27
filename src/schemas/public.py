@@ -357,13 +357,16 @@ def _check_turn_sequence(turns: list[InterviewTurn]) -> None:
     - `turn_id` duy nhất.
     - Chỉ số câu chính bắt đầu từ 1 và tăng đúng 1 mỗi câu chính (không nhảy cóc).
     - Mỗi chỉ số có đúng một lượt `main`, đứng đầu nhóm lượt của chỉ số đó.
-    - Lượt `probe` luôn thuộc câu chính hiện tại; tối đa 2 lượt xoáy mỗi câu chính.
+    - Lượt `probe` luôn thuộc câu chính hiện tại (cùng chỉ số, `stage` và `topic_id`);
+      tối đa 2 lượt xoáy mỗi câu chính.
     """
     turn_ids = [turn.turn_id for turn in turns]
     if len(turn_ids) != len(set(turn_ids)):
         raise ValueError("turn_id bị trùng.")
     current_index = 0
     probes_on_current = 0
+    main_stage: Stage | None = None
+    main_topic_id: str | None = None
     for turn in turns:
         if turn.kind == "main":
             if turn.main_question_index != current_index + 1:
@@ -372,11 +375,15 @@ def _check_turn_sequence(turns: list[InterviewTurn]) -> None:
                 )
             current_index = turn.main_question_index
             probes_on_current = 0
+            main_stage = turn.stage
+            main_topic_id = turn.topic_id
             continue
         if current_index == 0:
             raise ValueError("Lượt đầu tiên của mỗi câu chính phải là câu hỏi chính.")
         if turn.main_question_index != current_index:
             raise ValueError("Lượt hỏi xoáy phải cùng chỉ số với câu hỏi chính đứng ngay trước.")
+        if turn.stage != main_stage or turn.topic_id != main_topic_id:
+            raise ValueError("Lượt hỏi xoáy phải cùng stage và topic_id với câu hỏi chính.")
         probes_on_current += 1
         if probes_on_current > MAX_PROBES_PER_MAIN_QUESTION:
             raise ValueError("Mỗi câu chính chỉ được hỏi xoáy tối đa 2 lượt.")
@@ -416,6 +423,13 @@ class JdCoverageEntry(BaseModel):
     jd_requirement_id: str = Field(pattern=JD_REQUIREMENT_ID_PATTERN)
     answered_turn_ids: list[TurnId] = Field(default_factory=list)
 
+    @model_validator(mode="after")
+    def _require_unique_turn_ids(self) -> Self:
+        """Một lượt chỉ được ghi nhận một lần cho cùng một yêu cầu JD."""
+        if len(self.answered_turn_ids) != len(set(self.answered_turn_ids)):
+            raise ValueError("answered_turn_ids bị trùng.")
+        return self
+
     @property
     def covered(self) -> bool:
         """Đã phủ khi có lượt trả lời (state đã kiểm lượt đó có câu trả lời không rỗng)."""
@@ -431,8 +445,6 @@ class IsolatedInterviewSessionState(BaseModel):
     session_id: str = Field(pattern=SESSION_ID_PATTERN)
     technical_language: Language
     current_stage: Stage
-    main_questions_asked: int = Field(default=0, ge=0)
-    probes_on_current_main: int = Field(default=0, ge=0, le=MAX_PROBES_PER_MAIN_QUESTION)
     started_at: datetime | None = None
     turns: list[InterviewTurn] = Field(default_factory=list)
     topic_progress: list[TopicProgress] = Field(default_factory=list)
@@ -461,6 +473,21 @@ class IsolatedInterviewSessionState(BaseModel):
                         "Lượt được trỏ tới không ghi nhận đã phủ yêu cầu JD của mục này."
                     )
         return self
+
+    @property
+    def main_questions_asked(self) -> int:
+        """Số câu hỏi chính đã hỏi, suy ra từ `turns` (một nguồn sự thật)."""
+        return sum(1 for turn in self.turns if turn.kind == "main")
+
+    @property
+    def probes_on_current_main(self) -> int:
+        """Số lượt hỏi xoáy đứng sau câu hỏi chính gần nhất (0 nếu chưa có lượt nào)."""
+        count = 0
+        for turn in reversed(self.turns):
+            if turn.kind == "main":
+                break
+            count += 1
+        return count
 
     @classmethod
     def from_plan(cls, session_id: str, plan: PublicInterviewPlan) -> Self:

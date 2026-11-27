@@ -58,6 +58,13 @@ class Settings(BaseSettings):
     max_probes_per_question: int = Field(default=2, ge=0, le=2)
     max_main_questions: int = Field(default=10, ge=1, le=15)
     interview_time_limit_minutes: int = Field(default=30, ge=5, le=60)
+    # Số câu chính tối đa của từng giai đoạn (không tính lượt hỏi vặn); trần tổng vẫn chặn.
+    stage_budget_intro_project: int = Field(default=1, ge=1, le=5)
+    stage_budget_project_deep_dive: int = Field(default=2, ge=1, le=5)
+    stage_budget_skills: int = Field(default=2, ge=1, le=5)
+    stage_budget_technical: int = Field(default=3, ge=1, le=5)
+    stage_budget_jd_gap: int = Field(default=2, ge=1, le=5)
+    stage_budget_scenario: int = Field(default=1, ge=1, le=5)
     session_ttl_hours: int = Field(default=24, ge=1, le=72)
 
     # Giới hạn đầu vào từ ứng viên
