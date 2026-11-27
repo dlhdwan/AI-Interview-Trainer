@@ -40,6 +40,7 @@ from src.agent1_evaluator.planning_schemas import (
     TopicDraft,
 )
 from src.agent1_evaluator.prompts import (
+    PLANNING_PROMPT_KEYS,
     PROMPT_VERSIONS,
     build_coverage_patch_prompt,
     build_planning_prompt,
@@ -783,7 +784,7 @@ async def build_interview_plan(
 
     counts = _build_counts(needs, planning, rubric, leaks)
     meta = PlanningMeta(
-        prompt_versions=dict(PROMPT_VERSIONS),
+        prompt_versions={key: PROMPT_VERSIONS[key] for key in PLANNING_PROMPT_KEYS},
         model_ids=dict(tally.model_ids),
         llm_calls=tally.calls,
         input_tokens=tally.input_tokens,

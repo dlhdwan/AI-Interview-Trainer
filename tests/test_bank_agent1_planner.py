@@ -36,7 +36,11 @@ from src.agent1_evaluator.planning_schemas import (
     SearchQuery,
     TopicDraft,
 )
-from src.agent1_evaluator.prompts import PROMPT_VERSIONS
+from src.agent1_evaluator.prompts import (
+    EVALUATION_PROMPT_KEYS,
+    PLANNING_PROMPT_KEYS,
+    PROMPT_VERSIONS,
+)
 from src.agent1_evaluator.retriever import RetrievalHit, RetrievalRequest
 from src.core.config import Settings
 from src.core.errors import LLMOutputError, RubricIsolationError
@@ -1055,7 +1059,7 @@ def test_build_interview_plan_end_to_end_happy_path() -> None:
     assert call_types.count(TopicRubricDraft) == 3
     assert call_types.count(ProductThinkingRubric) == 1
 
-    assert result.meta.prompt_versions == PROMPT_VERSIONS
+    assert result.meta.prompt_versions == {k: PROMPT_VERSIONS[k] for k in PLANNING_PROMPT_KEYS}
     assert result.meta.llm_calls == len(llm.calls)
     assert result.meta.counts["rubrics_reviewed"] == 1
     assert result.meta.counts["rubrics_generated"] == 3
@@ -1464,3 +1468,39 @@ def test_build_interview_plan_serialized_plan_contains_no_sealed_fields() -> Non
         "criteria",
     ):
         assert forbidden_field not in serialized
+
+
+def test_build_interview_plan_prompt_versions_contains_only_planning_keys() -> None:
+    """PlanningMeta.prompt_versions chỉ giữ đúng 6 khóa lập kế hoạch, không chứa khóa Pha 3."""
+    llm = FakeLLM(
+        structured_responses={
+            NeedsExtraction: [_build_extraction_for_e2e()],
+            PlanningDraft: [_valid_planning_draft()],
+            TopicRubricDraft: [_clean_rubric_draft(f"T{i}") for i in range(1, 5)],
+            ProductThinkingRubric: [_clean_product_thinking()],
+        }
+    )
+
+    result = asyncio.run(
+        build_interview_plan(
+            "sess-prompt-keys",
+            _make_candidate(),
+            llm=llm,
+            retriever=_FakeBankSearcher(is_empty=True),
+            settings=Settings(_env_file=None),
+        )
+    )
+
+    expected_planning_keys = {
+        "needs",
+        "planning",
+        "coverage_patch",
+        "rubric",
+        "product_thinking",
+        "public_rewrite",
+    }
+    assert set(result.meta.prompt_versions) == expected_planning_keys
+    assert len(result.meta.prompt_versions) == 6
+    assert set(result.meta.prompt_versions).isdisjoint(set(EVALUATION_PROMPT_KEYS))
+    for key in expected_planning_keys:
+        assert result.meta.prompt_versions[key] == PROMPT_VERSIONS[key]

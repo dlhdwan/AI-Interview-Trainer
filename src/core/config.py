@@ -65,6 +65,16 @@ class Settings(BaseSettings):
     planner_examples_per_topic: int = Field(default=3, ge=0, le=5)
     planner_max_concurrency: int = Field(default=4, ge=1, le=16)
     planner_semantic_retries: int = Field(default=1, ge=0, le=3)
+    # Agent 1 chấm điểm và dựng báo cáo (Pha 3): ngưỡng ước lượng ban đầu, hiệu chỉnh bằng eval sau
+    evaluator_max_concurrency: int = Field(default=4, ge=1, le=16)  # số lời gọi judge song song
+    evaluator_semantic_retries: int = Field(default=1, ge=0, le=3)  # thử lại khi đầu ra vi phạm
+    evaluator_quote_min_ratio: float = Field(default=85.0, ge=0, le=100)  # thang rapidfuzz
+    evaluator_quote_min_chars: int = Field(
+        default=8, ge=1, le=100
+    )  # độ dài tối thiểu của trích dẫn
+    report_jd_strong_min_score: float = Field(default=7.0, ge=0, le=10)  # ngưỡng "khớp mạnh" JD
+    report_star_max_rewrites: int = Field(default=2, ge=0, le=2)  # số bản viết lại STAR tối đa
+    report_star_regen_attempts: int = Field(default=1, ge=0, le=2)  # số lần sinh lại bản STAR lỗi
     # Kiểm chống rò rubric sang văn bản công khai
     leak_cosine_threshold: float = Field(default=0.90, gt=0, le=1)
     leak_min_overlap_ratio: float = Field(default=0.6, gt=0, le=1)

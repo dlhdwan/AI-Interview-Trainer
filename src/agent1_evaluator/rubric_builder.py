@@ -13,8 +13,7 @@ import math
 import time
 from collections.abc import Awaitable, Callable, Sequence
 
-from pydantic import BaseModel
-
+from src.agent1_evaluator.llm_utils import gather_or_cancel, run_limited
 from src.agent1_evaluator.planning_schemas import PlannedTopic
 from src.agent1_evaluator.prompts import build_product_thinking_prompt, build_rubric_prompt
 from src.core.config import Settings
@@ -127,31 +126,6 @@ def rubric_from_draft(topic_id: str, draft: TopicRubricDraft) -> TopicRubric:
     )
 
 
-async def _run_limited[T: BaseModel](
-    semaphore: asyncio.Semaphore, start_call: Callable[[], Awaitable[LLMStructuredResult[T]]]
-) -> LLMStructuredResult[T]:
-    """Chạy một lời gọi LLM trong giới hạn đồng thời (chỉ tạo lời gọi khi đã có chỗ)."""
-    async with semaphore:
-        return await start_call()
-
-
-async def _gather_or_cancel[T](tasks: Sequence["asyncio.Task[T]"]) -> list[T]:
-    """Chờ mọi task; một task lỗi thì hủy các task còn lại và raise lỗi đó."""
-    try:
-        done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
-        for task in pending:
-            task.cancel()
-        await asyncio.gather(*pending, return_exceptions=True)
-        for task in tasks:
-            if task in done:
-                task.result()  # raise lỗi của task đã hỏng (theo thứ tự tạo)
-        return [task.result() for task in tasks]
-    finally:
-        for task in tasks:
-            if not task.done():
-                task.cancel()
-
-
 def _topic_call(
     llm: LLMClient,
     candidate: CandidateInput,
@@ -203,14 +177,14 @@ async def build_sealed_rubric(
 
     generated = [item for item in scored if item.reuse_hit is None]
     topic_tasks = [
-        asyncio.create_task(_run_limited(semaphore, _topic_call(llm, candidate, all_public, item)))
+        asyncio.create_task(run_limited(semaphore, _topic_call(llm, candidate, all_public, item)))
         for item in generated
     ]
     pt_task = asyncio.create_task(
-        _run_limited(semaphore, _product_thinking_call(llm, candidate, all_public))
+        run_limited(semaphore, _product_thinking_call(llm, candidate, all_public))
     )
 
-    results = await _gather_or_cancel([*topic_tasks, pt_task])
+    results = await gather_or_cancel([*topic_tasks, pt_task])
     drafts = {
         item.public.topic_id: result for item, result in zip(generated, results[:-1], strict=True)
     }
