@@ -286,6 +286,10 @@ def test_no_file_outside_whitelist_directly_imports_sealed_schema() -> None:
         "tests/test_bank_agent1_leak_guard.py",
         "tests/test_bank_agent1_planner.py",
         "tests/test_bank_agent1_rubric_builder.py",
+        "tests/test_bank_agent1_scoring.py",
+        "tests/test_bank_agent1_evaluator.py",
+        "tests/test_bank_agent1_report.py",
+        "tests/test_bank_agent1_evaluate_session.py",
     }
     allowed_prefixes = (
         "src/agent1_evaluator/",
@@ -327,6 +331,7 @@ def test_no_file_outside_whitelist_directly_imports_sealed_schema() -> None:
         "src.agent2_interviewer.schemas",
         "src.agent2_interviewer.prompts",
         "src.agent2_interviewer.interviewer",
+        "src.schemas.report",
     ],
 )
 def test_public_and_knowledge_modules_do_not_import_sealed_transitively(
@@ -698,3 +703,39 @@ def test_worker_package_allowed_inside_agent1_boundary(relative_path: str) -> No
     result = _run_ruff_on_stdin(relative_path, snippet)
 
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _imports_report_module(file_path: Path) -> bool:
+    """Kiểm tra bằng AST xem file Python có import src.schemas.report hay không."""
+    tree = ast.parse(file_path.read_text(encoding="utf-8"), filename=str(file_path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import) and any(
+            alias.name == "src.schemas.report" or alias.name.startswith("src.schemas.report.")
+            for alias in node.names
+        ):
+            return True
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module == "src.schemas.report" or module.startswith("src.schemas.report."):
+                return True
+            if module == "src.schemas" and any(alias.name == "report" for alias in node.names):
+                return True
+    return False
+
+
+def test_agent2_and_interview_flow_do_not_import_report_schema() -> None:
+    """Agent 2 và interview_flow tuyệt đối không được import src.schemas.report."""
+    targets: list[Path] = []
+    agent2_dir = PROJECT_ROOT / "src" / "agent2_interviewer"
+    if agent2_dir.exists():
+        targets.extend(sorted(agent2_dir.rglob("*.py")))
+    flow_path = PROJECT_ROOT / "src" / "interview_flow.py"
+    if flow_path.exists():
+        targets.append(flow_path)
+
+    offenders = [
+        py_file.relative_to(PROJECT_ROOT).as_posix()
+        for py_file in targets
+        if _imports_report_module(py_file)
+    ]
+    assert offenders == [], f"Phát hiện import src.schemas.report trong Agent 2/flow: {offenders}"

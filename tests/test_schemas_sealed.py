@@ -36,6 +36,7 @@ from src.schemas.sealed import (
     TopicScoreResult,
     TrapVerdict,
     TurnAssignment,
+    check_evaluation_consistency,
     check_rubric_matches_plan,
 )
 
@@ -679,6 +680,8 @@ def test_trap_verdict_field_order_and_consistency_rules() -> None:
         "turn_id",
         "evidence_quote",
         "triggered",
+        "followup_turn_id",
+        "followup_quote",
         "self_corrected",
         "defended_after_probe",
     ]
@@ -686,12 +689,16 @@ def test_trap_verdict_field_order_and_consistency_rules() -> None:
     clean = TrapVerdict(trap_id="M1", turn_id=None, evidence_quote=None, triggered=False)
     assert clean.self_corrected is False
     assert clean.defended_after_probe is False
+    assert clean.followup_turn_id is None
+    assert clean.followup_quote is None
 
     self_corrected = TrapVerdict(
         trap_id="M1",
         turn_id="turn_1",
         evidence_quote="Lúc đầu em nói nhầm nhưng đúng ra phải fit trên train.",
         triggered=True,
+        followup_turn_id="turn_2",
+        followup_quote="Em xin lỗi, đúng là phải fit scaler chỉ trên tập train.",
         self_corrected=True,
         defended_after_probe=False,
     )
@@ -702,6 +709,8 @@ def test_trap_verdict_field_order_and_consistency_rules() -> None:
         turn_id="turn_1",
         evidence_quote="Em vẫn giữ nguyên chuẩn hóa toàn bộ trước khi chia.",
         triggered=True,
+        followup_turn_id="turn_2",
+        followup_quote="Không, em vẫn nghĩ chuẩn hóa toàn bộ trước khi chia là đúng.",
         self_corrected=False,
         defended_after_probe=True,
     )
@@ -1061,3 +1070,306 @@ def test_check_rubric_matches_plan_rejects_rubric_for_intro_project_topic() -> N
             plan=plan,
             rubric=rubric_with_intro,
         )
+
+
+def test_trap_verdict_followup_evidence_rules() -> None:
+    """TrapVerdict ép bằng chứng follow-up khi tự sửa/bảo vệ và cấm khi hai cờ đều sai."""
+    valid = TrapVerdict(
+        trap_id="M1",
+        turn_id="t3",
+        evidence_quote="LoRA làm mô hình suy luận nhanh hơn.",
+        triggered=True,
+        followup_turn_id="t4",
+        followup_quote="À em nhầm, tốc độ suy luận gần như giữ nguyên.",
+        self_corrected=True,
+    )
+    assert valid.followup_turn_id == "t4"
+
+    for bad in (
+        {
+            "trap_id": "M1",
+            "turn_id": "t3",
+            "evidence_quote": "LoRA làm mô hình suy luận nhanh hơn.",
+            "triggered": True,
+            "self_corrected": True,
+        },
+        {
+            "trap_id": "M1",
+            "turn_id": "t3",
+            "evidence_quote": "LoRA làm mô hình suy luận nhanh hơn.",
+            "triggered": True,
+            "defended_after_probe": True,
+        },
+        {
+            "trap_id": "M1",
+            "turn_id": "t3",
+            "evidence_quote": "LoRA làm mô hình suy luận nhanh hơn.",
+            "triggered": True,
+            "followup_turn_id": "t4",
+            "self_corrected": True,
+        },
+        {
+            "trap_id": "M1",
+            "turn_id": "t3",
+            "evidence_quote": "LoRA làm mô hình suy luận nhanh hơn.",
+            "triggered": True,
+            "followup_turn_id": "t4",
+            "self_corrected": False,
+            "defended_after_probe": False,
+        },
+        {
+            "trap_id": "M1",
+            "turn_id": None,
+            "evidence_quote": None,
+            "triggered": False,
+            "followup_quote": "Trích dẫn dư thừa.",
+        },
+        {
+            "trap_id": "M1",
+            "turn_id": "t3",
+            "evidence_quote": "LoRA làm mô hình suy luận nhanh hơn.",
+            "triggered": True,
+            "followup_turn_id": "t3",
+            "followup_quote": "Trùng lượt với lượt dính bẫy.",
+            "self_corrected": True,
+        },
+    ):
+        with pytest.raises(ValidationError):
+            TrapVerdict.model_validate(bad)
+
+
+def test_topic_score_result_formula_gained_bound_and_unique_ids() -> None:
+    """TopicScoreResult kiểm công thức score, trần gained <= 10 và danh sách id không trùng."""
+    for score, gained, lost, capped in (
+        (7.0, 10.0, 3.0, False),
+        (5.0, 10.0, 3.0, True),
+        (0.0, 4.0, 5.0, False),
+        (4.0, 4.0, 0.0, True),
+    ):
+        item = TopicScoreResult(
+            topic_id="T1",
+            score=score,
+            gained=gained,
+            lost=lost,
+            capped_by_critical=capped,
+            matched_key_ids=["K1"],
+            triggered_trap_ids=[],
+            provenance="generated",
+        )
+        assert item.score == score
+
+    for bad in (
+        {
+            "topic_id": "T1",
+            "score": 6.0,
+            "gained": 10.0,
+            "lost": 3.0,
+            "capped_by_critical": False,
+            "matched_key_ids": ["K1"],
+            "triggered_trap_ids": [],
+            "provenance": "generated",
+        },
+        {
+            "topic_id": "T1",
+            "score": 10.0,
+            "gained": 10.5,
+            "lost": 0.5,
+            "capped_by_critical": False,
+            "matched_key_ids": ["K1"],
+            "triggered_trap_ids": [],
+            "provenance": "generated",
+        },
+        {
+            "topic_id": "T1",
+            "score": 4.0,
+            "gained": 4.0,
+            "lost": 0.0,
+            "capped_by_critical": False,
+            "matched_key_ids": ["K1", "K1"],
+            "triggered_trap_ids": [],
+            "provenance": "generated",
+        },
+        {
+            "topic_id": "T1",
+            "score": 1.0,
+            "gained": 4.0,
+            "lost": 3.0,
+            "capped_by_critical": False,
+            "matched_key_ids": ["K1"],
+            "triggered_trap_ids": ["M1", "M1"],
+            "provenance": "generated",
+        },
+    ):
+        with pytest.raises(ValidationError):
+            TopicScoreResult.model_validate(bad)
+
+
+def test_check_evaluation_consistency_and_state_reject_duplicates_and_unknown_refs() -> None:
+    """check_evaluation_consistency và state chặn trùng id, thiếu lượt và mã ngoài rubric."""
+    candidate = _valid_candidate()
+    rubric = _valid_sealed_rubric("sess_01")
+    base_transcript = _valid_transcript("sess_01")
+    probe_turn = InterviewTurn(
+        turn_id="turn_2_probe",
+        stage="project_deep_dive",
+        topic_id="T2",
+        kind="probe",
+        main_question_index=2,
+        probe_type="counter_example",
+        question="Nếu không tách theo nhóm người dùng thì sao?",
+        answer_raw="Dữ liệu cùng người dùng sẽ lọt sang tập test.",
+        asked_at=_SEALED_BASE_TIME + timedelta(seconds=60),
+        answered_at=_SEALED_BASE_TIME + timedelta(seconds=75),
+    )
+    transcript = base_transcript.model_copy(update={"turns": [*base_transcript.turns, probe_turn]})
+
+    valid_assignments = [
+        TurnAssignment(turn_id="turn_1", topic_ids=["T1"]),
+        TurnAssignment(turn_id="turn_2", topic_ids=["T2"]),
+    ]
+    valid_judgement_t1 = TopicJudgement(
+        topic_id="T1",
+        key_verdicts=[
+            KeyVerdict(
+                key_id="K1",
+                turn_id="turn_1",
+                evidence_quote="chia tập train và test trước",
+                matched=True,
+            )
+        ],
+        trap_verdicts=[
+            TrapVerdict(trap_id="M1", turn_id=None, evidence_quote=None, triggered=False)
+        ],
+    )
+    valid_judgement_t2 = TopicJudgement(
+        topic_id="T2",
+        key_verdicts=[
+            KeyVerdict(
+                key_id="K1",
+                turn_id="turn_2",
+                evidence_quote="tách 80/10/10 theo nhóm",
+                matched=True,
+            )
+        ],
+        trap_verdicts=[
+            TrapVerdict(
+                trap_id="M1",
+                turn_id="turn_2",
+                evidence_quote="tránh trùng lặp",
+                triggered=True,
+                followup_turn_id="turn_2_probe",
+                followup_quote="lọt sang tập test",
+                self_corrected=True,
+            )
+        ],
+    )
+    valid_score_t1 = TopicScoreResult(
+        topic_id="T1",
+        score=4.0,
+        gained=4.0,
+        lost=0.0,
+        capped_by_critical=False,
+        matched_key_ids=["K1"],
+        triggered_trap_ids=[],
+        provenance="generated",
+    )
+
+    check_evaluation_consistency(
+        rubric,
+        transcript,
+        valid_assignments,
+        [valid_judgement_t1, valid_judgement_t2],
+        [valid_score_t1],
+    )
+
+    def _assert_both_fail(
+        *,
+        assignments: list[TurnAssignment] | None = None,
+        judgements: list[TopicJudgement] | None = None,
+        scores: list[TopicScoreResult] | None = None,
+    ) -> None:
+        assignments = valid_assignments if assignments is None else assignments
+        judgements = [valid_judgement_t1] if judgements is None else judgements
+        scores = [valid_score_t1] if scores is None else scores
+        with pytest.raises(ValueError):
+            check_evaluation_consistency(rubric, transcript, assignments, judgements, scores)
+        with pytest.raises(ValidationError):
+            AcademicPlannerEvaluatorState(
+                session_id="sess_01",
+                candidate=candidate,
+                rubric=rubric,
+                transcript=transcript,
+                turn_assignments=assignments,
+                judgements=judgements,
+                topic_scores=scores,
+            )
+
+    # Hai judgement cùng T2
+    _assert_both_fail(judgements=[valid_judgement_t2, valid_judgement_t2])
+
+    # Verdict turn_id="t99" không có trong transcript
+    _assert_both_fail(
+        judgements=[
+            TopicJudgement(
+                topic_id="T1",
+                key_verdicts=[
+                    KeyVerdict(key_id="K1", turn_id="t99", evidence_quote="bịa", matched=True)
+                ],
+                trap_verdicts=[],
+            )
+        ]
+    )
+
+    # Verdict followup_turn_id="t99" không có trong transcript
+    _assert_both_fail(
+        judgements=[
+            TopicJudgement(
+                topic_id="T1",
+                key_verdicts=[],
+                trap_verdicts=[
+                    TrapVerdict(
+                        trap_id="M1",
+                        turn_id="turn_1",
+                        evidence_quote="bẫy",
+                        triggered=True,
+                        followup_turn_id="t99",
+                        followup_quote="sửa",
+                        self_corrected=True,
+                    )
+                ],
+            )
+        ]
+    )
+
+    # topic_scores trùng topic_id
+    _assert_both_fail(scores=[valid_score_t1, valid_score_t1])
+
+    # matched_key_ids=["K9"] và triggered_trap_ids=["M9"] không thuộc rubric
+    _assert_both_fail(
+        scores=[valid_score_t1.model_copy(update={"matched_key_ids": ["K9"]})],
+    )
+    _assert_both_fail(
+        scores=[
+            TopicScoreResult(
+                topic_id="T1",
+                score=1.0,
+                gained=4.0,
+                lost=3.0,
+                capped_by_critical=False,
+                matched_key_ids=["K1"],
+                triggered_trap_ids=["M9"],
+                provenance="generated",
+            )
+        ],
+    )
+
+    # Hai TurnAssignment cùng turn_id hoặc topic_id ngoài rubric
+    _assert_both_fail(
+        assignments=[
+            TurnAssignment(turn_id="turn_1", topic_ids=["T1"]),
+            TurnAssignment(turn_id="turn_1", topic_ids=["T2"]),
+        ]
+    )
+    _assert_both_fail(
+        assignments=[TurnAssignment(turn_id="turn_1", topic_ids=["T9"])],
+    )
