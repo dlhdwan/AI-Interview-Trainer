@@ -48,6 +48,13 @@ class SessionConflictError(AppError):
     default_http_status = 409
 
 
+class InterviewFlowError(SessionConflictError):
+    """Gọi luật phỏng vấn sai thứ tự hoặc với state không hợp lệ."""
+
+    default_code = "interview_flow_error"
+    default_http_status = 409
+
+
 class RateLimitExceededError(AppError):
     """Vượt quá giới hạn số lượt yêu cầu cho phép."""
 
