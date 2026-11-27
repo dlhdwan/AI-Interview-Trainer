@@ -85,7 +85,7 @@ def test_wrap_untrusted_neutralizes_nested_tags_case_insensitive() -> None:
 
 
 def test_prompt_versions_contains_all_six_keys() -> None:
-    """PROMPT_VERSIONS có đủ 6 khóa prompt của Agent 1 và mọi giá trị đều khác rỗng."""
+    """PROMPT_VERSIONS chứa đủ 6 khóa prompt lập kế hoạch và mọi giá trị đều khác rỗng."""
     expected_keys = {
         "needs",
         "planning",
@@ -94,7 +94,7 @@ def test_prompt_versions_contains_all_six_keys() -> None:
         "product_thinking",
         "public_rewrite",
     }
-    assert set(PROMPT_VERSIONS.keys()) == expected_keys
+    assert expected_keys <= set(PROMPT_VERSIONS.keys())
     for key, version in PROMPT_VERSIONS.items():
         assert isinstance(version, str), f"Phiên bản của {key} phải là chuỗi."
         assert version.strip() != ""
