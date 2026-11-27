@@ -254,3 +254,54 @@ def test_env_example_contains_all_stage_budget_keys() -> None:
         "STAGE_BUDGET_SCENARIO",
     }
     assert expected_keys <= keys
+
+
+def test_settings_rag_retriever_defaults() -> None:
+    """Ca 18: mặc định tham số tra kho RAG khớp cấu hình trong plan."""
+    settings = Settings(_env_file=None)
+
+    assert settings.rag_top_k == 5
+    assert settings.rag_rrf_k == 60
+    assert settings.rag_candidate_pool == 50
+    assert settings.rag_index_strict is True
+
+
+def test_settings_rejects_rag_top_k_exceeding_candidate_pool() -> None:
+    """Ca 18: báo ValidationError khi rag_top_k > rag_candidate_pool và cho phép bằng nhau."""
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, rag_top_k=10, rag_candidate_pool=5)
+
+    equal_settings = Settings(_env_file=None, rag_top_k=5, rag_candidate_pool=5)
+    assert equal_settings.rag_top_k == 5
+    assert equal_settings.rag_candidate_pool == 5
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"rag_top_k": 0},
+        {"rag_top_k": 51},
+        {"rag_rrf_k": 0},
+        {"rag_rrf_k": 1001},
+        {"rag_candidate_pool": 0},
+        {"rag_candidate_pool": 1001},
+    ],
+)
+def test_settings_rejects_out_of_bounds_rag_retriever_params(kwargs: dict[str, object]) -> None:
+    """Ca 18: báo ValidationError khi tham số tra kho RAG nằm ngoài biên cho phép."""
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **kwargs)
+
+
+def test_settings_rag_retriever_override_via_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ca 18: biến môi trường RAG_* ghi đè được cấu hình tra kho mặc định."""
+    monkeypatch.setenv("RAG_TOP_K", "8")
+    monkeypatch.setenv("RAG_RRF_K", "40")
+    monkeypatch.setenv("RAG_CANDIDATE_POOL", "80")
+    monkeypatch.setenv("RAG_INDEX_STRICT", "false")
+    settings = Settings(_env_file=None)
+
+    assert settings.rag_top_k == 8
+    assert settings.rag_rrf_k == 40
+    assert settings.rag_candidate_pool == 80
+    assert settings.rag_index_strict is False
