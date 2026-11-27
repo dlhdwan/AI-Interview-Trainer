@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     # Luật bất biến của buổi phỏng vấn
     default_technical_language: Literal["vi", "en"] = "vi"
     max_probes_per_question: int = Field(default=2, ge=0, le=2)
+    # Số lần thử lại khi đầu ra của Agent 2 vi phạm ràng buộc ngữ nghĩa (câu hỏi rỗng, quá dài...).
+    interviewer_semantic_retries: int = Field(default=1, ge=0, le=2)
     max_main_questions: int = Field(default=10, ge=1, le=15)
     interview_time_limit_minutes: int = Field(default=30, ge=5, le=60)
     # Số câu chính tối đa của từng giai đoạn (không tính lượt hỏi vặn); trần tổng vẫn chặn.

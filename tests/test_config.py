@@ -408,3 +408,31 @@ def test_settings_agent1_planner_override_via_env(monkeypatch: pytest.MonkeyPatc
     assert settings.planner_max_jd_requirements == 15
     assert settings.leak_truth_ngram == 10
     assert settings.leak_rewrite_attempts == 2
+
+
+def test_settings_interviewer_semantic_retries_default_and_boundaries() -> None:
+    """Cấu hình interviewer_semantic_retries mặc định là 1 và chấp nhận biên 0..2."""
+    default_settings = Settings(_env_file=None)
+    assert default_settings.interviewer_semantic_retries == 1
+
+    low = Settings(_env_file=None, interviewer_semantic_retries=0)
+    high = Settings(_env_file=None, interviewer_semantic_retries=2)
+    assert low.interviewer_semantic_retries == 0
+    assert high.interviewer_semantic_retries == 2
+
+
+@pytest.mark.parametrize("bad_value", [-1, 3])
+def test_settings_interviewer_semantic_retries_rejects_out_of_bounds(bad_value: int) -> None:
+    """Báo ValidationError khi interviewer_semantic_retries nằm ngoài khoảng 0..2."""
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, interviewer_semantic_retries=bad_value)
+
+
+def test_settings_interviewer_semantic_retries_override_via_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Biến môi trường INTERVIEWER_SEMANTIC_RETRIES ghi đè được giá trị mặc định."""
+    monkeypatch.setenv("INTERVIEWER_SEMANTIC_RETRIES", "2")
+    settings = Settings(_env_file=None)
+
+    assert settings.interviewer_semantic_retries == 2
