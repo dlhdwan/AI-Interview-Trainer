@@ -913,8 +913,6 @@ def test_isolated_session_state_from_plan_and_json_round_trip() -> None:
             "session_id": "sess_01",
             "technical_language": "vi",
             "current_stage": "technical",
-            "main_questions_asked": 2,
-            "probes_on_current_main": 1,
             "started_at": _BASE_TIME,
             "turns": [
                 _valid_turn_payload(
@@ -934,16 +932,18 @@ def test_isolated_session_state_from_plan_and_json_round_trip() -> None:
             ],
         }
     )
-    restored = IsolatedInterviewSessionState.model_validate_json(populated.model_dump_json())
+    assert populated.main_questions_asked == 1
+    assert populated.probes_on_current_main == 0
+    dumped_json = populated.model_dump_json()
+    assert "main_questions_asked" not in dumped_json
+    assert "probes_on_current_main" not in dumped_json
+    restored = IsolatedInterviewSessionState.model_validate_json(dumped_json)
     assert restored == populated
 
 
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"probes_on_current_main": 3},
-        {"probes_on_current_main": -1},
-        {"main_questions_asked": -1},
         {
             "topic_progress": [
                 {"topic_id": "T1", "status": "unclear"},
@@ -967,7 +967,7 @@ def test_isolated_session_state_from_plan_and_json_round_trip() -> None:
 def test_isolated_session_state_rejects_invalid_probes_duplicates_and_dangling_turn_refs(
     overrides: dict[str, object],
 ) -> None:
-    """IsolatedInterviewSessionState chặn probe>2, trùng id và answered_turn_ids không tồn tại."""
+    """IsolatedInterviewSessionState chặn trùng id và answered_turn_ids không tồn tại."""
     payload: dict[str, object] = {
         "session_id": "sess_01",
         "technical_language": "vi",
@@ -1124,8 +1124,6 @@ def test_isolated_session_state_valid_turns_sequence_and_jd_coverage() -> None:
             "session_id": "sess_v2_v3_ok",
             "technical_language": "vi",
             "current_stage": "technical",
-            "main_questions_asked": 2,
-            "probes_on_current_main": 0,
             "started_at": _BASE_TIME,
             "turns": [
                 _valid_turn_payload(
@@ -1174,6 +1172,8 @@ def test_isolated_session_state_valid_turns_sequence_and_jd_coverage() -> None:
     )
 
     assert len(state.turns) == 4
+    assert state.main_questions_asked == 2
+    assert state.probes_on_current_main == 0
     assert [entry.covered for entry in state.jd_coverage] == [True, True, False]
 
 
@@ -1374,5 +1374,195 @@ def test_isolated_session_state_rejects_v2_invalid_jd_coverage_references(
                 "current_stage": "technical",
                 "turns": turns,
                 "jd_coverage": jd_coverage,
+            }
+        )
+
+
+def test_isolated_session_state_r1_counters_derived_from_turns_and_excluded_from_schema() -> None:
+    """R1: bộ đếm suy ra từ turns qua property và không nằm trong model_fields hay JSON."""
+    assert "main_questions_asked" not in IsolatedInterviewSessionState.model_fields
+    assert "probes_on_current_main" not in IsolatedInterviewSessionState.model_fields
+
+    empty_state = IsolatedInterviewSessionState.model_validate(
+        {
+            "session_id": "sess_r1_empty",
+            "technical_language": "vi",
+            "current_stage": "intro_project",
+            "turns": [],
+        }
+    )
+    assert empty_state.main_questions_asked == 0
+    assert empty_state.probes_on_current_main == 0
+    empty_json = empty_state.model_dump_json()
+    assert "main_questions_asked" not in empty_json
+    assert "probes_on_current_main" not in empty_json
+
+    state_two_mains = IsolatedInterviewSessionState.model_validate(
+        {
+            "session_id": "sess_r1_two",
+            "technical_language": "vi",
+            "current_stage": "technical",
+            "turns": [
+                _valid_turn_payload("t1", kind="main", main_question_index=1),
+                _valid_turn_payload(
+                    "t2",
+                    kind="probe",
+                    probe_type="fundamental_drill_down",
+                    main_question_index=1,
+                ),
+                _valid_turn_payload("t3", kind="main", main_question_index=2),
+            ],
+        }
+    )
+    assert state_two_mains.main_questions_asked == 2
+    assert state_two_mains.probes_on_current_main == 0
+
+    state_two_probes = IsolatedInterviewSessionState.model_validate(
+        {
+            "session_id": "sess_r1_probes",
+            "technical_language": "vi",
+            "current_stage": "technical",
+            "turns": [
+                _valid_turn_payload("t1", kind="main", main_question_index=1),
+                _valid_turn_payload(
+                    "t2",
+                    kind="probe",
+                    probe_type="fundamental_drill_down",
+                    main_question_index=1,
+                ),
+                _valid_turn_payload(
+                    "t3",
+                    kind="probe",
+                    probe_type="counter_example",
+                    main_question_index=1,
+                ),
+            ],
+        }
+    )
+    assert state_two_probes.main_questions_asked == 1
+    assert state_two_probes.probes_on_current_main == 2
+
+
+@pytest.mark.parametrize(
+    "extra_counters",
+    [
+        {"main_questions_asked": 0},
+        {"probes_on_current_main": 0},
+        {"main_questions_asked": 1, "probes_on_current_main": 1},
+    ],
+)
+def test_isolated_session_state_r1_forbids_counter_fields_in_payload(
+    extra_counters: dict[str, object],
+) -> None:
+    """R1: payload còn chứa main_questions_asked hoặc probes_on_current_main bị từ chối."""
+    payload: dict[str, object] = {
+        "session_id": "sess_r1_forbid",
+        "technical_language": "vi",
+        "current_stage": "intro_project",
+    }
+    payload.update(extra_counters)
+    with pytest.raises(ValidationError):
+        IsolatedInterviewSessionState.model_validate(payload)
+
+
+def test_jd_coverage_entry_r2_rejects_duplicate_answered_turn_ids() -> None:
+    """R2: JdCoverageEntry chặn trùng mã lượt trong answered_turn_ids."""
+    valid = JdCoverageEntry(jd_requirement_id="R1", answered_turn_ids=["t1", "t2"])
+    assert valid.answered_turn_ids == ["t1", "t2"]
+
+    with pytest.raises(ValidationError):
+        JdCoverageEntry(jd_requirement_id="R1", answered_turn_ids=["t1", "t1"])
+
+
+@pytest.mark.parametrize(
+    ("stage", "topic_id"),
+    [
+        ("technical", "T1"),
+        ("project_deep_dive", None),
+    ],
+)
+def test_r3_probe_matching_stage_and_topic_valid_in_transcript_and_state(
+    stage: Stage,
+    topic_id: str | None,
+) -> None:
+    """R3: probe cùng stage và topic_id (kể cả None) với câu chính đều hợp lệ."""
+    turns = [
+        _valid_turn_payload(
+            "t1", stage=stage, topic_id=topic_id, kind="main", main_question_index=1
+        ),
+        _valid_turn_payload(
+            "t2",
+            stage=stage,
+            topic_id=topic_id,
+            kind="probe",
+            probe_type="fundamental_drill_down",
+            main_question_index=1,
+        ),
+    ]
+    transcript = Transcript.model_validate(
+        {"session_id": "sess_r3_ok", "technical_language": "vi", "turns": turns}
+    )
+    state = IsolatedInterviewSessionState.model_validate(
+        {
+            "session_id": "sess_r3_ok",
+            "technical_language": "vi",
+            "current_stage": stage,
+            "turns": turns,
+        }
+    )
+    assert len(transcript.turns) == 2
+    assert len(state.turns) == 2
+
+
+@pytest.mark.parametrize(
+    ("main_stage", "main_topic", "probe_stage", "probe_topic"),
+    [
+        ("technical", "T1", "skills", "T1"),
+        ("technical", "T1", "technical", "T2"),
+        ("technical", "T1", "technical", None),
+        ("project_deep_dive", None, "project_deep_dive", "T1"),
+    ],
+    ids=[
+        "probe_different_stage",
+        "probe_different_topic",
+        "probe_none_vs_topic",
+        "probe_topic_vs_none",
+    ],
+)
+def test_r3_probe_mismatched_stage_or_topic_rejected_in_transcript_and_state(
+    main_stage: Stage,
+    main_topic: str | None,
+    probe_stage: Stage,
+    probe_topic: str | None,
+) -> None:
+    """R3: Transcript và state đều chặn probe lệch stage hoặc topic_id với câu chính."""
+    turns = [
+        _valid_turn_payload(
+            "t1",
+            stage=main_stage,
+            topic_id=main_topic,
+            kind="main",
+            main_question_index=1,
+        ),
+        _valid_turn_payload(
+            "t2",
+            stage=probe_stage,
+            topic_id=probe_topic,
+            kind="probe",
+            probe_type="counter_example",
+            main_question_index=1,
+        ),
+    ]
+    with pytest.raises(ValidationError):
+        Transcript.model_validate(
+            {"session_id": "sess_r3_bad", "technical_language": "vi", "turns": turns}
+        )
+    with pytest.raises(ValidationError):
+        IsolatedInterviewSessionState.model_validate(
+            {
+                "session_id": "sess_r3_bad",
+                "technical_language": "vi",
+                "current_stage": main_stage,
+                "turns": turns,
             }
         )
