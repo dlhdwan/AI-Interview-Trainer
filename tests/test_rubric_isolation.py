@@ -71,6 +71,7 @@ def _run_ruff_on_stdin(relative_path: str, code: str) -> subprocess.CompletedPro
     [
         "src/agent2_interviewer/interviewer.py",
         "src/agent2_interviewer/prompts.py",
+        "src/agent2_interviewer/schemas.py",
         "src/interview_flow.py",
         "src/api/routes/sessions.py",
         "src/core/config.py",
@@ -106,6 +107,8 @@ def test_banned_rubric_and_retriever_imports_blocked_outside_agent1(
     "relative_path",
     [
         "src/agent2_interviewer/interviewer.py",
+        "src/agent2_interviewer/prompts.py",
+        "src/agent2_interviewer/schemas.py",
         "src/interview_flow.py",
         "src/api/routes/sessions.py",
     ],
@@ -124,6 +127,8 @@ def test_from_schemas_import_sealed_blocked_outside_agent1(relative_path: str) -
     [
         "src/api/routes/sessions.py",
         "src/agent2_interviewer/interviewer.py",
+        "src/agent2_interviewer/prompts.py",
+        "src/agent2_interviewer/schemas.py",
         "src/interview_flow.py",
     ],
 )
@@ -165,6 +170,8 @@ def test_sealed_store_adapter_allowed_inside_agent1_boundary(relative_path: str)
     [
         "src/api/routes/sessions.py",
         "src/agent2_interviewer/interviewer.py",
+        "src/agent2_interviewer/prompts.py",
+        "src/agent2_interviewer/schemas.py",
         "src/interview_flow.py",
         "src/schemas/public.py",
         "src/knowledge/notes_markdown.py",
@@ -314,6 +321,12 @@ def test_no_file_outside_whitelist_directly_imports_sealed_schema() -> None:
         "src.adapters.fake_llm",
         "src.adapters.fastembed_embedding",
         "src.adapters.embedding_factory",
+        "src.core.prompt_safety",
+        "src.interview_flow",
+        "src.agent2_interviewer",
+        "src.agent2_interviewer.schemas",
+        "src.agent2_interviewer.prompts",
+        "src.agent2_interviewer.interviewer",
     ],
 )
 def test_public_and_knowledge_modules_do_not_import_sealed_transitively(
@@ -400,13 +413,20 @@ def _find_model_isolation_violations(root_model: type[BaseModel]) -> list[str]:
 
 def test_agent2_public_models_recursively_isolated_from_sealed() -> None:
     """Duyệt đệ quy state/plan/transcript Agent 2: không kiểu sealed, trường cấm hay thiếu extra."""
+    from src.agent2_interviewer.schemas import ForcedQuestion, InterviewerDecision
     from src.schemas.public import (
         IsolatedInterviewSessionState,
         PublicInterviewPlan,
         Transcript,
     )
 
-    for model_cls in (IsolatedInterviewSessionState, PublicInterviewPlan, Transcript):
+    for model_cls in (
+        IsolatedInterviewSessionState,
+        PublicInterviewPlan,
+        Transcript,
+        InterviewerDecision,
+        ForcedQuestion,
+    ):
         assert _find_model_isolation_violations(model_cls) == []
 
 
@@ -636,6 +656,7 @@ def test_agent2_serialized_payload_contains_no_rubric_fields() -> None:
     [
         "src/agent2_interviewer/interviewer.py",
         "src/agent2_interviewer/prompts.py",
+        "src/agent2_interviewer/schemas.py",
         "src/interview_flow.py",
         "src/api/routes/sessions.py",
         "src/schemas/public.py",

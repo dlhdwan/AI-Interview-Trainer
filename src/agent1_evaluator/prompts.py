@@ -11,12 +11,12 @@ Quy ước:
 - Sửa nội dung một prompt thì tăng phiên bản của prompt đó trong `PROMPT_VERSIONS`.
 """
 
-import re
 from collections.abc import Mapping, Sequence
 from typing import Final
 
 from src.agent1_evaluator.planning_schemas import CandidateView, Need, TopicDraft
 from src.agent1_evaluator.retriever import RetrievalHit
+from src.core.prompt_safety import wrap_untrusted
 from src.ports.llm import LLMMessage
 from src.schemas.public import CandidateInput, Language, TopicPublic
 
@@ -30,17 +30,6 @@ PROMPT_VERSIONS: Final[Mapping[str, str]] = {
 }
 
 _MAX_EXAMPLE_BODY_CHARS: Final = 1500
-
-
-def wrap_untrusted(tag: str, text: str) -> str:
-    """Bọc `text` trong thẻ `<tag>`, vô hiệu hóa mọi thẻ đóng/mở trùng tên nằm trong `text`.
-
-    Thẻ trùng tên (không phân biệt hoa thường, cho phép khoảng trắng) bị đổi thành dạng có dấu
-    gạch ngược, ví dụ `</tag>` thành `<\\/tag>`, để nội dung không thể đóng thẻ sớm.
-    """
-    pattern = re.compile(rf"<\s*/?\s*{re.escape(tag)}\s*>", re.IGNORECASE)
-    safe = pattern.sub(lambda match: "<\\" + match.group(0)[1:], text)
-    return f"<{tag}>\n{safe}\n</{tag}>"
 
 
 def _candidate_block(candidate: CandidateInput) -> str:
