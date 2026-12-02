@@ -331,7 +331,7 @@ async def _answer_from_audio(
         out.write("Không đọc được file âm thanh.\n")
         return None
     transcription = await transcribe_answer(
-        stt, audio, language=language, glossary=glossary, settings=settings
+        stt, audio, language=language, glossary=glossary, settings=settings, require_wav=False
     )
     del audio  # audio chỉ nằm trong RAM của lời gọi
     out.write(f"Bản ghi giọng nói (đã ẩn thông tin cá nhân):\n{transcription.text}\n")

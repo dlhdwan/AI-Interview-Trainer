@@ -269,6 +269,8 @@ class PublicInterviewPlan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     schema_version: Literal[1] = 1
+    # Mã gắn kế hoạch với rubric niêm phong cùng lần lập (chỉ là id, không có nội dung rubric).
+    plan_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     technical_language: Language
     jd_requirements: list[JdRequirement] = Field(min_length=1)
     stage_plan: StagePlan

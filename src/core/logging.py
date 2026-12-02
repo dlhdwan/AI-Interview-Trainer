@@ -22,6 +22,9 @@ ALLOWED_LOG_FIELDS: frozenset[str] = frozenset(
         "cached_tokens",
         "error_code",
         "stage",
+        "job_id",
+        "job_kind",
+        "attempt",
     }
 )
 
@@ -38,6 +41,12 @@ _NOISY_THIRD_PARTY_LOGGERS: tuple[str, ...] = (
     "google_genai",
     "google.genai",
 )
+
+# Logger của uvicorn: mặc định có handler riêng (không qua `SafeJsonFormatter`) và ghi traceback
+# thô lẫn access log kèm path/query. Cho đi qua handler JSON của root; access log tắt hẳn vì
+# middleware của `api` đã ghi một dòng JSON mỗi request (route mẫu, không có query).
+_UVICORN_LOGGERS: tuple[str, ...] = ("uvicorn", "uvicorn.error")
+_UVICORN_ACCESS_LOGGER = "uvicorn.access"
 
 
 class SafeJsonFormatter(JsonFormatter):
@@ -87,6 +96,16 @@ def configure_logging(level: str = "INFO", stream: TextIO | None = None) -> None
     root_level = root_logger.level
     for name in _NOISY_THIRD_PARTY_LOGGERS:
         logging.getLogger(name).setLevel(max(root_level, logging.WARNING))
+    _route_uvicorn_through_root()
+
+
+def _route_uvicorn_through_root() -> None:
+    """Gỡ handler riêng của uvicorn để log của nó đi qua handler JSON của root."""
+    for name in (*_UVICORN_LOGGERS, _UVICORN_ACCESS_LOGGER):
+        uvicorn_logger = logging.getLogger(name)
+        uvicorn_logger.handlers.clear()
+        uvicorn_logger.propagate = True
+    logging.getLogger(_UVICORN_ACCESS_LOGGER).setLevel(logging.CRITICAL + 1)
 
 
 def get_logger(name: str) -> logging.Logger:

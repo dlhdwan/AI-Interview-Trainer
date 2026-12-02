@@ -9,6 +9,7 @@ import tempfile
 from typing import Any
 
 import pytest
+from tests.test_audio_wav import make_wav_bytes
 
 from src.adapters.fake_stt import FakeSpeechToText
 from src.core.config import PROJECT_ROOT, Settings
@@ -142,7 +143,7 @@ def test_transcribe_answer_redacts_pii_and_drops_segment_text() -> None:
     output = asyncio.run(
         transcribe_answer(
             stt,
-            _valid_webm_audio(),
+            make_wav_bytes(duration_s=2.0),
             language="vi",
             glossary="LoRA, PyTorch",
             settings=settings,
@@ -176,7 +177,7 @@ def test_transcribe_answer_forwards_language_and_glossary_by_stage() -> None:
     intro_res = asyncio.run(
         transcribe_answer(
             stt,
-            _valid_webm_audio(),
+            make_wav_bytes(duration_s=2.0),
             language="en",
             glossary="RAG, FAISS",
             settings=settings,
@@ -185,7 +186,7 @@ def test_transcribe_answer_forwards_language_and_glossary_by_stage() -> None:
     tech_res = asyncio.run(
         transcribe_answer(
             stt,
-            _valid_webm_audio(),
+            make_wav_bytes(duration_s=2.0),
             language="vi",
             glossary="LoRA, PyTorch",
             settings=settings,
@@ -216,7 +217,7 @@ def test_transcribe_answer_keeps_audio_in_memory_without_disk_writes(
     result = asyncio.run(
         transcribe_answer(
             stt,
-            _valid_webm_audio(),
+            make_wav_bytes(duration_s=2.0),
             language="vi",
             glossary=None,
             settings=Settings(_env_file=None),
@@ -239,7 +240,7 @@ def test_transcribe_answer_propagates_stt_errors_and_enforces_answer_max_chars()
         asyncio.run(
             transcribe_answer(
                 stt,
-                _valid_webm_audio(),
+                make_wav_bytes(duration_s=2.0),
                 language="vi",
                 glossary=None,
                 settings=settings,
@@ -251,9 +252,27 @@ def test_transcribe_answer_propagates_stt_errors_and_enforces_answer_max_chars()
         asyncio.run(
             transcribe_answer(
                 stt,
-                _valid_webm_audio(),
+                make_wav_bytes(duration_s=2.0),
                 language="vi",
                 glossary=None,
                 settings=settings,
             )
         )
+
+
+def test_transcribe_answer_rejects_webm_and_short_wav_without_calling_stt() -> None:
+    """transcribe_answer từ chối WebM hoặc WAV quá ngắn ngay trong RAM, không gọi FakeSTT."""
+    settings = Settings(_env_file=None)
+    for bad_audio in (_valid_webm_audio(2048), make_wav_bytes(duration_s=0.3)):
+        stt = FakeSpeechToText(["Không được phép gọi."])
+        with pytest.raises(InputValidationError):
+            asyncio.run(
+                transcribe_answer(
+                    stt,
+                    bad_audio,
+                    language="vi",
+                    glossary=None,
+                    settings=settings,
+                )
+            )
+        assert len(stt.calls) == 0

@@ -1,6 +1,7 @@
 """Embedding local bằng fastembed (ONNX Runtime, không PyTorch, không gọi API ngoài)."""
 
 import logging
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -82,6 +83,8 @@ class FastEmbedEmbeddingClient:
         self._batch_size = batch_size
         self._model_factory = model_factory
         self._model: Any | None = None
+        # Nhiều thread (`asyncio.to_thread`) có thể embed cùng lúc: chỉ nạp model một lần.
+        self._model_lock = threading.Lock()
         self._dimension = _supported_dimension(model_name)
         self._use_e5_prefix = model_name.startswith(_E5_PREFIX)
 
@@ -98,20 +101,25 @@ class FastEmbedEmbeddingClient:
         return self._dimension
 
     def _load_model(self) -> Any:
-        if self._model is None:
-            factory = self._model_factory
-            if factory is None:
-                from fastembed import TextEmbedding
+        model = self._model
+        if model is not None:
+            return model
+        with self._model_lock:
+            # Kiểm tra lại trong khóa: thread đến sau không nạp đúp model (hàng GB với bge-m3).
+            if self._model is None:
+                factory = self._model_factory
+                if factory is None:
+                    from fastembed import TextEmbedding
 
-                factory = TextEmbedding
-            try:
-                self._model = factory(
-                    model_name=self._model_name,
-                    cache_dir=str(self._cache_dir) if self._cache_dir else None,
-                )
-            except Exception as exc:
-                raise ExternalProviderError("Không nạp được model embedding") from exc
-        return self._model
+                    factory = TextEmbedding
+                try:
+                    self._model = factory(
+                        model_name=self._model_name,
+                        cache_dir=str(self._cache_dir) if self._cache_dir else None,
+                    )
+                except Exception as exc:
+                    raise ExternalProviderError("Không nạp được model embedding") from exc
+            return self._model
 
     def _embed(self, texts: Sequence[str], prefix: str) -> NDArray[np.float32]:
         if len(texts) == 0:

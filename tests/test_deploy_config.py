@@ -1,0 +1,989 @@
+"""Kiểm tĩnh cấu hình đóng gói và triển khai local (Dockerfile, Compose, .env.example)."""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import re
+import shlex
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from src.core.config import PROJECT_ROOT, Settings
+
+COMPOSE_PATH = PROJECT_ROOT / "docker-compose.yml"
+DOCKERFILE_PATH = PROJECT_ROOT / "Dockerfile"
+DOCKERIGNORE_PATH = PROJECT_ROOT / ".dockerignore"
+ENV_EXAMPLE_PATH = PROJECT_ROOT / ".env.example"
+GITATTRIBUTES_PATH = PROJECT_ROOT / ".gitattributes"
+CI_WORKFLOW_PATH = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
+
+INTERVIEW_RULE_ENV_KEYS: tuple[str, ...] = (
+    "DEFAULT_TECHNICAL_LANGUAGE",
+    "MAX_PROBES_PER_QUESTION",
+    "MAX_MAIN_QUESTIONS",
+    "INTERVIEW_TIME_LIMIT_MINUTES",
+    "STAGE_BUDGET_INTRO_PROJECT",
+    "STAGE_BUDGET_PROJECT_DEEP_DIVE",
+    "STAGE_BUDGET_SKILLS",
+    "STAGE_BUDGET_TECHNICAL",
+    "STAGE_BUDGET_JD_GAP",
+    "STAGE_BUDGET_SCENARIO",
+    "SESSION_TTL_HOURS",
+)
+
+EXCLUDED_WALK_DIRS: frozenset[str] = frozenset(
+    {".venv", ".git", "data", "node_modules", "__pycache__"}
+)
+
+P1_P2_SETTINGS_FIELDS: frozenset[str] = frozenset(
+    {
+        # P1
+        "db_pool_min_size",
+        "db_pool_max_size",
+        "worker_max_attempts",
+        "migration_interview_database_url",
+        "migration_sealed_database_url",
+        # P2
+        "allowed_origins",
+        "cookie_secure",
+        "ip_hash_salt",
+        "trusted_proxy_hops",
+        "bot_check_enabled",
+        "sessions_per_ip_per_hour",
+        "answer_min_interval_seconds",
+        "answer_grace_seconds",
+        "default_max_active_sessions",
+        "waiting_room_activity_minutes",
+        "runtime_config_cache_seconds",
+        "request_body_max_bytes",
+        "feedback_ttl_days",
+        "worker_concurrency",
+        "worker_poll_seconds",
+        "worker_backoff_base_seconds",
+        "worker_job_stale_seconds",
+        "purge_interval_seconds",
+    }
+)
+
+# Các ngưỡng nội bộ có sẵn trước P1, không khai báo trong .env.example.
+INTERNAL_SETTINGS_PREFIXES: tuple[str, ...] = (
+    "rag_section_",
+    "rag_dedup_",
+    "planner_",
+    "evaluator_",
+    "report_",
+    "leak_",
+)
+
+PURE_VAR_REF_RE = re.compile(r"^\$\{[A-Za-z_][A-Za-z0-9_]*(?:(?::\?|\?)[^}]*|(?::-|-))?\}$")
+URL_CREDENTIAL_RE = re.compile(r"://([^:/@\s]+):([^@]+)@")
+VAR_INTERPOLATION_BRACE_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:[:?+-][^}]*)?\}")
+VAR_INTERPOLATION_SIMPLE_RE = re.compile(r"\$([A-Za-z_][A-Za-z0-9_]*)")
+ENV_LINE_RE = re.compile(r"^(?:#\s*)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+HOST_PORT_VAR_RE = re.compile(
+    r"^127\.0\.0\.1:(?:8000|\$\{[A-Za-z_][A-Za-z0-9_]*:-8000\}):8000(?:/tcp)?$"
+)
+
+
+def _load_compose() -> dict[str, Any]:
+    """Đọc và phân tích docker-compose.yml bằng yaml.safe_load."""
+    yaml = pytest.importorskip("yaml")
+    assert COMPOSE_PATH.is_file(), f"Thiếu file {COMPOSE_PATH}"
+    data = yaml.safe_load(COMPOSE_PATH.read_text(encoding="utf-8"))
+    assert isinstance(data, dict), "docker-compose.yml phải có root là mapping."
+    services = data.get("services")
+    assert isinstance(services, dict), "docker-compose.yml phải có mapping services."
+    return data
+
+
+def _normalize_env(raw_env: Any) -> dict[str, str | None]:
+    """Chuẩn hóa mục environment của Compose (dict hoặc list) về dict."""
+    if raw_env is None:
+        return {}
+    if isinstance(raw_env, dict):
+        return {str(k): (None if v is None else str(v)) for k, v in raw_env.items()}
+    if isinstance(raw_env, list):
+        result: dict[str, str | None] = {}
+        for item in raw_env:
+            text = str(item)
+            if "=" in text:
+                key, val = text.split("=", 1)
+                result[key.strip()] = val
+            else:
+                result[text.strip()] = None
+        return result
+    raise AssertionError(f"Kiểu environment không hợp lệ: {type(raw_env).__name__}")
+
+
+def _normalize_volumes(raw_volumes: Any) -> list[tuple[str, str, bool]]:
+    """Chuẩn hóa danh sách volumes về (source, target, is_read_only)."""
+    if not raw_volumes:
+        return []
+    if not isinstance(raw_volumes, list):
+        raise AssertionError("volumes phải là list.")
+    parsed: list[tuple[str, str, bool]] = []
+    for entry in raw_volumes:
+        if isinstance(entry, dict):
+            source = str(entry.get("source", ""))
+            target = str(entry.get("target", ""))
+            read_only = bool(entry.get("read_only", False))
+            parsed.append((source, target, read_only))
+        else:
+            parts = str(entry).split(":")
+            if len(parts) >= 3:
+                source = parts[0]
+                target = parts[1]
+                opts = parts[2].split(",")
+                read_only = "ro" in opts
+            elif len(parts) == 2:
+                source, target = parts[0], parts[1]
+                read_only = False
+            else:
+                source, target, read_only = "", parts[0], False
+            parsed.append((source, target, read_only))
+    return parsed
+
+
+def _normalize_tmpfs(raw_tmpfs: Any) -> list[str]:
+    """Chuẩn hóa cấu hình tmpfs về danh sách chuỗi đích."""
+    if raw_tmpfs is None:
+        return []
+    if isinstance(raw_tmpfs, str):
+        return [raw_tmpfs]
+    if isinstance(raw_tmpfs, list):
+        return [str(item) for item in raw_tmpfs]
+    raise AssertionError(f"Kiểu tmpfs không hợp lệ: {type(raw_tmpfs).__name__}")
+
+
+def _is_localhost_port(port_entry: Any) -> bool:
+    """Kiểm tra một khai báo port có bind duy nhất vào 127.0.0.1 hay không."""
+    if isinstance(port_entry, dict):
+        return str(port_entry.get("host_ip", "")) == "127.0.0.1"
+    return str(port_entry).strip().startswith("127.0.0.1:")
+
+
+def _is_api_localhost_8000_port(port_entry: Any) -> bool:
+    """Kiểm tra khai báo port của api có bind 127.0.0.1:8000->8000 hay không."""
+    if isinstance(port_entry, dict):
+        host_ip = str(port_entry.get("host_ip", ""))
+        published = str(port_entry.get("published", ""))
+        target = str(port_entry.get("target", ""))
+        return host_ip == "127.0.0.1" and published == "8000" and target == "8000"
+    return bool(HOST_PORT_VAR_RE.match(str(port_entry).strip()))
+
+
+def _extract_vars_from_string(text: str) -> set[str]:
+    """Trích tên biến môi trường từ chuỗi nội suy của Docker Compose."""
+    # Bỏ qua dấu $$ (escape ký tự $ trong Compose).
+    cleaned = text.replace("$$", "")
+    found = set(VAR_INTERPOLATION_BRACE_RE.findall(cleaned))
+    remainder = VAR_INTERPOLATION_BRACE_RE.sub("", cleaned)
+    found.update(VAR_INTERPOLATION_SIMPLE_RE.findall(remainder))
+    return found
+
+
+def _extract_compose_var_refs(compose: dict[str, Any]) -> set[str]:
+    """Thu thập toàn bộ tên biến môi trường được tham chiếu trong docker-compose.yml."""
+    refs: set[str] = set()
+
+    def _walk(node: Any) -> None:
+        if isinstance(node, str):
+            refs.update(_extract_vars_from_string(node))
+        elif isinstance(node, list):
+            for item in node:
+                _walk(item)
+        elif isinstance(node, dict):
+            for val in node.values():
+                _walk(val)
+
+    _walk(compose)
+
+    services = compose.get("services", {})
+    if isinstance(services, dict):
+        for svc in services.values():
+            if not isinstance(svc, dict):
+                continue
+            env_map = _normalize_env(svc.get("environment"))
+            for key, val in env_map.items():
+                if val is None:
+                    refs.add(key)
+    return refs
+
+
+def _strip_inline_comment(value: str) -> str:
+    """Loại bỏ comment cuối dòng (# ...) và khoảng trắng thừa trong giá trị env."""
+    stripped = value.strip()
+    if stripped.startswith("#"):
+        return ""
+    if " #" in stripped:
+        stripped = stripped.split(" #", 1)[0].strip()
+    return stripped
+
+
+def _parse_env_example(path: Path) -> tuple[dict[str, str], set[str]]:
+    """Phân tích .env.example thành (biến đang bật, toàn bộ biến có cả dạng comment)."""
+    active_vars: dict[str, str] = {}
+    all_declared_vars: set[str] = set()
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        match = ENV_LINE_RE.match(line)
+        if not match:
+            continue
+        key, raw_val = match.group(1), match.group(2)
+        all_declared_vars.add(key)
+        if not line.startswith("#"):
+            active_vars[key] = _strip_inline_comment(raw_val)
+    return active_vars, all_declared_vars
+
+
+def _is_secret_env_key(key: str) -> bool:
+    """Xác định tên biến có thuộc nhóm mật khẩu, khóa API hoặc salt/secret hay không."""
+    upper = key.upper()
+    return (
+        "PASSWORD" in upper
+        or upper.endswith("_API_KEY")
+        or upper == "IP_HASH_SALT"
+        or upper.endswith("_SECRET")
+        or upper.endswith("_TOKEN")
+    )
+
+
+def _parse_dockerfile_instructions(content: str) -> list[tuple[str, str]]:
+    """Phân tích Dockerfile thành danh sách (CHỈ_THỊ, đối_số), đã nối dòng backslash."""
+    instructions: list[tuple[str, str]] = []
+    buffer = ""
+    for raw_line in content.splitlines():
+        stripped = raw_line.strip()
+        if not buffer:
+            if not stripped or stripped.startswith("#"):
+                continue
+            buffer = stripped
+        else:
+            if stripped.startswith("#"):
+                continue
+            buffer = f"{buffer} {stripped}".strip()
+
+        if buffer.endswith("\\"):
+            buffer = buffer[:-1].rstrip()
+            continue
+
+        parts = buffer.split(None, 1)
+        instr = parts[0].upper()
+        args = parts[1].strip() if len(parts) > 1 else ""
+        instructions.append((instr, args))
+        buffer = ""
+
+    if buffer:
+        parts = buffer.split(None, 1)
+        instr = parts[0].upper()
+        args = parts[1].strip() if len(parts) > 1 else ""
+        instructions.append((instr, args))
+    return instructions
+
+
+def _extract_copy_sources(args: str) -> list[str]:
+    """Trích các đường dẫn nguồn từ đối số của COPY hoặc ADD trong Dockerfile."""
+    text = args.strip()
+    while text.startswith("--"):
+        parts = text.split(None, 1)
+        if len(parts) < 2:
+            return []
+        text = parts[1].strip()
+
+    if text.startswith("["):
+        tokens = json.loads(text)
+        assert isinstance(tokens, list) and len(tokens) >= 2
+        return [str(tok) for tok in tokens[:-1]]
+
+    tokens = shlex.split(text)
+    if len(tokens) < 2:
+        return []
+    return tokens[:-1]
+
+
+def _match_single_dockerignore_pattern(pattern: str, rel_path: str) -> bool:
+    """Kiểm tra rel_path (dạng POSIX) có khớp một mẫu .dockerignore hay không."""
+    norm_pat = pattern.strip().lstrip("/")
+    if norm_pat.endswith("/"):
+        norm_pat = norm_pat.rstrip("/")
+
+    rel_posix = rel_path.strip("/")
+    parts = rel_posix.split("/")
+
+    if norm_pat == rel_posix:
+        return True
+
+    # Khớp theo thư mục cha (ví dụ "data" hoặc ".venv" loại bỏ mọi file bên trong).
+    if "/" not in norm_pat and any(fnmatch.fnmatchcase(part, norm_pat) for part in parts):
+        return True
+
+    if norm_pat.startswith("**/"):
+        sub_pat = norm_pat[3:]
+        if fnmatch.fnmatchcase(rel_posix, sub_pat):
+            return True
+        if "/" not in sub_pat and any(fnmatch.fnmatchcase(part, sub_pat) for part in parts):
+            return True
+        for i in range(len(parts)):
+            suffix = "/".join(parts[i:])
+            if fnmatch.fnmatchcase(suffix, sub_pat):
+                return True
+
+    if fnmatch.fnmatchcase(rel_posix, norm_pat):
+        return True
+
+    # Nếu mẫu trỏ tới thư mục, mọi file nằm dưới nó đều bị khớp.
+    for i in range(1, len(parts)):
+        prefix = "/".join(parts[:i])
+        if fnmatch.fnmatchcase(prefix, norm_pat):
+            return True
+
+    return False
+
+
+def _is_dockerignored(lines: list[str], rel_path: str) -> bool:
+    """Đánh giá theo thứ tự từ trên xuống xem rel_path có bị .dockerignore loại trừ không."""
+    ignored = False
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        is_negation = line.startswith("!")
+        pattern = line[1:].strip() if is_negation else line
+        if not pattern:
+            continue
+        if _match_single_dockerignore_pattern(pattern, rel_path):
+            ignored = not is_negation
+    return ignored
+
+
+def _iter_repo_shell_scripts(root: Path) -> list[Path]:
+    """Duyệt cây thư mục repo lấy các file .sh, bỏ qua thư mục không thuộc mã nguồn."""
+    scripts: list[Path] = []
+    stack: list[Path] = [root]
+    while stack:
+        current = stack.pop()
+        for entry in current.iterdir():
+            if entry.is_dir():
+                if entry.name in EXCLUDED_WALK_DIRS:
+                    continue
+                stack.append(entry)
+            elif entry.is_file() and entry.suffix == ".sh":
+                scripts.append(entry)
+    return sorted(scripts)
+
+
+def test_compose_has_required_services_with_healthcheck_depends_on_and_read_only() -> None:
+    """Compose có đủ postgres/api/worker, healthcheck, depends_on healthy và read_only."""
+    compose = _load_compose()
+    services = compose["services"]
+
+    for name in ("postgres", "api", "worker"):
+        assert name in services, f"Thiếu service '{name}' trong docker-compose.yml"
+        assert isinstance(services[name], dict)
+
+    for healthy_svc in ("postgres", "api"):
+        healthcheck = services[healthy_svc].get("healthcheck")
+        assert isinstance(healthcheck, dict), f"Service '{healthy_svc}' thiếu healthcheck"
+        assert "test" in healthcheck, f"Healthcheck của '{healthy_svc}' thiếu 'test'"
+
+    api_depends = services["api"].get("depends_on")
+    assert isinstance(api_depends, dict), "api.depends_on phải là mapping có condition"
+    if "postgres" in api_depends:
+        assert isinstance(api_depends["postgres"], dict)
+        assert api_depends["postgres"].get("condition") == "service_healthy"
+
+    worker_depends = services["worker"].get("depends_on")
+    if worker_depends is not None:
+        assert isinstance(worker_depends, dict)
+        if "postgres" in worker_depends:
+            assert isinstance(worker_depends["postgres"], dict)
+            assert worker_depends["postgres"].get("condition") == "service_healthy"
+
+    for ro_svc in ("api", "worker"):
+        assert services[ro_svc].get("read_only") is True, f"'{ro_svc}' phải đặt read_only: true"
+        tmpfs_list = _normalize_tmpfs(services[ro_svc].get("tmpfs"))
+        assert any(item == "/tmp" or item.startswith("/tmp:") for item in tmpfs_list), (
+            f"'{ro_svc}' phải có tmpfs cho /tmp"
+        )
+
+
+def test_compose_api_isolated_from_sealed_db_worker_credentials_and_data_volumes() -> None:
+    """Service api không nhận SEALED_DATABASE_URL, env_file, khóa worker hay mount data."""
+    compose = _load_compose()
+    api_svc = compose["services"]["api"]
+    api_env = _normalize_env(api_svc.get("environment"))
+
+    assert "SEALED_DATABASE_URL" not in api_env
+    assert all("SEALED" not in key.upper() for key in api_env)
+
+    for key, val in api_env.items():
+        if val is None:
+            continue
+        assert "WORKER_APP_PASSWORD" not in val, f"api.environment[{key}] chứa WORKER_APP_PASSWORD"
+        assert "worker_app" not in val, f"api.environment[{key}] chứa role worker_app"
+        assert "/sealed" not in val, f"api.environment[{key}] trỏ tới database /sealed"
+
+    assert not api_svc.get("env_file"), "api không được dùng env_file để tránh lọt biến nhạy cảm"
+
+    for source, target, _ in _normalize_volumes(api_svc.get("volumes")):
+        combined = f"{source} {target}".lower()
+        assert "vector_db" not in combined
+        assert "data" not in combined
+
+
+def test_compose_worker_has_sealed_db_readonly_vector_db_and_no_ports() -> None:
+    """Service worker có SEALED_DATABASE_URL, volume vector_db chỉ đọc (:ro) và không mở cổng."""
+    compose = _load_compose()
+    worker_svc = compose["services"]["worker"]
+    worker_env = _normalize_env(worker_svc.get("environment"))
+
+    sealed_url = worker_env.get("SEALED_DATABASE_URL")
+    assert sealed_url, "worker phải được cấp SEALED_DATABASE_URL"
+
+    volumes = _normalize_volumes(worker_svc.get("volumes"))
+    vector_volumes = [
+        (src, tgt, ro) for src, tgt, ro in volumes if "vector_db" in src or "vector_db" in tgt
+    ]
+    assert vector_volumes, "worker phải mount volume vector_db"
+    for src, tgt, ro in vector_volumes:
+        assert ro is True, f"Volume vector_db ({src}:{tgt}) của worker phải là :ro"
+
+    assert not worker_svc.get("ports"), "worker không được mở ports"
+
+
+def test_compose_ports_bind_localhost_only_and_api_binds_8000() -> None:
+    """Mọi ports trong compose chỉ bind 127.0.0.1; api bind 127.0.0.1:8000."""
+    compose = _load_compose()
+    services = compose["services"]
+
+    for svc_name, svc_cfg in services.items():
+        ports = svc_cfg.get("ports") or []
+        assert isinstance(ports, list)
+        for port_entry in ports:
+            assert _is_localhost_port(port_entry), (
+                f"Service '{svc_name}' mở cổng ngoài localhost: {port_entry}"
+            )
+
+    api_ports = services["api"].get("ports") or []
+    assert any(_is_api_localhost_8000_port(p) for p in api_ports), (
+        f"api phải bind 127.0.0.1:8000, hiện có: {api_ports}"
+    )
+
+    postgres_ports = services["postgres"].get("ports") or []
+    for port_entry in postgres_ports:
+        assert _is_localhost_port(port_entry)
+
+
+def test_compose_database_roles_and_postgres_password_isolated() -> None:
+    """api dùng role api_app, worker dùng worker_app, không dịch vụ nào ngoài postgres có PG pw."""
+    compose = _load_compose()
+    services = compose["services"]
+
+    api_env = _normalize_env(services["api"].get("environment"))
+    api_url = api_env.get("SESSION_DATABASE_URL") or ""
+    api_match = URL_CREDENTIAL_RE.search(api_url)
+    assert api_match is not None, "api phải cấu hình SESSION_DATABASE_URL có thông tin role"
+    assert api_match.group(1) == "api_app"
+
+    worker_env = _normalize_env(services["worker"].get("environment"))
+    for url_key in ("SESSION_DATABASE_URL", "SEALED_DATABASE_URL"):
+        url_val = worker_env.get(url_key) or ""
+        match = URL_CREDENTIAL_RE.search(url_val)
+        assert match is not None, f"worker.{url_key} thiếu thông tin role"
+        assert match.group(1) == "worker_app"
+    assert worker_env["SEALED_DATABASE_URL"].rstrip("/").endswith("/sealed")  # type: ignore[union-attr]
+
+    for svc_name, svc_cfg in services.items():
+        if svc_name in {"postgres", "migrate"}:
+            continue
+        env_map = _normalize_env(svc_cfg.get("environment"))
+        assert "POSTGRES_PASSWORD" not in env_map
+        for key, val in env_map.items():
+            if val is not None:
+                assert "POSTGRES_PASSWORD" not in val, (
+                    f"{svc_name}.environment[{key}] không được tham chiếu POSTGRES_PASSWORD"
+                )
+
+    if "migrate" in services:
+        migrate_env = _normalize_env(services["migrate"].get("environment"))
+        for key, val in migrate_env.items():
+            if val is None:
+                continue
+            assert "api_app" not in val, f"migrate.environment[{key}] không được dùng api_app"
+            assert "worker_app" not in val, f"migrate.environment[{key}] không được dùng worker_app"
+
+    assert "API_APP_PASSWORD" not in worker_env
+    for val in worker_env.values():
+        if val is not None:
+            assert "API_APP_PASSWORD" not in val
+
+
+def test_compose_has_no_hardcoded_secrets_or_passwords() -> None:
+    """Không có mật khẩu hay khóa API viết cứng trong docker-compose.yml (chỉ dùng ${VAR})."""
+    compose = _load_compose()
+    for svc_name, svc_cfg in compose["services"].items():
+        env_map = _normalize_env(svc_cfg.get("environment"))
+        for key, val in env_map.items():
+            if val is None:
+                continue
+            if _is_secret_env_key(key):
+                assert PURE_VAR_REF_RE.match(val), (
+                    f"{svc_name}.environment[{key}] phải dùng tham chiếu ${{VAR}}, nhận: {val!r}"
+                )
+            if "://" in val and "@" in val:
+                cred_match = URL_CREDENTIAL_RE.search(val)
+                assert cred_match is not None, (
+                    f"{svc_name}.environment[{key}] có URL chứa '@' không đúng mẫu"
+                )
+                password_part = cred_match.group(2)
+                assert PURE_VAR_REF_RE.match(password_part), (
+                    f"Mật khẩu trong {svc_name}.environment[{key}] phải là ${{VAR}}"
+                )
+
+
+def test_compose_variables_all_documented_in_env_example() -> None:
+    """Mọi biến môi trường tham chiếu trong docker-compose.yml đều có mặt trong .env.example."""
+    compose = _load_compose()
+    assert ENV_EXAMPLE_PATH.is_file(), f"Thiếu file {ENV_EXAMPLE_PATH}"
+
+    compose_vars = _extract_compose_var_refs(compose)
+    _, env_example_vars = _parse_env_example(ENV_EXAMPLE_PATH)
+
+    missing = sorted(compose_vars - env_example_vars)
+    assert missing == [], f"Biến có trong compose nhưng thiếu trong .env.example: {missing}"
+
+
+def test_dockerfile_runs_non_root_and_excludes_unsafe_copy_env_and_data() -> None:
+    """Dockerfile chạy user khác root/0 ở stage cuối, không COPY . ., .env hay data/."""
+    assert DOCKERFILE_PATH.is_file(), f"Thiếu file {DOCKERFILE_PATH}"
+    content = DOCKERFILE_PATH.read_text(encoding="utf-8")
+    instructions = _parse_dockerfile_instructions(content)
+
+    from_indices = [idx for idx, (instr, _) in enumerate(instructions) if instr == "FROM"]
+    assert from_indices, "Dockerfile phải có ít nhất một lệnh FROM"
+    final_stage = instructions[from_indices[-1] + 1 :]
+
+    user_instrs = [args for instr, args in final_stage if instr == "USER"]
+    assert user_instrs, "Stage runtime cuối cùng của Dockerfile phải có lệnh USER"
+    final_user = user_instrs[-1].split(":", 1)[0].strip()
+    assert final_user not in {"", "root", "0"}, (
+        f"Dockerfile không được chạy dưới user root/0 (hiện tại: {final_user!r})"
+    )
+
+    for instr, args in instructions:
+        assert ".env" not in args, f"Dockerfile không được tham chiếu .env ở {instr}: {args}"
+        if instr not in {"COPY", "ADD"}:
+            continue
+        for src in _extract_copy_sources(args):
+            norm_src = src.strip()
+            assert norm_src not in {".", "./", "/"}, f"Không được {instr} toàn bộ repo: {args}"
+            assert ".env" not in norm_src, f"Không được {instr} file .env: {args}"
+            assert norm_src != "data" and not norm_src.startswith("data/"), (
+                f"Không được {instr} thư mục data/: {args}"
+            )
+
+
+def test_dockerignore_excludes_sensitive_and_unnecessary_paths() -> None:
+    """.dockerignore loại trừ .env, .venv, data/reference_books, PDF ghi chú và .git."""
+    assert DOCKERIGNORE_PATH.is_file(), f"Thiếu file {DOCKERIGNORE_PATH}"
+    lines = DOCKERIGNORE_PATH.read_text(encoding="utf-8").splitlines()
+
+    must_ignore = (
+        ".env",
+        ".env.local",
+        ".venv/bin/python",
+        "data/reference_books/book.pdf",
+        "data/reference_books/notes.txt",
+        "data/interview_bank/notes.pdf",
+        "notes.pdf",
+        ".git/config",
+    )
+    for rel_path in must_ignore:
+        assert _is_dockerignored(lines, rel_path), f".dockerignore phải loại '{rel_path}'"
+
+    must_keep = ("src/api/main.py", "pyproject.toml", "uv.lock")
+    for rel_path in must_keep:
+        assert not _is_dockerignored(lines, rel_path), f".dockerignore không được loại '{rel_path}'"
+
+
+def test_env_example_secrets_empty_and_settings_fields_covered() -> None:
+    """Biến bí mật trong .env.example để rỗng; đủ các field của Settings (gồm P1/P2)."""
+    assert ENV_EXAMPLE_PATH.is_file(), f"Thiếu file {ENV_EXAMPLE_PATH}"
+    active_vars, all_declared_vars = _parse_env_example(ENV_EXAMPLE_PATH)
+
+    core_secrets = (
+        "POSTGRES_PASSWORD",
+        "API_APP_PASSWORD",
+        "WORKER_APP_PASSWORD",
+        "LLM_API_KEY",
+        "STT_API_KEY",
+        "EMBEDDING_API_KEY",
+        "IP_HASH_SALT",
+    )
+    for key in core_secrets:
+        assert key in active_vars, f".env.example thiếu khai báo biến '{key}'"
+        assert active_vars[key] == "", f"Biến bí mật '{key}' trong .env.example phải để rỗng"
+
+    for key, val in active_vars.items():
+        if _is_secret_env_key(key):
+            assert val == "", f"Biến bí mật '{key}' trong .env.example không được có giá trị sẵn"
+
+    settings_fields = set(Settings.model_fields.keys())
+    missing_from_settings = sorted(P1_P2_SETTINGS_FIELDS - settings_fields)
+    assert missing_from_settings == [], (
+        f"Settings thiếu field P1/P2 theo plan: {missing_from_settings}"
+    )
+
+    missing_p1_p2_env = sorted(
+        field.upper() for field in P1_P2_SETTINGS_FIELDS if field.upper() not in all_declared_vars
+    )
+    assert missing_p1_p2_env == [], f".env.example thiếu biến cấu hình P1/P2: {missing_p1_p2_env}"
+
+    missing_all_env = sorted(
+        field.upper()
+        for field in settings_fields
+        if not field.startswith(INTERNAL_SETTINGS_PREFIXES)
+        and field.upper() not in all_declared_vars
+    )
+    assert missing_all_env == [], (
+        f".env.example thiếu các biến ứng với Settings.model_fields: {missing_all_env}"
+    )
+
+
+def test_shell_scripts_use_lf_and_gitattributes_enforces_sh_lf() -> None:
+    """Mọi file .sh dùng line ending LF và .gitattributes ép *.sh text eol=lf."""
+    sh_files = _iter_repo_shell_scripts(PROJECT_ROOT)
+    assert sh_files, "Không tìm thấy file .sh nào trong repo"
+
+    rel_paths = {p.relative_to(PROJECT_ROOT).as_posix() for p in sh_files}
+    assert "docker/postgres/init/01_roles_and_databases.sh" in rel_paths
+
+    crlf_files: list[str] = []
+    for sh_path in sh_files:
+        raw_bytes = sh_path.read_bytes()
+        if b"\r" in raw_bytes:
+            crlf_files.append(sh_path.relative_to(PROJECT_ROOT).as_posix())
+    assert crlf_files == [], f"Các file .sh chứa CR/CRLF: {crlf_files}"
+
+    assert GITATTRIBUTES_PATH.is_file(), f"Thiếu file {GITATTRIBUTES_PATH}"
+    has_sh_lf_rule = False
+    for raw_line in GITATTRIBUTES_PATH.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        tokens = line.split()
+        if tokens[0] == "*.sh" and "text" in tokens[1:] and "eol=lf" in tokens[1:]:
+            has_sh_lf_rule = True
+            break
+    assert has_sh_lf_rule, ".gitattributes phải có dòng '*.sh text eol=lf'"
+
+
+def _is_root_owner(owner_spec: str) -> bool:
+    """Kiểm tra chuỗi owner[:group] có phải hoàn toàn thuộc root/0 hay không."""
+    parts = [part.strip() for part in owner_spec.split(":")]
+    if not parts or not parts[0]:
+        return False
+    return all(part in {"0", "root"} for part in parts if part)
+
+
+def _targets_venv_or_src(paths: list[str]) -> bool:
+    """Kiểm tra danh sách đường dẫn có trỏ tới .venv, src hoặc thư mục gốc chứa chúng."""
+    for raw_path in paths:
+        norm = raw_path.strip().strip("'\"").rstrip("/")
+        if norm in {".", "/app"}:
+            return True
+        segments = [seg for seg in norm.split("/") if seg and seg != "."]
+        if any(seg in {".venv", "src"} for seg in segments):
+            return True
+    return False
+
+
+def _extract_copy_chown_and_paths(args: str) -> tuple[str | None, list[str]]:
+    """Trích giá trị --chown (nếu có) và toàn bộ đường dẫn nguồn/đích của COPY/ADD."""
+    text = args.strip()
+    chown_owner: str | None = None
+    while text.startswith("--"):
+        parts = text.split(None, 1)
+        flag = parts[0]
+        if flag.startswith("--chown="):
+            chown_owner = flag.split("=", 1)[1]
+        if len(parts) < 2:
+            return chown_owner, []
+        text = parts[1].strip()
+
+    if text.startswith("["):
+        tokens = json.loads(text)
+        assert isinstance(tokens, list)
+        return chown_owner, [str(tok) for tok in tokens]
+
+    return chown_owner, shlex.split(text)
+
+
+def test_compose_and_env_example_configure_trusted_proxy_hops_default_zero() -> None:
+    """Compose truyền TRUSTED_PROXY_HOPS mặc định 0 và .env.example khai báo mặc định là 0."""
+    compose = _load_compose()
+    api_env = _normalize_env(compose["services"]["api"].get("environment"))
+
+    assert "TRUSTED_PROXY_HOPS" in api_env, "api.environment thiếu biến TRUSTED_PROXY_HOPS"
+    compose_val = (api_env["TRUSTED_PROXY_HOPS"] or "").strip()
+    assert compose_val in {"0", "${TRUSTED_PROXY_HOPS:-0}"}, (
+        f"TRUSTED_PROXY_HOPS trong compose phải mặc định 0, hiện tại: {compose_val!r}"
+    )
+
+    assert ENV_EXAMPLE_PATH.is_file(), f"Thiếu file {ENV_EXAMPLE_PATH}"
+    declared_hops: list[str] = []
+    for raw_line in ENV_EXAMPLE_PATH.read_text(encoding="utf-8").splitlines():
+        match = ENV_LINE_RE.match(raw_line.strip())
+        if match and match.group(1) == "TRUSTED_PROXY_HOPS":
+            declared_hops.append(_strip_inline_comment(match.group(2)))
+
+    assert declared_hops, ".env.example thiếu khai báo biến TRUSTED_PROXY_HOPS"
+    assert declared_hops[-1] == "0", (
+        f"TRUSTED_PROXY_HOPS trong .env.example phải mặc định 0, hiện tại: {declared_hops[-1]!r}"
+    )
+
+
+def test_dockerfile_does_not_chown_venv_or_src_to_runtime_user() -> None:
+    """Dockerfile stage cuối không chown .venv hay src sang user chạy (chỉ root sở hữu)."""
+    assert DOCKERFILE_PATH.is_file(), f"Thiếu file {DOCKERFILE_PATH}"
+    instructions = _parse_dockerfile_instructions(DOCKERFILE_PATH.read_text(encoding="utf-8"))
+    from_indices = [idx for idx, (instr, _) in enumerate(instructions) if instr == "FROM"]
+    assert from_indices, "Dockerfile phải có ít nhất một lệnh FROM"
+    final_stage = instructions[from_indices[-1] + 1 :]
+
+    copy_paths: list[str] = []
+    for instr, args in final_stage:
+        if instr in {"COPY", "ADD"}:
+            chown_owner, paths = _extract_copy_chown_and_paths(args)
+            copy_paths.extend(paths)
+            if (
+                chown_owner is not None
+                and not _is_root_owner(chown_owner)
+                and _targets_venv_or_src(paths)
+            ):
+                pytest.fail(f"Dockerfile không được {instr} --chown={chown_owner} cho .venv/src")
+        elif instr == "RUN":
+            for cmd in re.split(r"&&|\|\||;|\n", args):
+                try:
+                    tokens = shlex.split(cmd)
+                except ValueError:
+                    tokens = cmd.split()
+                if "chown" not in tokens:
+                    continue
+                after_chown = tokens[tokens.index("chown") + 1 :]
+                positional = [tok for tok in after_chown if not tok.startswith("-")]
+                if len(positional) >= 2:
+                    owner, targets = positional[0], positional[1:]
+                    if not _is_root_owner(owner) and _targets_venv_or_src(targets):
+                        pytest.fail(f"Dockerfile không được chown {owner} cho .venv/src: {cmd}")
+
+    assert any(".venv" in p for p in copy_paths), "Stage cuối phải COPY .venv từ stage build"
+    assert any("src" in p for p in copy_paths), "Stage cuối phải COPY src từ stage build"
+
+
+def _targets_scripts_or_migrations(paths: list[str]) -> bool:
+    """Kiểm tra danh sách đường dẫn có trỏ tới scripts hoặc migrations hay không."""
+    for raw_path in paths:
+        norm = raw_path.strip().strip("'\"").rstrip("/")
+        segments = [seg for seg in norm.split("/") if seg and seg != "."]
+        if any(seg in {"scripts", "migrations"} for seg in segments):
+            return True
+    return False
+
+
+def test_dockerfile_copies_common_and_migrations_and_uses_uv_bytecode_cache() -> None:
+    """Dockerfile copy scripts/_common.py, migrations/, bật UV_COMPILE_BYTECODE=1 và cache uv."""
+    assert DOCKERFILE_PATH.is_file(), f"Thiếu file {DOCKERFILE_PATH}"
+    content = DOCKERFILE_PATH.read_text(encoding="utf-8")
+    instructions = _parse_dockerfile_instructions(content)
+    from_indices = [idx for idx, (instr, _) in enumerate(instructions) if instr == "FROM"]
+    assert from_indices
+    final_stage = instructions[from_indices[-1] + 1 :]
+
+    all_copy_sources: list[str] = []
+    for instr, args in instructions:
+        if instr in {"COPY", "ADD"}:
+            all_copy_sources.extend(_extract_copy_sources(args))
+
+    assert any(
+        src.rstrip("/") in {"scripts", "scripts/_common.py", "./scripts"}
+        for src in all_copy_sources
+    ), "Dockerfile phải COPY scripts/_common.py (hoặc thư mục scripts/)"
+    assert any(
+        src.rstrip("/") in {"migrations", "./migrations"} or src.startswith("migrations/")
+        for src in all_copy_sources
+    ), "Dockerfile phải COPY thư mục migrations/"
+
+    final_copy_paths: list[str] = []
+    for instr, args in final_stage:
+        if instr in {"COPY", "ADD"}:
+            chown_owner, paths = _extract_copy_chown_and_paths(args)
+            final_copy_paths.extend(paths)
+            if (
+                chown_owner is not None
+                and not _is_root_owner(chown_owner)
+                and _targets_scripts_or_migrations(paths)
+            ):
+                pytest.fail(
+                    f"Dockerfile không được {instr} --chown={chown_owner} cho scripts/migrations"
+                )
+    assert any("scripts" in p for p in final_copy_paths)
+    assert any("migrations" in p for p in final_copy_paths)
+
+    env_text = "\n".join(args for instr, args in instructions if instr == "ENV")
+    assert "UV_COMPILE_BYTECODE=1" in env_text
+    assert "UV_COMPILE_BYTECODE=0" not in env_text
+
+    run_cmds = [args for instr, args in instructions if instr == "RUN"]
+    assert any(
+        "--mount=type=cache" in cmd and "/root/.cache/uv" in cmd and "uv sync" in cmd
+        for cmd in run_cmds
+    ), "Dockerfile phải dùng BuildKit cache mount /root/.cache/uv cho uv sync"
+
+
+def test_dockerignore_keeps_migrations_directory() -> None:
+    """.dockerignore không được loại trừ thư mục migrations/ để image chạy được migrate."""
+    assert DOCKERIGNORE_PATH.is_file(), f"Thiếu file {DOCKERIGNORE_PATH}"
+    lines = DOCKERIGNORE_PATH.read_text(encoding="utf-8").splitlines()
+    assert not _is_dockerignored(lines, "migrations/interview/001_init.sql")
+    assert not _is_dockerignored(lines, "migrations/sealed/001_init.sql")
+
+
+def test_compose_migrate_service_and_service_completed_dependencies() -> None:
+    """Compose có service migrate một lần; api và worker đợi migrate hoàn tất thành công."""
+    compose = _load_compose()
+    services = compose["services"]
+    assert "migrate" in services, "docker-compose.yml thiếu service migrate"
+    migrate = services["migrate"]
+    assert isinstance(migrate, dict)
+
+    assert migrate.get("restart") in ("no", False)
+    cmd = migrate.get("command") or migrate.get("entrypoint") or ""
+    cmd_text = " ".join(str(part) for part in cmd) if isinstance(cmd, list) else str(cmd)
+    assert "scripts.migrate" in cmd_text
+    assert "interview" in cmd_text
+    assert "sealed" in cmd_text
+
+    mig_depends = migrate.get("depends_on")
+    assert isinstance(mig_depends, dict)
+    assert isinstance(mig_depends.get("postgres"), dict)
+    assert mig_depends["postgres"].get("condition") == "service_healthy"
+
+    for svc_name in ("api", "worker"):
+        depends = services[svc_name].get("depends_on")
+        assert isinstance(depends, dict), f"{svc_name}.depends_on phải là mapping"
+        assert isinstance(depends.get("migrate"), dict), f"{svc_name} phải phụ thuộc migrate"
+        assert depends["migrate"].get("condition") == "service_completed_successfully"
+
+
+def test_compose_requires_ip_hash_salt() -> None:
+    """Service api trong compose bắt buộc phải có IP_HASH_SALT qua toán tử :?."""
+    compose = _load_compose()
+    api_env = _normalize_env(compose["services"]["api"].get("environment"))
+    val = (api_env.get("IP_HASH_SALT") or "").strip()
+    assert re.fullmatch(r"\$\{IP_HASH_SALT:\?[^}]*\}", val), (
+        f"IP_HASH_SALT trong compose phải bắt buộc với :?, hiện tại: {val!r}"
+    )
+
+
+def test_compose_shared_interview_rules_anchor_named_fastembed_volume_and_worker_hardening() -> (
+    None
+):
+    """Compose dùng anchor chung cho luật phỏng vấn, named volume fastembed và worker hardened."""
+    raw_text = COMPOSE_PATH.read_text(encoding="utf-8")
+    anchors = {
+        name for name in re.findall(r"&([A-Za-z0-9_-]+)", raw_text) if name != "default-logging"
+    }
+    assert any(len(re.findall(rf"\*{re.escape(name)}\b", raw_text)) >= 2 for name in anchors), (
+        "docker-compose.yml phải có anchor YAML chung cho các biến dùng lại ở api và worker"
+    )
+
+    compose = _load_compose()
+    services = compose["services"]
+    api_env = _normalize_env(services["api"].get("environment"))
+    worker_env = _normalize_env(services["worker"].get("environment"))
+
+    for key in INTERVIEW_RULE_ENV_KEYS:
+        assert key in api_env, f"api.environment thiếu biến luật phỏng vấn {key}"
+        assert key in worker_env, f"worker.environment thiếu biến luật phỏng vấn {key}"
+        assert api_env[key] == worker_env[key], f"Biến {key} lệch giữa api và worker"
+
+    top_volumes = compose.get("volumes")
+    assert isinstance(top_volumes, dict) and "fastembed_cache" in top_volumes
+
+    worker_svc = services["worker"]
+    worker_vols = _normalize_volumes(worker_svc.get("volumes"))
+    fastembed_vols = [
+        (src, tgt, ro) for src, tgt, ro in worker_vols if "fastembed" in src or "fastembed" in tgt
+    ]
+    assert fastembed_vols, "worker phải gắn volume cache fastembed"
+    for src, _tgt, ro in fastembed_vols:
+        assert src == "fastembed_cache"
+        assert not src.startswith(".") and not src.startswith("/")
+        assert ro is False
+
+    probing_vols = [
+        (src, tgt, ro)
+        for src, tgt, ro in worker_vols
+        if "project_probing_patterns" in src or "project_probing_patterns" in tgt
+    ]
+    assert probing_vols, "worker phải mount chỉ đọc project_probing_patterns.json"
+    assert all(ro is True for _, _, ro in probing_vols)
+
+    worker_hc = worker_svc.get("healthcheck")
+    assert isinstance(worker_hc, dict) and "test" in worker_hc
+
+    deploy_limits = (
+        worker_svc.get("deploy", {}).get("resources", {}).get("limits", {})
+        if isinstance(worker_svc.get("deploy"), dict)
+        else {}
+    )
+    has_mem_limit = bool(worker_svc.get("mem_limit") or deploy_limits.get("memory"))
+    assert has_mem_limit, "worker phải có giới hạn bộ nhớ (mem_limit hoặc deploy.limits.memory)"
+
+
+def test_ci_workflow_has_postgres_db_tests_and_docker_build() -> None:
+    """ci.yml có service postgres:17, chạy init + migrate + pytest -m db và bước docker build."""
+    yaml = pytest.importorskip("yaml")
+    assert CI_WORKFLOW_PATH.is_file(), f"Thiếu file {CI_WORKFLOW_PATH}"
+    raw = CI_WORKFLOW_PATH.read_text(encoding="utf-8")
+    for secret_prefix in ("AIza", "gsk_", "sk-"):
+        assert secret_prefix not in raw
+
+    workflow = yaml.safe_load(raw)
+    assert isinstance(workflow, dict)
+    jobs = workflow.get("jobs", {})
+    assert isinstance(jobs, dict)
+
+    pg_jobs = [
+        job
+        for job in jobs.values()
+        if isinstance(job, dict)
+        and isinstance(job.get("services"), dict)
+        and "postgres" in job["services"]
+    ]
+    assert pg_jobs, "ci.yml phải có job gắn service postgres để chạy test -m db"
+    pg_service = pg_jobs[0]["services"]["postgres"]
+    assert str(pg_service.get("image", "")).startswith("postgres:17")
+
+    all_runs: list[str] = []
+    for job in jobs.values():
+        if not isinstance(job, dict):
+            continue
+        for step in job.get("steps") or []:
+            if isinstance(step, dict) and isinstance(step.get("run"), str):
+                all_runs.append(step["run"])
+    combined_runs = "\n".join(all_runs)
+
+    assert "docker/postgres/init" in combined_runs
+    assert "scripts.migrate" in combined_runs
+    assert re.search(r"pytest[^\n]*-m\s+['\"]?db\b", combined_runs), (
+        "ci.yml phải có bước chạy pytest -m db"
+    )
+    assert "docker build" in combined_runs
+    assert "docker push" not in combined_runs

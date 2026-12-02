@@ -30,9 +30,23 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   backend:
-    name: Kiểm tra backend (ruff, pytest, audit)
+    name: Kiểm tra backend (ruff, pytest, test PostgreSQL, audit)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    # PostgreSQL chỉ sống trong job này, không có khóa hay dữ liệu thật: dùng xác thực `trust`,
+    # mật khẩu của role api_app/worker_app được sinh ngẫu nhiên ở bước khởi tạo bên dưới.
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
 
@@ -54,5 +68,46 @@ jobs:
       - name: Chạy unit test (không gọi API thật)
         run: uv run pytest -m "not integration"
 
+      - name: Khởi tạo role và database PostgreSQL (docker/postgres/init)
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+          POSTGRES_USER: postgres
+        run: |
+          api_pw="$(openssl rand -hex 16)"
+          worker_pw="$(openssl rand -hex 16)"
+          echo "::add-mask::${api_pw}"
+          echo "::add-mask::${worker_pw}"
+          API_APP_PASSWORD="${api_pw}" WORKER_APP_PASSWORD="${worker_pw}" \
+            bash docker/postgres/init/01_roles_and_databases.sh
+          {
+            echo "TEST_DB_API_INTERVIEW_URL=postgresql://api_app:${api_pw}@127.0.0.1:5432/interview"
+            echo "TEST_DB_API_SEALED_URL=postgresql://api_app:${api_pw}@127.0.0.1:5432/sealed"
+            echo "TEST_DB_WORKER_INTERVIEW_URL=postgresql://worker_app:${worker_pw}@127.0.0.1:5432/interview"
+            echo "TEST_DB_WORKER_SEALED_URL=postgresql://worker_app:${worker_pw}@127.0.0.1:5432/sealed"
+            echo "TEST_DB_OWNER_INTERVIEW_URL=postgresql://postgres@127.0.0.1:5432/interview"
+          } >> "${GITHUB_ENV}"
+
+      - name: Áp migration (scripts.migrate, role chủ sở hữu)
+        env:
+          MIGRATION_INTERVIEW_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/interview
+          MIGRATION_SEALED_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/sealed
+        run: |
+          uv run python -m scripts.migrate --database interview
+          uv run python -m scripts.migrate --database sealed
+
+      - name: Chạy test cần PostgreSQL thật
+        run: uv run pytest -m db
+
       - name: Quét lỗ hổng dependency (pip-audit)
         run: uv run pip-audit
+
+  docker-build:
+    name: Dựng image Docker (không đẩy lên registry)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+
+      - name: Dựng image
+        run: docker build --tag ai-interview-trainer:ci .

@@ -117,7 +117,7 @@ def test_settings_p2_provider_defaults() -> None:
     assert settings.stt_timeout_seconds == 30
     assert settings.stt_max_retries == 2
     assert settings.stt_min_audio_bytes == 1024
-    assert settings.stt_max_audio_bytes == 10 * 1024 * 1024
+    assert settings.stt_max_audio_bytes == 5 * 1024 * 1024
     assert settings.stt_min_duration_seconds == 1.0
     assert settings.stt_max_duration_seconds == 150
     assert settings.stt_prompt_max_tokens == 224

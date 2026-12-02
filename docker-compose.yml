@@ -1,0 +1,192 @@
+# Chạy local: `docker compose up --build` (cần file `.env` ở gốc repo, mẫu là `.env.example`).
+# - `migrate` chạy một lần bằng role chủ sở hữu rồi thoát: áp migration cho cả hai database.
+#   `api` và `worker` chỉ khởi động sau khi `migrate` thoát với mã 0.
+# - `api` (FastAPI, Agent 2) chỉ có URL của database `interview`, không có đường tới rubric.
+# - `worker` (Agent 1) có cả hai database và index RAG mount chỉ-đọc.
+# Container không dùng `env_file`: chỉ các biến liệt kê dưới đây mới vào container.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Luật buổi phỏng vấn: `api` và `worker` phải dùng cùng giá trị nên gom về một chỗ.
+x-interview-rules: &interview-rules
+  DEFAULT_TECHNICAL_LANGUAGE: ${DEFAULT_TECHNICAL_LANGUAGE:-vi}
+  MAX_PROBES_PER_QUESTION: ${MAX_PROBES_PER_QUESTION:-2}
+  MAX_MAIN_QUESTIONS: ${MAX_MAIN_QUESTIONS:-10}
+  INTERVIEW_TIME_LIMIT_MINUTES: ${INTERVIEW_TIME_LIMIT_MINUTES:-30}
+  STAGE_BUDGET_INTRO_PROJECT: ${STAGE_BUDGET_INTRO_PROJECT:-1}
+  STAGE_BUDGET_PROJECT_DEEP_DIVE: ${STAGE_BUDGET_PROJECT_DEEP_DIVE:-2}
+  STAGE_BUDGET_SKILLS: ${STAGE_BUDGET_SKILLS:-2}
+  STAGE_BUDGET_TECHNICAL: ${STAGE_BUDGET_TECHNICAL:-3}
+  STAGE_BUDGET_JD_GAP: ${STAGE_BUDGET_JD_GAP:-2}
+  STAGE_BUDGET_SCENARIO: ${STAGE_BUDGET_SCENARIO:-1}
+  SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-24}
+
+# Cấu hình gọi LLM dùng chung. Client Gemini đòi cả hai tên model khi dựng, nên `api` và `worker`
+# đều nhận đủ ba biến model (không phải bí mật).
+x-llm-env: &llm-env
+  LLM_PROVIDER: ${LLM_PROVIDER:-unconfigured}
+  LLM_API_KEY: ${LLM_API_KEY:-}
+  LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-60}
+  LLM_MAX_RETRIES: ${LLM_MAX_RETRIES:-2}
+  LLM_SCHEMA_RETRIES: ${LLM_SCHEMA_RETRIES:-1}
+  AGENT1_MODEL: ${AGENT1_MODEL:-}
+  AGENT2_MODEL: ${AGENT2_MODEL:-}
+  EXTRACTOR_MODEL: ${EXTRACTOR_MODEL:-}
+
+services:
+  postgres:
+    image: postgres:17.12
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Thiếu POSTGRES_PASSWORD trong .env}
+      API_APP_PASSWORD: ${API_APP_PASSWORD:?Thiếu API_APP_PASSWORD trong .env}
+      WORKER_APP_PASSWORD: ${WORKER_APP_PASSWORD:?Thiếu WORKER_APP_PASSWORD trong .env}
+    ports:
+      # Chỉ bind localhost. Đổi cổng trên máy bằng POSTGRES_HOST_PORT nếu 5432 đã bận.
+      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Chỉ tạo role và database lần đầu; schema do service `migrate` áp (một đường duy nhất).
+      - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *default-logging
+
+  # Chạy một lần rồi thoát. Dùng role chủ sở hữu (không phải api_app/worker_app); idempotent:
+  # chạy lại thì báo "đã ở phiên bản mới nhất".
+  migrate:
+    build: .
+    image: ai-interview-trainer:local
+    restart: "no"
+    command:
+      - sh
+      - -c
+      - python -m scripts.migrate --database interview && python -m scripts.migrate --database sealed
+    environment:
+      MIGRATION_INTERVIEW_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/interview
+      MIGRATION_SEALED_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/sealed
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    logging: *default-logging
+
+  api:
+    build: .
+    image: ai-interview-trainer:local
+    restart: unless-stopped
+    command:
+      - uvicorn
+      - src.api.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --no-access-log
+      - --no-proxy-headers
+    ports:
+      # Tạm mở để gọi HTTP khi chưa có frontend; nhánh web-ui sẽ đóng lại và đi qua nginx.
+      - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
+    environment:
+      <<: [*llm-env, *interview-rules]
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      SESSION_DATABASE_URL: postgresql://api_app:${API_APP_PASSWORD}@postgres:5432/interview
+      STT_PROVIDER: ${STT_PROVIDER:-unconfigured}
+      STT_API_KEY: ${STT_API_KEY:-}
+      STT_MODEL: ${STT_MODEL:-whisper-large-v3}
+      STT_TIMEOUT_SECONDS: ${STT_TIMEOUT_SECONDS:-30}
+      # API chỉ nhận WAV PCM 16-bit mono; giới hạn thời lượng đọc từ header trước khi gọi STT.
+      STT_MAX_AUDIO_BYTES: ${STT_MAX_AUDIO_BYTES:-5242880}
+      STT_MIN_DURATION_SECONDS: ${STT_MIN_DURATION_SECONDS:-1.0}
+      STT_MAX_DURATION_SECONDS: ${STT_MAX_DURATION_SECONDS:-150}
+      MAX_ANSWER_ATTEMPTS_PER_SESSION: ${MAX_ANSWER_ATTEMPTS_PER_SESSION:-40}
+      STT_SECONDS_BUDGET_PER_SESSION: ${STT_SECONDS_BUDGET_PER_SESSION:-1200}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://localhost:5173}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # Bắt buộc: muối băm IP phải ổn định qua các lần khởi động lại.
+      IP_HASH_SALT: ${IP_HASH_SALT:?Thiếu IP_HASH_SALT trong .env, xem hướng dẫn tạo ở .env.example}
+      BOT_CHECK_ENABLED: ${BOT_CHECK_ENABLED:-false}
+      SESSIONS_PER_IP_PER_HOUR: ${SESSIONS_PER_IP_PER_HOUR:-3}
+      # 0 vì `api` đang mở thẳng ra 127.0.0.1 (X-Forwarded-For do client tự điền, không tin được).
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-0}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz')"
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    logging: *default-logging
+
+  worker:
+    build: .
+    image: ai-interview-trainer:local
+    restart: unless-stopped
+    command: ["python", "-m", "src.worker.main"]
+    environment:
+      <<: [*llm-env, *interview-rules]
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      SESSION_DATABASE_URL: postgresql://worker_app:${WORKER_APP_PASSWORD}@postgres:5432/interview
+      SEALED_DATABASE_URL: postgresql://worker_app:${WORKER_APP_PASSWORD}@postgres:5432/sealed
+      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-fastembed}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
+      EMBEDDING_CACHE_DIR: /app/data/cache/fastembed
+      VECTOR_DB_DIR: /app/data/vector_db
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      WORKER_JOB_STALE_SECONDS: ${WORKER_JOB_STALE_SECONDS:-600}
+      # Worker ghi file này mỗi vài giây; healthcheck kiểm file còn mới (vòng sự kiện còn sống).
+      WORKER_LIVENESS_FILE: /tmp/worker_alive
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      # Index RAG dựng sẵn bằng `scripts.ingest_notes`, chỉ đọc.
+      - ./data/vector_db:/app/data/vector_db:ro
+      # Khuôn mẫu hỏi xoáy dự án (dữ liệu tự tổng hợp), chỉ đọc; thiếu file thì worker chỉ cảnh báo.
+      - ./data/interview_bank/project_probing_patterns.json:/app/data/interview_bank/project_probing_patterns.json:ro
+      # Cache mô hình embedding (named volume, ghi được; không phụ thuộc quyền thư mục trên máy).
+      - fastembed_cache:/app/data/cache/fastembed
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import os, sys, time; sys.exit(0 if time.time() - os.stat('/tmp/worker_alive').st_mtime < 60 else 1)"
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      # Lần đầu worker tải mô hình embedding (vài GB) nên cho thời gian khởi động dài.
+      start_period: 600s
+    # bge-m3 (ONNX, khoảng 2,3 GB) cùng bộ đệm tính toán; chặn để worker không nuốt hết RAM máy.
+    mem_limit: 6g
+    read_only: true
+    tmpfs:
+      - /tmp:size=256m
+    logging: *default-logging
+
+volumes:
+  pgdata:
+  fastembed_cache:
