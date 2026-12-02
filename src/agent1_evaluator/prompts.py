@@ -25,13 +25,13 @@ from src.schemas.sealed import TopicRubric
 
 PROMPT_VERSIONS: Final[Mapping[str, str]] = {
     "needs": "needs-v1",
-    "planning": "planning-v1",
+    "planning": "planning-v2",
     "coverage_patch": "coverage_patch-v1",
     "rubric": "rubric-v1",
     "product_thinking": "product_thinking-v1",
     "public_rewrite": "public_rewrite-v1",
     "turn_assignment": "turn_assignment-v1",
-    "judge": "judge-v1",
+    "judge": "judge-v2",
     "report_feedback": "report_feedback-v1",
     "product_thinking_eval": "product_thinking_eval-v1",
     "report_style": "report_style-v1",
@@ -154,8 +154,10 @@ technical và scenario; skills cũng bắt buộc khi có nhu cầu nguồn "ski
 - Mỗi nhu cầu nguồn "jd" phải được ít nhất một chủ đề phủ (qua `need_ids`). Có thể gộp các nhu cầu \
 gần nhau vào một chủ đề.
 - `reuse_question_id`: chỉ điền khi câu hỏi trong kho có `reusable=true` và thuộc danh sách ứng \
-viên của chính các nhu cầu chủ đề này phủ, và câu đó thực sự phù hợp để hỏi. Nếu không, để null \
-và tự viết `seed_question` (10-500 ký tự).
+viên của chính các nhu cầu chủ đề này phủ, và câu đó thực sự phù hợp để hỏi. Nếu không, để null.
+- `seed_question` (10-500 ký tự): LUÔN viết, kể cả khi đã điền `reuse_question_id`, bằng ngôn ngữ \
+kỹ thuật của buổi phỏng vấn. Khi dùng lại câu kho, viết câu cùng ý với câu kho đó (dịch nếu khác \
+ngôn ngữ).
 - `probe_hints`: 0-5 gợi ý hỏi xoáy, mỗi gợi ý 5-200 ký tự, chỉ nêu KHÍA CẠNH cần đào sâu (ví dụ \
 "cách chia tập dữ liệu", "lựa chọn metric"). Tuyệt đối không nêu đáp án, không viết kiểu "câu trả \
 lời đúng là...", không liệt kê ý mà ứng viên phải nói. Với project_deep_dive, có thể dựa vào ý \

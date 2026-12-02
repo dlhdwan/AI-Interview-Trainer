@@ -354,21 +354,23 @@ def test_search_deterministic_and_breaks_ties_by_index_order() -> None:
 
 
 def test_search_topic_filtering_other_and_empty_topic() -> None:
-    """Ca 5: lọc theo topic loại mẩu khác/None; Other == None; topic vắng trả rỗng."""
+    """Ca 5: boost mềm ưu tiên mẩu đúng topic lên đầu; Other == None; topic vắng fallback."""
     embedder = FakeEmbeddingClient(dimension=64)
     index = _make_loaded_index(_sample_chunks(), embedder)
     retriever = BankRetriever(index, embedder, top_k=10)
 
     pytorch_hits = retriever.search("PyTorch", topic="DL_PyTorch")
-    assert [h.chunk.chunk_id for h in pytorch_hits] == ["chunk_e"]
-    assert all(h.chunk.topic == "DL_PyTorch" for h in pytorch_hits)
+    assert len(pytorch_hits) > 0
+    assert pytorch_hits[0].chunk.chunk_id == "chunk_e"
 
     hits_none = retriever.search("token embedding", topic=None)
     hits_other = retriever.search("token embedding", topic="Other")
     assert hits_other == hits_none
     assert any(h.chunk.topic is None for h in hits_none)
 
-    assert retriever.search("PyTorch", topic="Data_Pipeline") == []
+    assert retriever.search("PyTorch", topic="Data_Pipeline") == retriever.search(
+        "PyTorch", topic=None
+    )
 
 
 def test_bm25_idf_computed_on_full_corpus_across_topic_filter() -> None:
@@ -463,7 +465,8 @@ def test_search_many_batches_multiple_requests_and_preserves_order() -> None:
 
     assert list(results.keys()) == ["R1", "R2", "R3"]
     assert results["R3"] == []
-    assert all(h.chunk.topic == "NLP_LLM" for h in results["R1"])
+    assert len(results["R1"]) > 0
+    assert results["R1"][0].chunk.topic == "NLP_LLM"
     assert len(counting_embedder.query_batches) == 1
     assert counting_embedder.query_batches[0] == ["LoRA", "RAG hybrid", "PyTorch autograd"]
 
@@ -881,3 +884,188 @@ def test_load_retriever_check_stale_non_utf8_source_warns_without_raising(
     assert any(record.levelno == logging.WARNING for record in caplog.records)
     assert retriever.is_empty is False
     assert len(retriever.search("Data leakage")) > 0
+
+
+def _soft_boost_chunks() -> list[BankChunk]:
+    """Tạo kho nhỏ gồm mẩu khác topic khớp sát, mẩu đúng topic khớp yếu và mẩu nhiễu."""
+    return [
+        _make_chunk(
+            "x_off",
+            topic="NLP_LLM",
+            embed_text="LoRA hạng thấp cập nhật ma trận",
+        ),
+        _make_chunk(
+            "y_on",
+            topic="DL_PyTorch",
+            embed_text="PyTorch autograd cập nhật gradient tối ưu",
+        ),
+        _make_chunk(
+            "noise_1",
+            topic="ML_Fundamentals",
+            embed_text="Đánh giá phân loại bằng đường cong ROC",
+        ),
+        _make_chunk(
+            "noise_2",
+            topic="GenAI_RAG_Agents",
+            embed_text="Truy xuất tài liệu kết hợp bộ nhớ dài hạn",
+        ),
+        _make_chunk(
+            "noise_3",
+            topic="Data_Pipeline",
+            embed_text="Kiểm tra chất lượng luồng dữ liệu ETL",
+        ),
+        _make_chunk(
+            "noise_4",
+            topic="Behavioral",
+            embed_text="Giao tiếp kỹ thuật khi xử lý sự cố nhóm",
+        ),
+    ]
+
+
+def test_topic_boost_applied_once_for_single_and_multi_query() -> None:
+    """T5.1: boost cộng đúng 1/(k+1) cho mẩu đúng topic dù tra 1 hay nhiều truy vấn."""
+    embedder = FakeEmbeddingClient(dimension=64)
+    index = _make_loaded_index(_sample_chunks(), embedder)
+    retriever = BankRetriever(index, embedder, rrf_k=60, topic_boost_weight=1.0, top_k=10)
+    expected_boost = 1.0 / 61.0
+
+    hits_none = {h.chunk.chunk_id: h for h in retriever.search("LoRA fine-tuning", topic=None)}
+    hits_topic = {
+        h.chunk.chunk_id: h for h in retriever.search("LoRA fine-tuning", topic="NLP_LLM")
+    }
+    common_ids = set(hits_none) & set(hits_topic)
+    assert len(common_ids) > 0
+    for cid in common_ids:
+        diff = hits_topic[cid].rrf_score - hits_none[cid].rrf_score
+        if hits_topic[cid].chunk.topic == "NLP_LLM":
+            assert diff == pytest.approx(expected_boost)
+        else:
+            assert diff == pytest.approx(0.0)
+
+    queries = ["LoRA fine-tuning", "cập nhật ma trận hạng thấp"]
+    many_none = {
+        h.chunk.chunk_id: h
+        for h in retriever.search_many([RetrievalRequest(request_id="Q", queries=queries)])["Q"]
+    }
+    many_topic = {
+        h.chunk.chunk_id: h
+        for h in retriever.search_many(
+            [RetrievalRequest(request_id="Q", queries=queries, topic="NLP_LLM")]
+        )["Q"]
+    }
+    many_common = set(many_none) & set(many_topic)
+    assert "chunk_a" in many_common
+    for cid in many_common:
+        diff = many_topic[cid].rrf_score - many_none[cid].rrf_score
+        if many_topic[cid].chunk.topic == "NLP_LLM":
+            assert diff == pytest.approx(expected_boost)
+        else:
+            assert diff == pytest.approx(0.0)
+
+
+def test_topic_boost_is_soft_and_keeps_off_topic_hits() -> None:
+    """T5.2: boost mềm không lọc bỏ mẩu khác topic; cả x_off và y_on đều xuất hiện."""
+    embedder = FakeEmbeddingClient(dimension=64)
+    index = _make_loaded_index(_soft_boost_chunks(), embedder)
+    retriever = BankRetriever(index, embedder, rrf_k=60, topic_boost_weight=1.0, top_k=10)
+
+    hits = retriever.search("LoRA hạng thấp cập nhật ma trận", topic="DL_PyTorch")
+    hit_ids = {h.chunk.chunk_id for h in hits}
+    assert {"x_off", "y_on"} <= hit_ids
+
+
+def test_topic_boost_weight_controls_relative_order() -> None:
+    """T5.3: trọng số 0 để x_off thắng y_on; trọng số 3.0 đưa y_on lên trước x_off."""
+    embedder = FakeEmbeddingClient(dimension=64)
+    index = _make_loaded_index(_soft_boost_chunks(), embedder)
+    query = "LoRA hạng thấp cập nhật ma trận"
+
+    hits_zero = BankRetriever(index, embedder, rrf_k=60, topic_boost_weight=0.0, top_k=10).search(
+        query, topic="DL_PyTorch"
+    )
+    ids_zero = [h.chunk.chunk_id for h in hits_zero]
+    assert ids_zero.index("x_off") < ids_zero.index("y_on")
+
+    hits_high = BankRetriever(index, embedder, rrf_k=60, topic_boost_weight=3.0, top_k=10).search(
+        query, topic="DL_PyTorch"
+    )
+    ids_high = [h.chunk.chunk_id for h in hits_high]
+    assert ids_high.index("y_on") < ids_high.index("x_off")
+
+
+def test_zero_topic_boost_weight_matches_unboosted_search() -> None:
+    """T5.4: topic_boost_weight=0 cho kết quả y hệt tra không topic với mọi topic."""
+    embedder = FakeEmbeddingClient(dimension=64)
+    index = _make_loaded_index(_sample_chunks(), embedder)
+    retriever = BankRetriever(index, embedder, topic_boost_weight=0.0, top_k=10)
+
+    baseline = retriever.search("LoRA fine-tuning", topic=None)
+    for topic in ("NLP_LLM", "DL_PyTorch", "ML_Fundamentals", "Data_Pipeline", "Other"):
+        assert retriever.search("LoRA fine-tuning", topic=topic) == baseline
+
+
+def test_sparse_topic_falls_back_to_other_topics_to_fill_top_k() -> None:
+    """T5.5: topic thưa chỉ có 1 mẩu vẫn trả đủ top_k=4 và đưa mẩu cùng topic lên đầu."""
+    embedder = FakeEmbeddingClient(dimension=64)
+    chunks = [
+        _make_chunk("dp_1", topic="Data_Pipeline", embed_text="pipeline dữ liệu ETL cho mô hình"),
+        _make_chunk("other_1", topic="NLP_LLM", embed_text="dữ liệu văn bản cho mô hình ngôn ngữ"),
+        _make_chunk("other_2", topic="ML_Fundamentals", embed_text="chia tập dữ liệu tránh rò rỉ"),
+        _make_chunk("other_3", topic="DL_PyTorch", embed_text="tải dữ liệu bằng DataLoader"),
+        _make_chunk("other_4", topic="GenAI_RAG_Agents", embed_text="chỉ mục dữ liệu vector RAG"),
+        _make_chunk("other_5", topic="Behavioral", embed_text="xử lý phản hồi dữ liệu sản phẩm"),
+    ]
+    retriever = BankRetriever(
+        _make_loaded_index(chunks, embedder), embedder, topic_boost_weight=1.0, top_k=4
+    )
+
+    hits = retriever.search("dữ liệu pipeline", topic="Data_Pipeline", top_k=4)
+    assert len(hits) == 4
+    assert hits[0].chunk.chunk_id == "dp_1"
+    assert any(h.chunk.topic != "Data_Pipeline" for h in hits[1:])
+
+
+def test_none_topic_chunk_appears_without_boost() -> None:
+    """T5.6: mẩu topic=None vẫn xuất hiện khi có topic lọc và không được cộng boost."""
+    embedder = FakeEmbeddingClient(dimension=64)
+    index = _make_loaded_index(_sample_chunks(), embedder)
+    retriever = BankRetriever(index, embedder, topic_boost_weight=1.0, top_k=10)
+
+    hits_none = {h.chunk.chunk_id: h for h in retriever.search("token embedding", topic=None)}
+    hits_nlp = {h.chunk.chunk_id: h for h in retriever.search("token embedding", topic="NLP_LLM")}
+
+    assert "chunk_f" in hits_none
+    assert "chunk_f" in hits_nlp
+    assert hits_nlp["chunk_f"].chunk.topic is None
+    assert hits_nlp["chunk_f"].rrf_score == pytest.approx(hits_none["chunk_f"].rrf_score)
+
+
+def test_topic_boost_weight_validation_and_settings_default() -> None:
+    """T5.7: kiểm tra biên topic_boost_weight ở BankRetriever và Settings."""
+    embedder = FakeEmbeddingClient(dimension=64)
+    index = _make_loaded_index(_sample_chunks(), embedder)
+
+    for bad_weight in (-0.1, float("nan"), float("inf")):
+        with pytest.raises(ValueError):
+            BankRetriever(index, embedder, topic_boost_weight=bad_weight)
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, rag_topic_boost_weight=3.5)
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, rag_topic_boost_weight=-0.1)
+
+    assert Settings(_env_file=None).rag_topic_boost_weight == 1.0
+
+
+def test_load_retriever_propagates_topic_boost_weight_setting(tmp_path: Path) -> None:
+    """T5.8: load_retriever truyền settings.rag_topic_boost_weight vào BankRetriever."""
+    embedder = FakeEmbeddingClient(dimension=64)
+    settings = _make_settings(tmp_path, rag_topic_boost_weight=0.0)
+    _write_sample_concepts(settings.concept_questions_path)
+    build_index(settings, embedder, include_notes=False)
+
+    retriever = load_retriever(settings, embedder)
+    assert retriever.search("Data leakage", topic="DL_PyTorch") == retriever.search(
+        "Data leakage", topic=None
+    )
