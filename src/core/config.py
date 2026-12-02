@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     rag_top_k: int = Field(default=5, ge=1, le=50)
     rag_rrf_k: int = Field(default=60, ge=1, le=1000)
     rag_candidate_pool: int = Field(default=50, ge=1, le=1000)  # số mẩu tối đa mỗi nhánh vào RRF
+    # Ưu tiên mẩu đúng topic, tính theo "một danh sách xếp hạng thứ ba" trong RRF:
+    # boost = rag_topic_boost_weight / (rag_rrf_k + 1). 1.0 = mọi mẩu đúng topic như đứng hạng 1
+    # ở một danh sách thêm; 0 = không ưu tiên topic (xếp hạng toàn kho thuần).
+    rag_topic_boost_weight: float = Field(default=1.0, ge=0.0, le=3.0)
     rag_index_strict: bool = True  # index hỏng/không tương thích: True báo lỗi, False coi như rỗng
 
     # Agent 1 lập kế hoạch: ngưỡng ước lượng ban đầu, hiệu chỉnh bằng eval sau

@@ -8,7 +8,9 @@ import re
 import unicodedata
 from typing import Final
 
-TOKENIZER_ID: Final = "vi_syllable_bigram_v1"
+TOKENIZER_ID: Final = "vi_syllable_bigram_v2"
+# Chữ cái đơn có nghĩa kỹ thuật (sau casefold): ngôn ngữ C/R, k trong kNN/top k, Q/K/V attention.
+SINGLE_CHAR_KEEP: Final[frozenset[str]] = frozenset({"c", "r", "k", "q", "v"})
 
 # [?: a / b] giữ cả hai cách đọc; [?] bị bỏ
 _ALT_READING_RE: Final = re.compile(r"\[\?:([^\]]*)\]")
@@ -32,11 +34,13 @@ def _normalize(text: str) -> str:
 
 
 def _phrase_tokens(phrase: str) -> list[str]:
-    """Lấy token của một cụm: bỏ dấu ./- ở cuối và token một ký tự không phải chữ số."""
+    """Lấy token của một cụm: bỏ dấu ./- ở cuối và token một ký tự (trừ số, `SINGLE_CHAR_KEEP`)."""
     tokens: list[str] = []
     for raw in _TOKEN_RE.findall(phrase):
         token = raw.rstrip(".-")
-        if not token or (len(token) == 1 and not token.isdigit()):
+        if not token:
+            continue
+        if len(token) == 1 and not token.isdigit() and token not in SINGLE_CHAR_KEEP:
             continue
         tokens.append(token)
     return tokens

@@ -154,6 +154,7 @@ services:
       EMBEDDING_CACHE_DIR: /app/data/cache/fastembed
       VECTOR_DB_DIR: /app/data/vector_db
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
+      RAG_TOPIC_BOOST_WEIGHT: ${RAG_TOPIC_BOOST_WEIGHT:-1.0}
       WORKER_JOB_STALE_SECONDS: ${WORKER_JOB_STALE_SECONDS:-600}
       # Worker ghi file này mỗi vài giây; healthcheck kiểm file còn mới (vòng sự kiện còn sống).
       WORKER_LIVENESS_FILE: /tmp/worker_alive

@@ -150,9 +150,9 @@ RAG trong dự án này là tra cứu trên vài trăm mẩu, chỉ Agent 1 dùn
 
 **Tìm kiếm kết hợp (hybrid search).**
 
-1. Lọc theo metadata trước (ví dụ chỉ lấy `topic = GenAI_RAG_Agents`).
+1. **Ưu tiên topic bằng điểm mềm, không lọc cứng.** Hai nhánh dense và BM25 luôn xếp hạng trên toàn kho. Khi nhu cầu có topic (ví dụ `topic = GenAI_RAG_Agents`), mỗi mẩu đúng topic được cộng `rag_topic_boost_weight / (k + 1)` vào điểm RRF (mặc định weight 1.0, tương đương một danh sách xếp hạng thứ ba mà mẩu đó đứng hạng 1), đúng một lần cho mỗi truy vấn. Mẩu khác topic và mẩu không có topic vẫn xuất hiện, nên topic thưa hoặc không có mẩu nào tự lấp bằng kết quả toàn kho (fallback). Planner chỉ cho dùng lại câu `reviewed` cùng topic với nhu cầu; hit khác topic chỉ làm ngữ cảnh.
 2. **Dense:** embedding của truy vấn so với embedding của từng mẩu bằng cosine. Bắt được đồng nghĩa, ví dụ "rò rỉ dữ liệu" gần với "data leakage".
-3. **Sparse (BM25):** khớp từ khóa chính xác như "LoRA", "PyTorch", là thứ embedding hay làm mờ. Tách từ bằng tokenizer tự viết `vi_syllable_bigram_v1` (`src/knowledge/tokenizer.py`): tách âm tiết/từ theo regex rồi thêm bigram âm tiết liền kề trong cùng cụm (`rò_rỉ`, `data_leakage`). Lý do: BM25 chủ yếu khớp thuật ngữ tiếng Anh; bigram xấp xỉ từ ghép tiếng Việt mà không cần model; tokenizer phải chạy giống hệt lúc dựng index và lúc truy vấn nên không kéo thêm dependency nặng (`underthesea` kéo scikit-learn, nltk, python-crfsuite). `tokenizer_id` được ghi trong manifest; thử `underthesea` sau thí nghiệm recall@5 bằng cách tăng phiên bản và dựng lại index.
+3. **Sparse (BM25):** khớp từ khóa chính xác như "LoRA", "PyTorch", là thứ embedding hay làm mờ. Tách từ bằng tokenizer tự viết `vi_syllable_bigram_v2` (`src/knowledge/tokenizer.py`): tách âm tiết/từ theo regex (bỏ token một ký tự, trừ chữ số và các chữ cái kỹ thuật `c`, `r`, `k`, `q`, `v` như ngôn ngữ C/R, k trong kNN, Q/K/V của attention) rồi thêm bigram âm tiết liền kề trong cùng cụm (`rò_rỉ`, `data_leakage`). Lý do: BM25 chủ yếu khớp thuật ngữ tiếng Anh; bigram xấp xỉ từ ghép tiếng Việt mà không cần model; tokenizer phải chạy giống hệt lúc dựng index và lúc truy vấn nên không kéo thêm dependency nặng (`underthesea` kéo scikit-learn, nltk, python-crfsuite). `tokenizer_id` được ghi trong manifest; thử `underthesea` sau thí nghiệm recall@5 bằng cách tăng phiên bản và dựng lại index.
 4. Gộp hai bảng xếp hạng bằng Reciprocal Rank Fusion, với k = 60:
 
 ```latex
@@ -182,7 +182,7 @@ class Need(BaseModel):                     # thứ tự field: bằng chứng tr
 ```
 
 - **Code hậu kiểm:** loại nhu cầu có `evidence` không nằm trong đầu vào (`rapidfuzz.partial_ratio` dưới ngưỡng, tức ý bị bịa); gộp nhu cầu trùng, ưu tiên giữ nhu cầu của JD (nhu cầu vừa có trong JD vừa có trong hồ sơ là chủ đề nên ưu tiên hỏi).
-- **Topic `Other`:** nhu cầu không thuộc 6 nhóm thì không bị ép vào nhóm sai; khi tìm kiếm thì bỏ bộ lọc topic.
+- **Topic `Other`:** nhu cầu không thuộc 6 nhóm thì không bị ép vào nhóm sai; khi tìm kiếm thì không cộng điểm ưu tiên topic (xếp hạng toàn kho thuần).
 - **Baseline không dùng LLM:** tách JD theo gạch đầu dòng, cộng một từ điển thuật ngữ dựng từ kho (kèm bí danh như `torch` ~ `PyTorch`). Dùng làm dự phòng khi LLM lỗi, làm lưới an toàn bắt thuật ngữ LLM bỏ sót, và làm mốc so sánh.
 
 **Thí nghiệm nên tự làm.**
