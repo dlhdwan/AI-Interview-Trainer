@@ -18,7 +18,7 @@ from src.core.errors import (
     InterviewFlowError,
     LLMOutputError,
 )
-from src.interview_flow import EndReason, FlowLimits, ProposedAction
+from src.interview_flow import EndReason, FlowLimits, ProposedAction, language_for_stage
 from src.schemas.public import (
     IsolatedInterviewSessionState,
     JdRequirement,
@@ -64,11 +64,13 @@ def _make_limits(
 def _make_plan(
     *,
     t4_seed: str | None = None,
-    t1_seed: str | None = (
-        "Trong dự án chính, bạn đã chia tập dữ liệu và xử lý rò rỉ như thế nào?"
-    ),
+    t1_seed: str | None = None,
 ) -> PublicInterviewPlan:
-    """Tạo PublicInterviewPlan giả khớp bộ chủ đề T1..T5 và 2 yêu cầu JD R1, R2."""
+    """Tạo PublicInterviewPlan giả khớp bộ chủ đề T1..T5 và 2 yêu cầu JD R1, R2.
+
+    Mặc định T1 (project_deep_dive) không có seed nên câu đầu của giai đoạn này do LLM viết
+    (lời gọi ForcedQuestion).
+    """
     return PublicInterviewPlan(
         technical_language="vi",
         jd_requirements=[
@@ -514,7 +516,7 @@ def test_end_stage_skills_to_technical_uses_t3_seed_without_second_call() -> Non
     _, fake, step_t3, _ = _advance_to_technical_t3(plan, limits)
 
     # Lời gọi cuối cùng trong _advance_to_technical_t3 chính là chuyển từ skills -> technical.
-    assert len(fake.calls) == 4  # 3 InterviewerDecision + 1 ForcedQuestion ở project_deep_dive
+    assert len(fake.calls) == 4  # 3 InterviewerDecision + 1 ForcedQuestion (T1 không có seed)
     assert step_t3.llm_calls == 1
     assert step_t3.forced is True
     assert step_t3.language == "vi"
@@ -525,16 +527,13 @@ def test_end_stage_skills_to_technical_uses_t3_seed_without_second_call() -> Non
     assert step_t3.question_turn.question == t3_seed
 
 
-def test_stage_change_to_project_deep_dive_skips_vi_seed_and_calls_forced_llm() -> None:
-    """Ca 22: sang project_deep_dive (bắt buộc tiếng Anh) không dùng seed T1 tiếng Việt."""
-    plan = _make_plan()
+def test_stage_change_to_project_deep_dive_uses_vi_seed_without_second_call() -> None:
+    """Ca 22: project_deep_dive theo công tắc ngôn ngữ, dùng luôn seed T1 tiếng Việt, 1 lời gọi."""
+    t1_seed = "Trong dự án chính, bạn đã chia tập dữ liệu và xử lý rò rỉ như thế nào?"
+    plan = _make_plan(t1_seed=t1_seed)
     limits = _make_limits()
-    en_forced = "In your main project, how did you split the dataset to avoid leakage?"
     fake = FakeLLM(
-        structured_responses={
-            InterviewerDecision: [_decision(action="end_stage", question="")],
-            ForcedQuestion: [ForcedQuestion(question=en_forced)],
-        }
+        structured_responses={InterviewerDecision: [_decision(action="end_stage", question="")]}
     )
     interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
     init_state = IsolatedInterviewSessionState.from_plan("sess_22", plan)
@@ -551,14 +550,51 @@ def test_stage_change_to_project_deep_dive_skips_vi_seed_and_calls_forced_llm() 
         )
     )
 
-    assert s1.llm_calls == 2
-    assert len(fake.calls) == 2
+    assert s1.llm_calls == 1
+    assert len(fake.calls) == 1
     assert s1.forced is True
-    assert s1.language == "en"
+    assert s1.language == "vi"
     assert s1.question_turn is not None
     assert s1.question_turn.stage == "project_deep_dive"
     assert s1.question_turn.topic_id == "T1"
-    assert s1.question_turn.question == en_forced
+    assert s1.question_turn.question == t1_seed
+
+
+def test_stage_change_to_project_deep_dive_without_seed_calls_forced_llm() -> None:
+    """Ca 22b: T1 không có seed thì gọi LLM lần 2 viết câu theo công tắc ngôn ngữ (tiếng Việt)."""
+    plan = _make_plan()
+    limits = _make_limits()
+    vi_forced = "Trong dự án chính, bạn chia tập dữ liệu thế nào để tránh rò rỉ?"
+    fake = FakeLLM(
+        structured_responses={
+            InterviewerDecision: [_decision(action="end_stage", question="")],
+            ForcedQuestion: [ForcedQuestion(question=vi_forced)],
+        }
+    )
+    interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
+    init_state = IsolatedInterviewSessionState.from_plan("sess_22b", plan)
+    s0 = interviewer.start(init_state, plan, now=NOW0)
+    assert s0.question_turn is not None
+
+    s1 = asyncio.run(
+        interviewer.respond(
+            s0.state,
+            plan,
+            turn_id=s0.question_turn.turn_id,
+            answer="Hi, I am a final year student building a RAG chatbot.",
+            now=NOW0 + timedelta(seconds=20),
+        )
+    )
+
+    assert s1.llm_calls == 2
+    assert len(fake.calls) == 2
+    assert fake.calls[1].output_type is ForcedQuestion
+    assert s1.forced is True
+    assert s1.language == "vi"
+    assert s1.question_turn is not None
+    assert s1.question_turn.stage == "project_deep_dive"
+    assert s1.question_turn.topic_id == "T1"
+    assert s1.question_turn.question == vi_forced
 
 
 def test_stage_change_to_scenario_uses_stage_seed_and_attaches_t5_topic_id() -> None:
@@ -1169,7 +1205,7 @@ def test_full_interview_simulation_all_six_stages() -> None:
     fake = FakeLLM(
         structured_responses={
             InterviewerDecision: [
-                # 1. intro_project -> project_deep_dive (buộc LLM lần 2 viết tiếng Anh)
+                # 1. intro_project -> project_deep_dive (T1 không có seed -> buộc LLM lần 2)
                 _decision(action="end_stage", question=""),
                 # 2. project_deep_dive (T1): hỏi xoáy lần 1
                 _decision(
@@ -1272,13 +1308,8 @@ def test_full_interview_simulation_all_six_stages() -> None:
 
     probes_per_main: dict[int, int] = {}
     for turn in step.state.turns:
-        if turn.stage in ("intro_project", "project_deep_dive"):
-            expected_lang = "en"
-        else:
-            expected_lang = plan.technical_language
-        assert expected_lang == (
-            "en" if turn.stage in ("intro_project", "project_deep_dive") else "vi"
-        )
+        expected_lang = "en" if turn.stage == "intro_project" else plan.technical_language
+        assert language_for_stage(turn.stage, plan.technical_language) == expected_lang
         if turn.kind == "probe":
             probes_per_main[turn.main_question_index] = (
                 probes_per_main.get(turn.main_question_index, 0) + 1
@@ -1404,8 +1435,8 @@ def test_respond_next_main_uses_next_topic_seed_without_second_call() -> None:
     assert _EVIDENCE_R2 not in state_json
 
 
-def test_respond_next_main_skips_seed_when_stage_language_mismatches() -> None:
-    """T1.3: ở stage tiếng Anh dù technical_language='vi', next_main không dùng seed tiếng Việt."""
+def test_respond_next_main_uses_vi_seed_in_project_deep_dive() -> None:
+    """T1.3: project_deep_dive theo công tắc 'vi' nên next_main dùng seed tiếng Việt của T6."""
     base = _make_plan()
     t6_seed = "Bạn tối ưu độ trễ suy luận cho mô hình trong dự án như thế nào?"
     extra_topic = TopicPublic(
@@ -1444,9 +1475,9 @@ def test_respond_next_main_skips_seed_when_stage_language_mismatches() -> None:
     assert s1.question_turn.stage == "project_deep_dive"
     assert s1.question_turn.topic_id == "T1"
 
-    en_q = "How did you optimize inference latency in your main project?"
+    llm_q = "How did you optimize inference latency in your main project?"
     fake = FakeLLM(
-        structured_responses={InterviewerDecision: [_decision(action="next_main", question=en_q)]}
+        structured_responses={InterviewerDecision: [_decision(action="next_main", question=llm_q)]}
     )
     interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
     s2 = asyncio.run(
@@ -1461,11 +1492,9 @@ def test_respond_next_main_skips_seed_when_stage_language_mismatches() -> None:
 
     assert s2.llm_calls == 1
     assert len(fake.calls) == 1
-    assert s2.forced is False
-    assert s2.language == "en"
+    assert s2.language == "vi"
     assert s2.question_turn is not None
-    assert s2.question_turn.question == en_q
-    assert s2.question_turn.question != t6_seed
+    assert s2.question_turn.question == t6_seed
     assert s2.question_turn.topic_id == "T6"
     assert s2.question_turn.stage == "project_deep_dive"
     assert s2.question_turn.kind == "main"
