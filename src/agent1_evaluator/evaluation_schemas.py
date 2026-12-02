@@ -36,20 +36,21 @@ class JudgeOutput(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    key_verdicts: list[KeyVerdict]
+    # Bẫy khai báo trước key: thứ tự property trong schema gửi cho LLM khớp prompt (xét bẫy trước).
     trap_verdicts: list[TrapVerdict]
+    key_verdicts: list[KeyVerdict]
     suspected_stt_errors: list[Annotated[str, Field(max_length=120)]] = Field(
         default_factory=list, max_length=10
     )
 
     @model_validator(mode="after")
     def _require_unique_verdict_ids(self) -> Self:
-        key_ids = [item.key_id for item in self.key_verdicts]
-        if len(key_ids) != len(set(key_ids)):
-            raise ValueError("key_id trong key_verdicts bị trùng.")
         trap_ids = [item.trap_id for item in self.trap_verdicts]
         if len(trap_ids) != len(set(trap_ids)):
             raise ValueError("trap_id trong trap_verdicts bị trùng.")
+        key_ids = [item.key_id for item in self.key_verdicts]
+        if len(key_ids) != len(set(key_ids)):
+            raise ValueError("key_id trong key_verdicts bị trùng.")
         return self
 
     def to_topic_judgement(self, topic_id: str) -> TopicJudgement:

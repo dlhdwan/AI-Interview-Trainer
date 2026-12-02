@@ -1361,3 +1361,326 @@ def test_interview_step_invariants() -> None:
             forced=False,
             llm_calls=0,
         )
+
+
+def test_respond_next_main_uses_next_topic_seed_without_second_call() -> None:
+    """T1.1+6: next_main dùng nguyên văn seed của chủ đề mới (forced=True, 1 lần LLM, không rò)."""
+    t4_seed = "Bạn kiểm soát overfitting trong mạng nơ-ron sâu bằng cách nào?"
+    plan = _make_plan(t4_seed=t4_seed)
+    limits = _make_limits()
+    _, _, step_t3, t = _advance_to_technical_t3(plan, limits)
+    assert step_t3.question_turn is not None
+
+    llm_q = "Câu LLM tự nghĩ ra?"
+    fake = FakeLLM(
+        structured_responses={InterviewerDecision: [_decision(action="next_main", question=llm_q)]}
+    )
+    interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
+    step = asyncio.run(
+        interviewer.respond(
+            step_t3.state,
+            plan,
+            turn_id=step_t3.question_turn.turn_id,
+            answer="Em đánh giá Recall@K cho retriever và faithfulness cho generator.",
+            now=t + timedelta(seconds=20),
+        )
+    )
+
+    assert step.llm_calls == 1
+    assert len(fake.calls) == 1
+    assert all(call.output_type is not ForcedQuestion for call in fake.calls)
+    assert step.forced is True
+    assert step.question_turn is not None
+    assert step.question_turn.question == t4_seed
+    assert step.question_turn.question != llm_q
+    assert step.question_turn.topic_id == "T4"
+    assert step.question_turn.kind == "main"
+    assert step.question_turn.stage == "technical"
+
+    plan_seeds = {topic.seed_question for topic in plan.topics if topic.seed_question is not None}
+    assert step.question_turn.question in plan_seeds
+    state_json = step.state.model_dump_json()
+    assert _EVIDENCE_R1 not in state_json
+    assert _EVIDENCE_R2 not in state_json
+
+
+def test_respond_next_main_skips_seed_when_stage_language_mismatches() -> None:
+    """T1.3: ở stage tiếng Anh dù technical_language='vi', next_main không dùng seed tiếng Việt."""
+    base = _make_plan()
+    t6_seed = "Bạn tối ưu độ trễ suy luận cho mô hình trong dự án như thế nào?"
+    extra_topic = TopicPublic(
+        topic_id="T6",
+        name="Tối ưu độ trễ suy luận trong dự án",
+        stage="project_deep_dive",
+        jd_requirement_ids=[],
+        seed_question=t6_seed,
+        probe_hints=["Hỏi cách đo và cải thiện p95 latency."],
+    )
+    plan = base.model_copy(update={"topics": [*base.topics, extra_topic]})
+    limits = _make_limits()
+
+    setup_fake = FakeLLM(
+        structured_responses={
+            InterviewerDecision: [_decision(action="end_stage", question="")],
+            ForcedQuestion: [
+                ForcedQuestion(question="How did you split data and prevent leakage?")
+            ],
+        }
+    )
+    setup_iv = Interviewer(setup_fake, limits=limits, new_turn_id=_turn_id_gen())
+    init_state = IsolatedInterviewSessionState.from_plan("sess_t1_lang", plan)
+    s0 = setup_iv.start(init_state, plan, now=NOW0)
+    assert s0.question_turn is not None
+    s1 = asyncio.run(
+        setup_iv.respond(
+            s0.state,
+            plan,
+            turn_id=s0.question_turn.turn_id,
+            answer="Hi, I built a RAG chatbot for internal documents.",
+            now=NOW0 + timedelta(seconds=20),
+        )
+    )
+    assert s1.question_turn is not None
+    assert s1.question_turn.stage == "project_deep_dive"
+    assert s1.question_turn.topic_id == "T1"
+
+    en_q = "How did you optimize inference latency in your main project?"
+    fake = FakeLLM(
+        structured_responses={InterviewerDecision: [_decision(action="next_main", question=en_q)]}
+    )
+    interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
+    s2 = asyncio.run(
+        interviewer.respond(
+            s1.state,
+            plan,
+            turn_id=s1.question_turn.turn_id,
+            answer="I split train and test sets before fitting the scaler.",
+            now=NOW0 + timedelta(seconds=40),
+        )
+    )
+
+    assert s2.llm_calls == 1
+    assert len(fake.calls) == 1
+    assert s2.forced is False
+    assert s2.language == "en"
+    assert s2.question_turn is not None
+    assert s2.question_turn.question == en_q
+    assert s2.question_turn.question != t6_seed
+    assert s2.question_turn.topic_id == "T6"
+    assert s2.question_turn.stage == "project_deep_dive"
+    assert s2.question_turn.kind == "main"
+
+
+def test_respond_next_main_keeps_llm_question_when_stage_topics_exhausted() -> None:
+    """T1.4: hết chủ đề trong stage nhưng còn ngân sách thì giữ câu LLM và topic_id=None."""
+    t4_seed = "Bạn kiểm soát overfitting trong mạng nơ-ron sâu bằng cách nào?"
+    plan = _make_plan(t4_seed=t4_seed)
+    limits = _make_limits()
+    _, _, step_t3, t = _advance_to_technical_t3(plan, limits)
+    assert step_t3.question_turn is not None
+
+    iv_t4 = Interviewer(
+        FakeLLM(
+            structured_responses={
+                InterviewerDecision: [_decision(action="next_main", question="Câu LLM bị thay?")]
+            }
+        ),
+        limits=limits,
+        new_turn_id=_turn_id_gen(),
+    )
+    step_t4 = asyncio.run(
+        iv_t4.respond(
+            step_t3.state,
+            plan,
+            turn_id=step_t3.question_turn.turn_id,
+            answer="Em đánh giá Recall@K và faithfulness cho RAG.",
+            now=t + timedelta(seconds=20),
+        )
+    )
+    assert step_t4.question_turn is not None
+    assert step_t4.question_turn.topic_id == "T4"
+
+    llm_q = "Bạn so sánh tác động của L1 và L2 regularization như thế nào?"
+    fake = FakeLLM(
+        structured_responses={InterviewerDecision: [_decision(action="next_main", question=llm_q)]}
+    )
+    interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
+    step_extra = asyncio.run(
+        interviewer.respond(
+            step_t4.state,
+            plan,
+            turn_id=step_t4.question_turn.turn_id,
+            answer="Em dùng dropout, weight decay và early stopping.",
+            now=t + timedelta(seconds=40),
+        )
+    )
+
+    assert step_extra.llm_calls == 1
+    assert step_extra.forced is False
+    assert step_extra.question_turn is not None
+    assert step_extra.question_turn.question == llm_q
+    assert step_extra.question_turn.topic_id is None
+    assert step_extra.question_turn.stage == "technical"
+    assert step_extra.question_turn.kind == "main"
+
+
+def test_respond_probe_ignores_next_topic_seed() -> None:
+    """T1.5: hành động probe luôn giữ câu hỏi vặn của LLM và topic hiện tại dù T4 có seed."""
+    t4_seed = "Bạn kiểm soát overfitting trong mạng nơ-ron sâu bằng cách nào?"
+    plan = _make_plan(t4_seed=t4_seed)
+    limits = _make_limits()
+    _, _, step_t3, t = _advance_to_technical_t3(plan, limits)
+    assert step_t3.question_turn is not None
+
+    probe_q = "Nếu top-5 có tài liệu đúng nhưng câu trả lời vẫn bịa thì lỗi ở đâu?"
+    fake = FakeLLM(
+        structured_responses={
+            InterviewerDecision: [
+                _decision(
+                    action="probe",
+                    probe_type="counter_example",
+                    topic_status="weak",
+                    question=probe_q,
+                )
+            ]
+        }
+    )
+    interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
+    step = asyncio.run(
+        interviewer.respond(
+            step_t3.state,
+            plan,
+            turn_id=step_t3.question_turn.turn_id,
+            answer="Em chỉ đo độ chính xác câu trả lời cuối.",
+            now=t + timedelta(seconds=20),
+        )
+    )
+
+    assert step.llm_calls == 1
+    assert step.forced is False
+    assert step.question_turn is not None
+    assert step.question_turn.question == probe_q
+    assert step.question_turn.question != t4_seed
+    assert step.question_turn.kind == "probe"
+    assert step.question_turn.topic_id == "T3"
+
+
+def test_forced_next_main_whitespace_topic_seed_falls_back_to_forced_question() -> None:
+    """B4: seed chủ đề toàn khoảng trắng ở nhánh bị ép không lỗi, rơi xuống ForcedQuestion."""
+    plan = _make_plan(t4_seed="   \t\n     ")
+    limits = _make_limits()
+    _, _, step_t3, t = _advance_to_technical_t3(plan, limits)
+
+    setup_fake = FakeLLM(
+        structured_responses={
+            InterviewerDecision: [
+                _decision(
+                    action="probe",
+                    probe_type="fundamental_drill_down",
+                    topic_status="weak",
+                    question="Hỏi vặn 1?",
+                ),
+                _decision(
+                    action="probe",
+                    probe_type="counter_example",
+                    topic_status="weak",
+                    question="Hỏi vặn 2?",
+                ),
+            ]
+        }
+    )
+    setup_iv = Interviewer(setup_fake, limits=limits, new_turn_id=_turn_id_gen())
+    step = step_t3
+    for idx in range(2):
+        t = t + timedelta(seconds=15)
+        assert step.question_turn is not None
+        step = asyncio.run(
+            setup_iv.respond(
+                step.state,
+                plan,
+                turn_id=step.question_turn.turn_id,
+                answer=f"Trả lời thăm dò {idx + 1}.",
+                now=t,
+            )
+        )
+
+    forced_q = "Bạn kiểm soát overfitting trong mạng nơ-ron sâu bằng những kỹ thuật nào?"
+    fake = FakeLLM(
+        structured_responses={
+            InterviewerDecision: [
+                _decision(
+                    action="probe",
+                    probe_type="ablation_probe",
+                    topic_status="weak",
+                    question="Câu hỏi vặn lần 3 bị chặn?",
+                )
+            ],
+            ForcedQuestion: [ForcedQuestion(question=forced_q)],
+        }
+    )
+    interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
+    assert step.question_turn is not None
+    forced_step = asyncio.run(
+        interviewer.respond(
+            step.state,
+            plan,
+            turn_id=step.question_turn.turn_id,
+            answer="Em vẫn chưa rõ phần này.",
+            now=t + timedelta(seconds=15),
+        )
+    )
+
+    assert forced_step.llm_calls == 2
+    assert len(fake.calls) == 2
+    assert fake.calls[1].output_type is ForcedQuestion
+    assert forced_step.forced is True
+    assert forced_step.question_turn is not None
+    assert forced_step.question_turn.kind == "main"
+    assert forced_step.question_turn.topic_id == "T4"
+    assert forced_step.question_turn.question == forced_q
+
+
+def test_forced_stage_change_whitespace_stage_seed_falls_back_to_forced_question() -> None:
+    """B4: seed giai đoạn toàn khoảng trắng khi chuyển giai đoạn rơi xuống ForcedQuestion."""
+    base = _make_plan()
+    goals = [
+        StageGoal(
+            stage=goal.stage,
+            objective=goal.objective,
+            seed_question=" " * 12 if goal.stage == "scenario" else goal.seed_question,
+        )
+        for goal in base.stage_plan.goals
+    ]
+    plan = base.model_copy(
+        update={"stage_plan": base.stage_plan.model_copy(update={"goals": goals})}
+    )
+    limits = _make_limits()
+    _, _, step_t3, t = _advance_to_technical_t3(plan, limits, cover_r1=True)
+    assert step_t3.question_turn is not None
+
+    forced_q = "Khi mô hình suy giảm chất lượng trên production, bạn xử lý từng bước thế nào?"
+    fake = FakeLLM(
+        structured_responses={
+            InterviewerDecision: [_decision(action="end_stage", jd_ids=["R2"], question="")],
+            ForcedQuestion: [ForcedQuestion(question=forced_q)],
+        }
+    )
+    interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
+    step_scen = asyncio.run(
+        interviewer.respond(
+            step_t3.state,
+            plan,
+            turn_id=step_t3.question_turn.turn_id,
+            answer="Em đánh giá Recall@K và faithfulness cho pipeline RAG.",
+            now=t + timedelta(seconds=20),
+        )
+    )
+
+    assert step_scen.llm_calls == 2
+    assert len(fake.calls) == 2
+    assert fake.calls[1].output_type is ForcedQuestion
+    assert step_scen.forced is True
+    assert step_scen.question_turn is not None
+    assert step_scen.question_turn.stage == "scenario"
+    assert step_scen.question_turn.topic_id == "T5"
+    assert step_scen.question_turn.question == forced_q

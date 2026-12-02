@@ -78,6 +78,8 @@ _MIN_HINT_CHARS: Final = 5
 _MAX_HINT_CHARS: Final = 200
 _MAX_NAME_CHARS: Final = 120
 _MIN_SEED_CHARS: Final = 10
+# Kho câu hỏi hiện viết bằng tiếng Việt (concept không có trường ngôn ngữ).
+_BANK_LANGUAGE: Final[Language] = "vi"
 _MAX_REPORTED_VIOLATIONS: Final = 10
 
 
@@ -148,8 +150,12 @@ async def retrieve_candidates(
     return {need.id: list(found.get(need.id, [])) for need in needs}
 
 
-def is_reusable(hit: RetrievalHit, *, min_cosine: float) -> bool:
-    """Hit dùng lại được: câu khái niệm đã duyệt, có truth và đủ gần truy vấn."""
+def is_reusable(hit: RetrievalHit, *, min_cosine: float, need_topic: str | None = None) -> bool:
+    """Hit dùng lại được: câu khái niệm đã duyệt, có truth, đủ gần truy vấn.
+
+    `need_topic` khác `Other` thì hit còn phải cùng topic với nhu cầu (nhu cầu `Other`/None giữ
+    hành vi cũ), khớp quy tắc kiểm ở `_pick_reuse`.
+    """
     concept = hit.chunk.concept
     return (
         hit.chunk.kind == "concept_question"
@@ -157,6 +163,7 @@ def is_reusable(hit: RetrievalHit, *, min_cosine: float) -> bool:
         and concept.review_status == REVIEWED_STATUS
         and concept.core_technical_truth is not None
         and hit.cosine >= min_cosine
+        and _topic_matches(need_topic, hit.chunk.topic)
     )
 
 
@@ -168,7 +175,9 @@ def _candidate_id(hit: RetrievalHit) -> str:
     return hit.chunk.chunk_id
 
 
-def to_candidate_view(hit: RetrievalHit, *, min_cosine: float) -> CandidateView:
+def to_candidate_view(
+    hit: RetrievalHit, *, min_cosine: float, need_topic: str | None = None
+) -> CandidateView:
     """Góc nhìn công khai của hit; tuyệt đối không chép keys/traps/truth/body/bm25/embed text."""
     chunk = hit.chunk
     if chunk.kind == "note_section":
@@ -183,7 +192,7 @@ def to_candidate_view(hit: RetrievalHit, *, min_cosine: float) -> CandidateView:
         difficulty_tier=chunk.difficulty_tier,
         review_status=chunk.review_status,
         cosine=hit.cosine,
-        reusable=is_reusable(hit, min_cosine=min_cosine),
+        reusable=is_reusable(hit, min_cosine=min_cosine, need_topic=need_topic),
     )
 
 
@@ -418,16 +427,48 @@ def _topic_hits(
     return sorted(best.values(), key=lambda hit: (-hit.rrf_score, -hit.cosine, hit.chunk.chunk_id))
 
 
+def _topic_matches(need_topic: str | None, hit_topic: str | None) -> bool:
+    """Hit hợp topic của nhu cầu: nhu cầu `Other`/None nhận mọi topic, ngược lại phải trùng."""
+    return need_topic is None or need_topic == "Other" or need_topic == hit_topic
+
+
+def _eligible_chunk_ids(
+    need_ids: Sequence[str],
+    needs_by_id: Mapping[str, Need],
+    hits: Mapping[str, list[RetrievalHit]],
+) -> frozenset[str]:
+    """`chunk_id` dùng lại được: kiểm từng cặp (nhu cầu, hit) chứ không gộp topic cả nhóm.
+
+    Hit phải nằm trong danh sách hit của chính nhu cầu đó và hợp topic của nhu cầu đó.
+    """
+    eligible: set[str] = set()
+    for need_id in need_ids:
+        need = needs_by_id.get(need_id)
+        need_topic = need.topic if need is not None else None
+        eligible.update(
+            hit.chunk.chunk_id
+            for hit in hits.get(need_id, [])
+            if _topic_matches(need_topic, hit.chunk.topic)
+        )
+    return frozenset(eligible)
+
+
 def _pick_reuse(
     draft: TopicDraft,
     candidates: Sequence[RetrievalHit],
     used_concepts: set[str],
     min_cosine: float,
+    eligible_chunk_ids: frozenset[str],
 ) -> RetrievalHit | None:
-    """Câu dùng lại hợp lệ: thuộc ứng viên của nhu cầu đã phủ, `reusable`, chưa dùng nơi khác."""
+    """Câu dùng lại hợp lệ: thuộc `eligible_chunk_ids`, `reusable`, chưa dùng nơi khác.
+
+    Hit khác topic lọt vào nhờ cộng điểm mềm của retriever chỉ là ngữ cảnh, không làm seed hay
+    rubric (xem `_eligible_chunk_ids`).
+    """
     for hit in candidates:
         if (
             _candidate_id(hit) == draft.reuse_question_id
+            and hit.chunk.chunk_id in eligible_chunk_ids
             and is_reusable(hit, min_cosine=min_cosine)
             and _candidate_id(hit) not in used_concepts
         ):
@@ -441,9 +482,19 @@ def _clean_hints(hints: Sequence[str]) -> list[str]:
     return [hint for hint in cleaned if _MIN_HINT_CHARS <= len(hint) <= _MAX_HINT_CHARS]
 
 
-def _seed_question(draft: TopicDraft, reuse_hit: RetrievalHit | None) -> str | None:
-    """Câu hỏi kho (đã duyệt) làm seed khi dùng lại; ngược lại seed do LLM viết."""
-    if reuse_hit is not None and reuse_hit.chunk.concept is not None:
+def _seed_question(
+    draft: TopicDraft, reuse_hit: RetrievalHit | None, technical_language: Language
+) -> str | None:
+    """Câu hỏi kho (đã duyệt) làm seed khi dùng lại và đúng ngôn ngữ phiên; ngược lại seed LLM.
+
+    Kho viết bằng tiếng Việt (concept không có trường ngôn ngữ nên coi là `vi`). Khác ngôn ngữ
+    kỹ thuật của phiên thì chỉ đổi câu hiển thị sang seed LLM, rubric của câu kho vẫn dùng.
+    """
+    if (
+        reuse_hit is not None
+        and reuse_hit.chunk.concept is not None
+        and technical_language == _BANK_LANGUAGE
+    ):
         question = reuse_hit.chunk.concept.question
         if len(question) >= _MIN_SEED_CHARS:
             return question
@@ -455,9 +506,11 @@ def _to_planned_topics(
     needs: Sequence[Need],
     hits: Mapping[str, list[RetrievalHit]],
     settings: Settings,
+    technical_language: Language,
 ) -> tuple[list[PlannedTopic], int]:
     """Dựng `PlannedTopic` (gán `T1..Tn`); trả kèm số câu dùng lại bị từ chối."""
     source_by_id = {need.id: need.source for need in needs}
+    needs_by_id = {need.id: need for need in needs}
     used_concepts: set[str] = set()
     rejected = 0
     planned: list[PlannedTopic] = []
@@ -467,7 +520,11 @@ def _to_planned_topics(
         reuse_hit = None
         if draft.reuse_question_id is not None:
             reuse_hit = _pick_reuse(
-                draft, candidates, used_concepts, settings.planner_reuse_min_cosine
+                draft,
+                candidates,
+                used_concepts,
+                settings.planner_reuse_min_cosine,
+                _eligible_chunk_ids(need_ids, needs_by_id, hits),
             )
             if reuse_hit is None:
                 rejected += 1
@@ -484,7 +541,7 @@ def _to_planned_topics(
             stage=draft.stage,
             difficulty_tier=draft.difficulty_tier,
             jd_requirement_ids=[nid for nid in need_ids if source_by_id.get(nid) == "jd"],
-            seed_question=_seed_question(draft, reuse_hit),
+            seed_question=_seed_question(draft, reuse_hit, technical_language),
             probe_hints=_clean_hints(draft.probe_hints),
         )
         planned.append(PlannedTopic(public, need_ids, reuse_hit, tuple(examples)))
@@ -504,7 +561,10 @@ async def _plan_topics(
     """Lập `StagePlan` và danh sách chủ đề (gồm vá độ phủ JD)."""
     min_cosine = settings.planner_reuse_min_cosine
     views_by_need = {
-        need.id: [to_candidate_view(hit, min_cosine=min_cosine) for hit in hits.get(need.id, [])]
+        need.id: [
+            to_candidate_view(hit, min_cosine=min_cosine, need_topic=need.topic)
+            for hit in hits.get(need.id, [])
+        ]
         for need in needs.needs
     }
     draft = await _request_planning_draft(
@@ -520,7 +580,9 @@ async def _plan_topics(
         technical_language=candidate.technical_language,
         tally=tally,
     )
-    topics, rejected = _to_planned_topics(drafts, needs.needs, hits, settings)
+    topics, rejected = _to_planned_topics(
+        drafts, needs.needs, hits, settings, candidate.technical_language
+    )
     return _TopicPlanning(
         stage_plan=_build_stage_plan(candidate, draft),
         topics=topics,

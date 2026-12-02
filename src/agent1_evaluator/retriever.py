@@ -1,4 +1,4 @@
-"""Tra kho RAG kết hợp dense (cosine) và BM25, gộp bằng RRF.
+"""Tra kho RAG kết hợp dense (cosine) và BM25, gộp bằng RRF, cộng điểm mềm cho mẩu đúng topic.
 
 Thuộc vùng Agent 1: `RetrievalHit.chunk` chứa nguyên `BankChunk`, gồm cả `ConceptQuestion`
 với keys, traps, truth. Chỉ `src/agent1_evaluator/` và `src/worker/` được import module này;
@@ -58,13 +58,13 @@ class _LuceneBM25(BM25Okapi):
 
 
 class RetrievalRequest(BaseModel):
-    """Một nhu cầu cần tra kho: 1..n truy vấn ngắn cùng chung bộ lọc topic."""
+    """Một nhu cầu cần tra kho: 1..n truy vấn ngắn cùng chung topic ưu tiên."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     request_id: str = Field(min_length=1)  # ví dụ "R1", "P2", "S3"
     queries: list[str] = Field(min_length=1)
-    topic: PlanTopic | None = None  # None hoặc "Other" = toàn kho
+    topic: PlanTopic | None = None  # None hoặc "Other" = không ưu tiên topic nào
 
 
 class RetrievalHit(BaseModel):
@@ -125,7 +125,12 @@ def _rank_desc(values: NDArray[np.float32 | np.float64], positions: NDArray[np.i
 
 
 class BankRetriever:
-    """Tra kho hybrid; nạp index một lần, dựng BM25 một lần trên toàn kho."""
+    """Tra kho hybrid; nạp index một lần, dựng BM25 một lần trên toàn kho.
+
+    Hai nhánh dense và BM25 luôn xếp hạng trên toàn kho. Khi nhu cầu có topic, mẩu đúng topic được
+    cộng `topic_boost_weight / (rrf_k + 1)` vào RRF (một lần cho mỗi truy vấn); mẩu khác topic và
+    mẩu không có topic vẫn xuất hiện nên topic thưa hoặc rỗng tự lấp bằng kết quả toàn kho.
+    """
 
     def __init__(
         self,
@@ -136,7 +141,10 @@ class BankRetriever:
         rrf_k: int = 60,
         candidate_pool: int = 50,
         embed_batch_size: int = 32,
+        topic_boost_weight: float = 1.0,
     ) -> None:
+        if not math.isfinite(topic_boost_weight) or topic_boost_weight < 0:
+            raise ValueError("topic_boost_weight phải là số hữu hạn, không âm.")
         for name, value in (
             ("top_k", top_k),
             ("rrf_k", rrf_k),
@@ -159,12 +167,13 @@ class BankRetriever:
         self._rrf_k = rrf_k
         self._candidate_pool = candidate_pool
         self._embed_batch_size = embed_batch_size
+        self._topic_boost = topic_boost_weight / (rrf_k + 1)
 
         chunks = index.chunks if index is not None else []
         self._topics: list[str | None] = [chunk.topic for chunk in chunks]
         self._bm25: BM25Okapi | None = None
         if index is not None and chunks and any(index.bm25_tokens):
-            # IDF tính trên cả kho một lần; lọc topic chỉ áp lên điểm sau đó.
+            # IDF tính trên cả kho một lần; topic chỉ ảnh hưởng điểm RRF sau đó.
             self._bm25 = _LuceneBM25(index.bm25_tokens)
 
     @property
@@ -260,12 +269,13 @@ class BankRetriever:
             parts.append(part)
         return np.concatenate(parts, axis=0)
 
-    def _topic_positions(self, topic: PlanTopic | None) -> NDArray[np.intp]:
-        """Vị trí các mẩu thỏa bộ lọc topic (None hoặc "Other" = toàn kho)."""
-        if topic is None or topic == "Other":
-            return np.arange(self.num_chunks, dtype=np.intp)
-        matched = [pos for pos, chunk_topic in enumerate(self._topics) if chunk_topic == topic]
-        return np.asarray(matched, dtype=np.intp)
+    def _boosted_positions(self, topic: PlanTopic | None) -> frozenset[int]:
+        """Vị trí các mẩu đúng topic được cộng điểm (rỗng khi không có topic hoặc không boost)."""
+        if topic is None or topic == "Other" or self._topic_boost == 0:
+            return frozenset()
+        return frozenset(
+            pos for pos, chunk_topic in enumerate(self._topics) if chunk_topic == topic
+        )
 
     def _search_request(
         self,
@@ -274,12 +284,11 @@ class BankRetriever:
         vectors: NDArray[np.float32],
         limit: int,
     ) -> list[RetrievalHit]:
-        positions = self._topic_positions(request.topic)
-        if positions.size == 0:
-            return []
+        positions = np.arange(self.num_chunks, dtype=np.intp)
+        boosted = self._boosted_positions(request.topic)
         merged: dict[int, _Candidate] = {}
         for (query_index, text), vector in zip(items, vectors, strict=True):
-            for candidate in self._search_one(text, vector, positions, query_index):
+            for candidate in self._search_one(text, vector, positions, query_index, boosted):
                 self._merge(merged, candidate)
         ordered = sorted(merged.values(), key=_sort_key)[:limit]
         assert self._index is not None  # kho rỗng đã được loại ở search_many
@@ -317,8 +326,12 @@ class BankRetriever:
         vector: NDArray[np.float32],
         positions: NDArray[np.intp],
         query_index: int,
+        boosted: frozenset[int],
     ) -> list[_Candidate]:
-        """Chạy hai nhánh cho một truy vấn và trả ứng viên có RRF (chưa cắt top_k)."""
+        """Chạy hai nhánh cho một truy vấn và trả ứng viên có RRF (chưa cắt top_k).
+
+        Mẩu thuộc `boosted` được cộng `self._topic_boost` vào RRF đúng một lần.
+        """
         assert self._index is not None
         zero_vector = not bool(np.linalg.norm(vector) > 0)
         if zero_vector:
@@ -347,6 +360,8 @@ class BankRetriever:
             rrf = sum(
                 1.0 / (self._rrf_k + rank) for rank in (dense_rank, bm25_rank) if rank is not None
             )
+            if pos in boosted:
+                rrf += self._topic_boost
             candidates.append(
                 _Candidate(
                     position=pos,
@@ -394,6 +409,7 @@ def load_retriever(
         "rrf_k": settings.rag_rrf_k,
         "candidate_pool": settings.rag_candidate_pool,
         "embed_batch_size": settings.embedding_batch_size,
+        "topic_boost_weight": settings.rag_topic_boost_weight,
     }
     if not _has_index(settings):
         logger.info("Chưa có index RAG, tra kho trả rỗng.")
