@@ -98,7 +98,7 @@ Khi bản local chạy ổn mới deploy lên cloud. Cloud chưa chốt (AWS ho�
 | Gọi LLM/STT | SDK của provider *(chưa chốt)* hoặc `httpx`; thử lại bằng `tenacity`; chạy song song bằng `asyncio.gather` + `asyncio.Semaphore` |
 | Đọc CV | `pymupdf` (mở từ bytes trong bộ nhớ) |
 | Ẩn PII | `re`, `presidio-analyzer`, `presidio-anonymizer` (kèm model spaCy tiếng Anh cỡ nhỏ/vừa), `underthesea` |
-| RAG | `numpy`, `fastembed` (embedding local, ONNX), `rank_bm25`; tokenizer tự viết `vi_syllable_bigram_v1` (âm tiết + bigram, `src/knowledge/tokenizer.py`); RRF tự viết |
+| RAG | `numpy`, `fastembed` (embedding local, ONNX), `rank_bm25`; tokenizer tự viết `vi_syllable_bigram_v2` (âm tiết + bigram, `src/knowledge/tokenizer.py`); RRF tự viết. Đổi tokenizer thì phải chạy lại `scripts.ingest_notes` để dựng lại index (và build lại image nếu index đóng gói trong image) |
 | So khớp gần đúng | `rapidfuzz` (kiểm bằng chứng của nhu cầu, kiểm trích dẫn khi chấm, kiểm gợi ý lộ đáp án) |
 | Log | `logging` + `python-json-logger` (log JSON ra stdout; `docker compose logs` khi chạy local, dịch vụ log của cloud tự đọc stdout khi deploy) |
 | Phiên | thư viện chuẩn: `uuid`, `secrets`, `hashlib`, `hmac.compare_digest` |
@@ -471,7 +471,7 @@ Các giới hạn nằm trong `src/core/config.py` để chỉnh được. Chún
 
 1. Đọc `interview.sessions`; nếu `status` khác `planning` thì đánh dấu job xong và kết thúc ngay (việc đã chạy rồi, tránh làm lại).
 2. **Tách nhu cầu và viết truy vấn** (`agent1_evaluator/needs.py`, một lời gọi LLM, schema `NeedsExtraction`): mỗi nhu cầu đúng một ý, kèm câu trích làm bằng chứng, topic (6 nhóm + `Other`), mức độ, mức ưu tiên, và 2–3 truy vấn ngắn song ngữ. Nhu cầu nguồn JD chính là `jd_requirements` có `id`. Không có Skills thì suy ra từ Pitch và JD. Code loại nhu cầu có câu trích không nằm trong đầu vào và gộp nhu cầu trùng; từ điển thuật ngữ bổ sung những gì LLM bỏ sót.
-3. **Tra kho RAG** (code, không phải LLM) cho từng truy vấn: hybrid BM25 + dense, gộp bằng RRF, lọc theo metadata (bỏ lọc topic nếu là `Other`), lấy top-k và gom theo từng nhu cầu.
+3. **Tra kho RAG** (code, không phải LLM) cho từng truy vấn: hybrid BM25 + dense, gộp bằng RRF, cộng điểm RRF mềm cho mẩu đúng topic của nhu cầu (`RAG_TOPIC_BOOST_WEIGHT`; nhu cầu `Other` thì không cộng, topic thưa thì kết quả toàn kho tự lấp chỗ trống), lấy top-k và gom theo từng nhu cầu.
 4. **Lập danh sách chủ đề và chọn nguồn câu hỏi:** mỗi chủ đề gắn một giai đoạn, các `jd_requirement_id` nó phủ, câu seed (giai đoạn 1, 3, 6) và `probe_hints`. LLM nhận top-k của từng nhu cầu, quyết định **dùng lại** câu `reviewed` hay **sinh mới** (điểm RRF không phải độ liên quan tuyệt đối nên không đặt ngưỡng trên nó; dùng LLM xác nhận kèm ngưỡng cosine tối thiểu).
 5. Sinh rubric từng chủ đề: mỗi chủ đề một lời gọi LLM (vai model mạnh), chạy song song bằng `asyncio`. Có câu `reviewed` khớp trong kho thì dùng lại; không có thì sinh mới, lấy câu gần nhất trong kho làm ví dụ mẫu, và đánh dấu `generated`.
 6. Code hậu kiểm:
@@ -841,6 +841,8 @@ docker compose down               # dừng, giữ dữ liệu; thêm -v để x�
 ```
 
 Kho câu hỏi còn rỗng thì hệ thống vẫn chạy: mọi rubric đều là `generated` (7.1). Mở `http://localhost:8080` để dùng.
+
+**Sau khi đổi tokenizer** (`TOKENIZER_ID` trong `src/knowledge/tokenizer.py`, hiện là `vi_syllable_bigram_v2`): index cũ bị từ chối với `IndexMismatchError` (khi `rag_index_strict` bật) cho tới khi dựng lại bằng `uv run python -m scripts.ingest_notes`, rồi `docker compose up --build` để worker nạp index mới.
 
 **Kiểm tra cô lập rubric sau khi dựng:**
 - Kết nối `sealed` bằng role `api_app` phải bị từ chối (`permission denied for database "sealed"`), ví dụ `docker compose exec postgres psql -U api_app -d sealed` rồi nhập mật khẩu của `api_app`.

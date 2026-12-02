@@ -3,6 +3,7 @@
 Mỗi lượt `respond` gọi LLM một lần để đánh giá sơ bộ và đề xuất câu hỏi, rồi `src/interview_flow.py`
 quyết định thật (hỏi vặn, câu chính, chuyển giai đoạn hoặc kết thúc). Khi luật ép khác đề xuất,
 câu hỏi lấy từ câu seed dùng được, nếu không có thì gọi LLM lần hai để viết câu cho đúng quyết định.
+Khi sang chủ đề chính mới, câu seed của chủ đề (nếu dùng được) thay câu LLM đề xuất.
 
 Hàm của module này không sửa state đầu vào. Lỗi ở bất kỳ bước nào thì raise và người gọi giữ state
 cũ (lượt vẫn đang chờ). Không có câu hỏi dự phòng cứng.
@@ -318,6 +319,15 @@ class Interviewer:
         if isinstance(flow, ProbeDecision):
             return _Chosen(decision.question, None, forced=False)
         if isinstance(flow, NextMainDecision) and decision.action == "next_main":
+            # Sang chủ đề mới: ưu tiên nguyên văn seed của chủ đề, câu LLM chỉ để dự phòng.
+            seed = next_topic.seed_question if next_topic else None
+            if (
+                next_topic is not None
+                and seed is not None
+                and seed.strip()
+                and _seed_is_usable(flow.stage, recorded.technical_language)
+            ):
+                return _Chosen(seed, next_topic.topic_id, forced=True)
             return _Chosen(decision.question, next_topic.topic_id if next_topic else None, False)
         # Bị ép: tìm câu seed dùng được, không có thì nhờ LLM viết câu theo quyết định đã ép.
         if isinstance(flow, StageChangeDecision):
@@ -328,7 +338,7 @@ class Interviewer:
         topic_id = topic.topic_id if topic else None
         if _seed_is_usable(stage, recorded.technical_language):
             for seed in (flow.seed_question, topic.seed_question if topic else None):
-                if seed:
+                if seed and seed.strip():
                     return _Chosen(seed, topic_id, forced=True)
         spec = ForcedQuestionSpec(
             stage=stage,

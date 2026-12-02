@@ -1,11 +1,12 @@
 """Unit tests cho prompt Pha 3, schema đầu ra LLM, gán chủ đề và judge song song."""
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
 import pytest
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from src.adapters.fake_llm import FakeLLM
 from src.agent1_evaluator.evaluation_schemas import (
@@ -1497,3 +1498,78 @@ def test_verify_quote_accepts_informal_ko_normalized_at_quote_boundary() -> None
         )
         is False
     )
+
+
+def test_judge_output_places_trap_verdicts_before_key_verdicts() -> None:
+    """T2: JudgeOutput khai báo và serialize trap_verdicts trước key_verdicts."""
+    assert list(JudgeOutput.model_fields)[:2] == ["trap_verdicts", "key_verdicts"]
+    assert list(JudgeOutput.model_json_schema()["properties"])[:2] == [
+        "trap_verdicts",
+        "key_verdicts",
+    ]
+    dumped = _clean_judge_output(_make_fix_rubric().rubric_for("T2")).model_dump_json()
+    assert dumped.index('"trap_verdicts"') < dumped.index('"key_verdicts"')
+
+
+def test_judge_output_validates_reversed_json_key_order() -> None:
+    """T2: JSON xếp key_verdicts trước trap_verdicts vẫn parse và ra cùng TopicJudgement."""
+    traps = [
+        TrapVerdict(
+            trap_id="M1",
+            turn_id="t3",
+            evidence_quote="LoRA làm mô hình suy luận nhanh hơn",
+            triggered=True,
+        ).model_dump(),
+        TrapVerdict(trap_id="M2", turn_id=None, evidence_quote=None, triggered=False).model_dump(),
+    ]
+    keys = [
+        KeyVerdict(
+            key_id="K1", turn_id="t3", evidence_quote="dùng LoRA rank 8", matched=True
+        ).model_dump(),
+        KeyVerdict(key_id="K2", turn_id=None, evidence_quote=None, matched=False).model_dump(),
+        KeyVerdict(key_id="K3", turn_id=None, evidence_quote=None, matched=False).model_dump(),
+    ]
+    stt_errors = ["lo ra -> LoRA"]
+
+    forward_json = json.dumps(
+        {"trap_verdicts": traps, "key_verdicts": keys, "suspected_stt_errors": stt_errors},
+        ensure_ascii=False,
+    )
+    reversed_json = json.dumps(
+        {"key_verdicts": keys, "trap_verdicts": traps, "suspected_stt_errors": stt_errors},
+        ensure_ascii=False,
+    )
+
+    parsed_forward = JudgeOutput.model_validate_json(forward_json)
+    parsed_reversed = JudgeOutput.model_validate_json(reversed_json)
+    assert parsed_reversed.to_topic_judgement("T2") == parsed_forward.to_topic_judgement("T2")
+
+
+def test_judge_output_rejects_duplicate_trap_or_key_ids() -> None:
+    """T2: kiểm trùng trap_id và key_id trong JudgeOutput vẫn ném ValidationError."""
+    with pytest.raises(ValidationError):
+        JudgeOutput(
+            trap_verdicts=[
+                TrapVerdict(trap_id="M1", turn_id=None, evidence_quote=None, triggered=False),
+                TrapVerdict(trap_id="M1", turn_id=None, evidence_quote=None, triggered=False),
+            ],
+            key_verdicts=[
+                KeyVerdict(key_id="K1", turn_id=None, evidence_quote=None, matched=False)
+            ],
+        )
+
+    with pytest.raises(ValidationError):
+        JudgeOutput(
+            trap_verdicts=[
+                TrapVerdict(trap_id="M1", turn_id=None, evidence_quote=None, triggered=False)
+            ],
+            key_verdicts=[
+                KeyVerdict(key_id="K1", turn_id=None, evidence_quote=None, matched=False),
+                KeyVerdict(key_id="K1", turn_id=None, evidence_quote=None, matched=False),
+            ],
+        )
+
+
+def test_judge_prompt_version_is_v2() -> None:
+    """T2: PROMPT_VERSIONS['judge'] được nâng lên 'judge-v2' theo schema mới."""
+    assert PROMPT_VERSIONS["judge"] == "judge-v2"

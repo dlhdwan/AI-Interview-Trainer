@@ -55,6 +55,7 @@ from src.schemas.public import (
     ProbingTemplate,
     StageGoal,
     StagePlan,
+    Topic,
 )
 from src.schemas.sealed import (
     AcademicPlannerEvaluatorState,
@@ -116,6 +117,8 @@ def _make_candidate(**overrides: object) -> CandidateInput:
 def _make_concept_hit(
     *,
     concept_id: str = "ml_leakage_01",
+    topic: Topic = "ML_Fundamentals",
+    question: str = "Làm sao tránh rò rỉ dữ liệu khi tiền xử lý tập huấn luyện?",
     reviewed: bool = True,
     with_truth: bool = True,
     cosine: float = 0.78,
@@ -124,9 +127,9 @@ def _make_concept_hit(
     """Tạo RetrievalHit loại concept_question mang chuỗi niêm phong dễ kiểm tra rò rỉ."""
     concept = ConceptQuestion(
         id=concept_id,
-        topic="ML_Fundamentals",
+        topic=topic,
         difficulty_tier="fundamental",
-        question="Làm sao tránh rò rỉ dữ liệu khi tiền xử lý tập huấn luyện?",
+        question=question,
         core_technical_truth="TRUTH-SEALED-ALPHA giải thích bản chất rò rỉ dữ liệu."
         if with_truth
         else None,
@@ -1504,3 +1507,568 @@ def test_build_interview_plan_prompt_versions_contains_only_planning_keys() -> N
     assert set(result.meta.prompt_versions).isdisjoint(set(EVALUATION_PROMPT_KEYS))
     for key in expected_planning_keys:
         assert result.meta.prompt_versions[key] == PROMPT_VERSIONS[key]
+
+
+def test_reuse_rejects_off_topic_reviewed_question_and_keeps_llm_seed() -> None:
+    """T5b.a: reuse_question_id trỏ câu reviewed khác topic -> từ chối và giữ seed LLM."""
+    off_topic_q = "Cơ chế autograd của PyTorch xây dựng đồ thị tính toán ra sao?"
+    off_topic_hit = _make_concept_hit(
+        concept_id="dl_autograd_01",
+        topic="DL_PyTorch",
+        question=off_topic_q,
+        reviewed=True,
+        cosine=0.88,
+    )
+    llm_seed = "Bạn kiểm soát chất lượng dữ liệu huấn luyện và đánh giá pipeline thế nào?"
+    draft = _valid_planning_draft(reuse_question_id="dl_autograd_01", cover_r3=True)
+    draft.topics[2].seed_question = llm_seed
+
+    llm = FakeLLM(
+        structured_responses={
+            NeedsExtraction: [_build_extraction_for_e2e()],
+            PlanningDraft: [draft],
+            TopicRubricDraft: [_clean_rubric_draft(f"T{i}") for i in range(1, 5)],
+            ProductThinkingRubric: [_clean_product_thinking()],
+        }
+    )
+    settings = Settings(_env_file=None, planner_reuse_min_cosine=0.5)
+    result = asyncio.run(
+        build_interview_plan(
+            "sess-t5b-off",
+            _make_candidate(),
+            llm=llm,
+            retriever=_FakeBankSearcher({"R1": [off_topic_hit]}),
+            settings=settings,
+        )
+    )
+
+    assert result.meta.counts["reuse_rejected"] == 1
+    assert result.meta.counts["rubrics_reviewed"] == 0
+    assert all(item.provenance == "generated" for item in result.rubric.topic_rubrics)
+    tech_topic = next(t for t in result.plan.topics if t.stage == "technical")
+    assert tech_topic.seed_question == llm_seed
+    assert tech_topic.seed_question != off_topic_q
+
+    # Hit khác topic vẫn được giữ trong example_hits làm ngữ cảnh cho bước sinh rubric.
+    needs_res = _make_needs_result()
+    hits = {need.id: ([off_topic_hit] if need.id == "R1" else []) for need in needs_res.needs}
+    _, planned_topics, _ = asyncio.run(
+        plan_topics(
+            _make_candidate(),
+            needs_res,
+            hits,
+            FakeLLM(structured_responses={PlanningDraft: [draft]}),
+            settings=settings,
+        )
+    )
+    tech_planned = next(item for item in planned_topics if item.public.stage == "technical")
+    assert tech_planned.reuse_hit is None
+    assert any(h.chunk.chunk_id == "cq:dl_autograd_01" for h in tech_planned.example_hits)
+
+
+def test_reuse_accepts_same_topic_reviewed_question() -> None:
+    """T5b.b: câu reviewed cùng topic với nhu cầu được dùng lại làm seed và rubric reviewed."""
+    bank_q = "Vì sao cần tách riêng tập kiểm thử trước bước tiền xử lý đặc trưng?"
+    same_topic_hit = _make_concept_hit(
+        concept_id="ml_split_01",
+        topic="ML_Fundamentals",
+        question=bank_q,
+        reviewed=True,
+        cosine=0.88,
+    )
+    draft = _valid_planning_draft(reuse_question_id="ml_split_01", cover_r3=True)
+    draft.topics[2].seed_question = "Câu hỏi dự phòng do LLM tự viết cho chủ đề kỹ thuật?"
+
+    llm = FakeLLM(
+        structured_responses={
+            NeedsExtraction: [_build_extraction_for_e2e()],
+            PlanningDraft: [draft],
+            TopicRubricDraft: [_clean_rubric_draft(f"T{i}") for i in range(1, 4)],
+            ProductThinkingRubric: [_clean_product_thinking()],
+        }
+    )
+    result = asyncio.run(
+        build_interview_plan(
+            "sess-t5b-same",
+            _make_candidate(),
+            llm=llm,
+            retriever=_FakeBankSearcher({"R1": [same_topic_hit]}),
+            settings=Settings(_env_file=None, planner_reuse_min_cosine=0.5),
+        )
+    )
+
+    assert result.meta.counts["reuse_rejected"] == 0
+    assert result.meta.counts["rubrics_reviewed"] == 1
+    tech_topic = next(t for t in result.plan.topics if t.stage == "technical")
+    assert tech_topic.seed_question == bank_q
+    tech_rubric = result.rubric.rubric_for(tech_topic.topic_id)
+    assert tech_rubric.provenance == "reviewed"
+    assert tech_rubric.source_question_id == "ml_split_01"
+
+
+def test_reuse_allows_any_topic_when_need_topic_is_other() -> None:
+    """T5b.c: nhu cầu không gắn topic cụ thể ('Other') giữ hành vi dùng lại cũ."""
+    extraction = _build_extraction_for_e2e()
+    extraction = NeedsExtraction(
+        needs=[
+            need.model_copy(update={"topic": "Other"}) if need.id == "R1" else need
+            for need in extraction.needs
+        ]
+    )
+    bank_q = "Cơ chế autograd của PyTorch lưu đồ thị tính toán như thế nào?"
+    any_topic_hit = _make_concept_hit(
+        concept_id="dl_autograd_01",
+        topic="DL_PyTorch",
+        question=bank_q,
+        reviewed=True,
+        cosine=0.88,
+    )
+    draft = PlanningDraft(
+        stage_goals=_valid_stage_goals(),
+        projects=["Hệ thống phân loại đánh giá khách hàng"],
+        inferred_skills=["PyTorch", "RAG"],
+        glossary=["PyTorch", "RAG"],
+        topics=[
+            TopicDraft(
+                need_ids=["P1", "R2"],
+                name="Thiết kế pipeline dự án phân loại",
+                stage="project_deep_dive",
+                difficulty_tier="fundamental",
+                seed_question=("Bạn đã chia dữ liệu và kiểm thử pipeline trong dự án như thế nào?"),
+                probe_hints=["Đào sâu cách chia tập dữ liệu"],
+            ),
+            TopicDraft(
+                need_ids=["S1"],
+                name="Thực hành PyTorch và gỡ lỗi huấn luyện",
+                stage="skills",
+                difficulty_tier="fundamental",
+                probe_hints=["Hỏi cách theo dõi loss và kiểm tra quá khớp"],
+            ),
+            TopicDraft(
+                need_ids=["R1"],
+                name="Chủ đề kỹ thuật theo nhu cầu chung",
+                stage="technical",
+                difficulty_tier="fundamental",
+                reuse_question_id="dl_autograd_01",
+                seed_question="Câu seed do LLM viết cho nhu cầu chung không gắn topic?",
+                probe_hints=["Kiểm tra nắm vững cơ chế cốt lõi"],
+            ),
+            TopicDraft(
+                need_ids=["R2", "R3"],
+                name="Đánh giá RAG và xử lý lệch lớp",
+                stage="technical",
+                difficulty_tier="advanced",
+                seed_question="Bạn đánh giá pipeline RAG và xử lý mất cân bằng lớp ra sao?",
+                probe_hints=["Hỏi về chỉ số truy hồi và hàm loss"],
+            ),
+            TopicDraft(
+                need_ids=[],
+                name="Xử lý sự cố dữ liệu thực tế",
+                stage="scenario",
+                difficulty_tier="advanced",
+                probe_hints=["Đổi ràng buộc sang dữ liệu nhiễu và tài nguyên hạn chế"],
+            ),
+        ],
+    )
+    llm = FakeLLM(
+        structured_responses={
+            NeedsExtraction: [extraction],
+            PlanningDraft: [draft],
+            TopicRubricDraft: [_clean_rubric_draft(f"T{i}") for i in range(1, 5)],
+            ProductThinkingRubric: [_clean_product_thinking()],
+        }
+    )
+    result = asyncio.run(
+        build_interview_plan(
+            "sess-t5b-other",
+            _make_candidate(),
+            llm=llm,
+            retriever=_FakeBankSearcher({"R1": [any_topic_hit]}),
+            settings=Settings(_env_file=None, planner_reuse_min_cosine=0.5),
+        )
+    )
+
+    assert result.meta.counts["reuse_rejected"] == 0
+    assert result.meta.counts["rubrics_reviewed"] == 1
+    r1_topic = next(t for t in result.plan.topics if t.jd_requirement_ids == ["R1"])
+    assert r1_topic.seed_question == bank_q
+    r1_rubric = result.rubric.rubric_for(r1_topic.topic_id)
+    assert r1_rubric.provenance == "reviewed"
+    assert r1_rubric.source_question_id == "dl_autograd_01"
+
+
+def test_reuse_rejects_hit_from_r1_with_topic_of_r2_in_merged_topic() -> None:
+    """B1.1: chủ đề gộp R1(ML) + R2(RAG), hit của R1 mang topic RAG phải bị từ chối."""
+    rag_hit = _make_concept_hit(
+        concept_id="rag_hybrid_01",
+        topic="GenAI_RAG_Agents",
+        question="Khi nào nên dùng hybrid search trong hệ thống RAG?",
+        reviewed=True,
+        cosine=0.88,
+    )
+    llm_seed = "Bạn trình bày cách kiểm tra độ chính xác của mô hình và pipeline RAG?"
+    draft = PlanningDraft(
+        stage_goals=_valid_stage_goals(),
+        projects=["Hệ thống phân loại đánh giá khách hàng"],
+        inferred_skills=["PyTorch", "RAG"],
+        glossary=["PyTorch", "RAG"],
+        topics=[
+            TopicDraft(
+                need_ids=["P1", "R2"],
+                name="Thiết kế pipeline dự án phân loại",
+                stage="project_deep_dive",
+                difficulty_tier="fundamental",
+                seed_question="Bạn đã chia dữ liệu và kiểm thử pipeline trong dự án như thế nào?",
+                probe_hints=["Đào sâu cách chia tập dữ liệu"],
+            ),
+            TopicDraft(
+                need_ids=["S1"],
+                name="Thực hành PyTorch và gỡ lỗi huấn luyện",
+                stage="skills",
+                difficulty_tier="fundamental",
+                probe_hints=["Hỏi cách theo dõi loss và kiểm tra quá khớp"],
+            ),
+            TopicDraft(
+                need_ids=["R1", "R2"],
+                name="Kiểm soát chất lượng dữ liệu và pipeline RAG",
+                stage="technical",
+                difficulty_tier="fundamental",
+                reuse_question_id="rag_hybrid_01",
+                seed_question=llm_seed,
+                probe_hints=["Kiểm tra cách xử lý dữ liệu và đánh giá truy xuất"],
+            ),
+            TopicDraft(
+                need_ids=["R3"],
+                name="Xử lý mất cân bằng lớp trong phân loại",
+                stage="technical",
+                difficulty_tier="fundamental",
+                seed_question="Bạn xử lý dữ liệu mất cân bằng lớp bằng kỹ thuật nào?",
+                probe_hints=["Hỏi về chọn hàm mất mát và thước đo"],
+            ),
+            TopicDraft(
+                need_ids=[],
+                name="Xử lý sự cố dữ liệu thực tế",
+                stage="scenario",
+                difficulty_tier="advanced",
+                probe_hints=["Đổi ràng buộc sang dữ liệu nhiễu và tài nguyên hạn chế"],
+            ),
+        ],
+    )
+    llm = FakeLLM(
+        structured_responses={
+            NeedsExtraction: [_build_extraction_for_e2e()],
+            PlanningDraft: [draft],
+            TopicRubricDraft: [_clean_rubric_draft(f"T{i}") for i in range(1, 6)],
+            ProductThinkingRubric: [_clean_product_thinking()],
+        }
+    )
+
+    result = asyncio.run(
+        build_interview_plan(
+            "sess-b1-cross",
+            _make_candidate(),
+            llm=llm,
+            retriever=_FakeBankSearcher({"R1": [rag_hit]}),
+            settings=Settings(_env_file=None, planner_reuse_min_cosine=0.5),
+        )
+    )
+
+    assert result.meta.counts["reuse_rejected"] == 1
+    assert result.meta.counts["rubrics_reviewed"] == 0
+    assert all(item.provenance == "generated" for item in result.rubric.topic_rubrics)
+    merged_topic = next(t for t in result.plan.topics if t.jd_requirement_ids == ["R1", "R2"])
+    assert merged_topic.seed_question == llm_seed
+    assert merged_topic.seed_question != rag_hit.chunk.question
+
+
+def test_reuse_allows_hit_from_other_need_when_merged_with_typed_need() -> None:
+    """B1.2: chủ đề gộp R1(ML) + R4(Other), hit của R4 mang topic PyTorch vẫn cho dùng lại."""
+    base = _build_extraction_for_e2e()
+    extra_r4 = Need(
+        id="R4",
+        source="jd",
+        summary="Tư duy tối ưu hóa hiệu năng huấn luyện mô hình",
+        evidence="Tuyển thực tập sinh AI/ML",
+        topic="Other",
+        tier="fundamental",
+        importance="nice",
+        queries=[SearchQuery(text="training optimization", lang="en")],
+    )
+    jd_needs = [n for n in base.needs if n.source == "jd"]
+    other_needs = [n for n in base.needs if n.source != "jd"]
+    extraction = NeedsExtraction(needs=[*jd_needs, extra_r4, *other_needs])
+
+    bank_q = "Cơ chế autograd của PyTorch lưu đồ thị tính toán như thế nào?"
+    dl_hit = _make_concept_hit(
+        concept_id="dl_autograd_01",
+        topic="DL_PyTorch",
+        question=bank_q,
+        reviewed=True,
+        cosine=0.88,
+    )
+    draft = PlanningDraft(
+        stage_goals=_valid_stage_goals(),
+        projects=["Hệ thống phân loại đánh giá khách hàng"],
+        inferred_skills=["PyTorch", "RAG"],
+        glossary=["PyTorch", "RAG"],
+        topics=[
+            TopicDraft(
+                need_ids=["P1", "R2"],
+                name="Thiết kế pipeline dự án phân loại",
+                stage="project_deep_dive",
+                difficulty_tier="fundamental",
+                seed_question="Bạn đã chia dữ liệu và kiểm thử pipeline trong dự án như thế nào?",
+                probe_hints=["Đào sâu cách chia tập dữ liệu"],
+            ),
+            TopicDraft(
+                need_ids=["S1"],
+                name="Thực hành PyTorch và gỡ lỗi huấn luyện",
+                stage="skills",
+                difficulty_tier="fundamental",
+                probe_hints=["Hỏi cách theo dõi loss và kiểm tra quá khớp"],
+            ),
+            TopicDraft(
+                need_ids=["R1", "R4"],
+                name="Nền tảng xử lý dữ liệu và tối ưu huấn luyện",
+                stage="technical",
+                difficulty_tier="fundamental",
+                reuse_question_id="dl_autograd_01",
+                seed_question="Câu seed dự phòng do LLM viết cho chủ đề gộp R1 và R4?",
+                probe_hints=["Kiểm tra nắm vững cơ chế cốt lõi"],
+            ),
+            TopicDraft(
+                need_ids=["R2", "R3"],
+                name="Đánh giá RAG và xử lý mất cân bằng lớp",
+                stage="technical",
+                difficulty_tier="advanced",
+                seed_question="Bạn đánh giá pipeline RAG và xử lý mất cân bằng lớp ra sao?",
+                probe_hints=["Hỏi về chỉ số truy hồi và hàm loss"],
+            ),
+            TopicDraft(
+                need_ids=[],
+                name="Xử lý sự cố dữ liệu thực tế",
+                stage="scenario",
+                difficulty_tier="advanced",
+                probe_hints=["Đổi ràng buộc sang dữ liệu nhiễu và tài nguyên hạn chế"],
+            ),
+        ],
+    )
+    llm = FakeLLM(
+        structured_responses={
+            NeedsExtraction: [extraction],
+            PlanningDraft: [draft],
+            TopicRubricDraft: [_clean_rubric_draft(f"T{i}") for i in range(1, 5)],
+            ProductThinkingRubric: [_clean_product_thinking()],
+        }
+    )
+
+    result = asyncio.run(
+        build_interview_plan(
+            "sess-b1-other-merge",
+            _make_candidate(),
+            llm=llm,
+            retriever=_FakeBankSearcher({"R4": [dl_hit]}),
+            settings=Settings(_env_file=None, planner_reuse_min_cosine=0.5),
+        )
+    )
+
+    assert result.meta.counts["reuse_rejected"] == 0
+    assert result.meta.counts["rubrics_reviewed"] == 1
+    merged_topic = next(t for t in result.plan.topics if t.jd_requirement_ids == ["R1", "R4"])
+    assert merged_topic.seed_question == bank_q
+    merged_rubric = result.rubric.rubric_for(merged_topic.topic_id)
+    assert merged_rubric.provenance == "reviewed"
+    assert merged_rubric.source_question_id == "dl_autograd_01"
+
+
+def test_is_reusable_and_candidate_view_respect_need_topic() -> None:
+    """B2: is_reusable và to_candidate_view đặt reusable=False khi lệch topic của need."""
+    hit = _make_concept_hit(
+        concept_id="dl_autograd_01",
+        topic="DL_PyTorch",
+        reviewed=True,
+        with_truth=True,
+        cosine=0.85,
+    )
+
+    assert is_reusable(hit, min_cosine=0.5)
+    assert is_reusable(hit, min_cosine=0.5, need_topic=None)
+    assert is_reusable(hit, min_cosine=0.5, need_topic="Other")
+    assert is_reusable(hit, min_cosine=0.5, need_topic="DL_PyTorch")
+    assert not is_reusable(hit, min_cosine=0.5, need_topic="ML_Fundamentals")
+
+    assert to_candidate_view(hit, min_cosine=0.5).reusable is True
+    assert to_candidate_view(hit, min_cosine=0.5, need_topic=None).reusable is True
+    assert to_candidate_view(hit, min_cosine=0.5, need_topic="Other").reusable is True
+    assert to_candidate_view(hit, min_cosine=0.5, need_topic="DL_PyTorch").reusable is True
+
+    off_view = to_candidate_view(hit, min_cosine=0.5, need_topic="ML_Fundamentals")
+    assert off_view.reusable is False
+    off_json = off_view.model_dump_json()
+    for secret_marker in (
+        "KEY-SEALED-ALPHA",
+        "TRAP-SEALED-ALPHA",
+        "TRUTH-SEALED-ALPHA",
+        "BODY-SEALED-ALPHA",
+    ):
+        assert secret_marker not in off_json
+
+
+def test_plan_topics_prompt_marks_off_topic_hit_non_reusable_and_keeps_other_need_reusable() -> (
+    None
+):
+    """B2: prompt planning ghi reusable=false cho hit lệch topic và giữ nguyên cho need Other."""
+    base = _make_needs_result()
+    needs = [
+        need.model_copy(update={"topic": "Other"}) if need.id == "R3" else need
+        for need in base.needs
+    ]
+    needs_res = NeedsResult(
+        needs=needs,
+        jd_requirements=base.jd_requirements,
+        dropped_unsupported=base.dropped_unsupported,
+        merged_duplicates=base.merged_duplicates,
+        dropped_over_cap=base.dropped_over_cap,
+        model_id=base.model_id,
+        usage=base.usage,
+    )
+    ml_same = _make_concept_hit(
+        concept_id="ml_same_01",
+        topic="ML_Fundamentals",
+        reviewed=True,
+        cosine=0.88,
+    )
+    dl_off = _make_concept_hit(
+        concept_id="dl_off_01",
+        topic="DL_PyTorch",
+        reviewed=True,
+        cosine=0.88,
+    )
+    dl_other = _make_concept_hit(
+        concept_id="dl_other_01",
+        topic="DL_PyTorch",
+        reviewed=True,
+        cosine=0.88,
+    )
+    hits = {need.id: [] for need in needs_res.needs}
+    hits["R1"] = [ml_same, dl_off]
+    hits["R3"] = [dl_other]
+
+    llm = FakeLLM(structured_responses={PlanningDraft: [_valid_planning_draft()]})
+    asyncio.run(
+        plan_topics(
+            _make_candidate(),
+            needs_res,
+            hits,
+            llm,
+            settings=Settings(_env_file=None, planner_reuse_min_cosine=0.5),
+        )
+    )
+
+    assert len(llm.calls) == 1
+    prompt_body = "\n".join(msg.content for msg in llm.calls[0].messages)
+    lines = prompt_body.splitlines()
+    same_line = next(line for line in lines if "[ml_same_01]" in line)
+    off_line = next(line for line in lines if "[dl_off_01]" in line)
+    other_line = next(line for line in lines if "[dl_other_01]" in line)
+
+    assert "reusable=true" in same_line
+    assert "reusable=false" in off_line
+    assert "reusable=true" in other_line
+    for secret_marker in (
+        "KEY-SEALED-ALPHA",
+        "TRAP-SEALED-ALPHA",
+        "TRUTH-SEALED-ALPHA",
+        "BODY-SEALED-ALPHA",
+    ):
+        assert secret_marker not in prompt_body
+
+
+def test_reuse_english_session_uses_llm_seed_instead_of_vietnamese_bank_question() -> None:
+    """B4: phiên technical_language='en' dùng lại rubric kho tiếng Việt nhưng seed lấy câu LLM."""
+    bank_q_vi = "Vì sao cần tách riêng tập kiểm thử trước bước tiền xử lý đặc trưng?"
+    same_topic_hit = _make_concept_hit(
+        concept_id="ml_split_01",
+        topic="ML_Fundamentals",
+        question=bank_q_vi,
+        reviewed=True,
+        cosine=0.88,
+    )
+    llm_seed_en = "How do you prevent data leakage during preprocessing in a training pipeline?"
+    draft = _valid_planning_draft(reuse_question_id="ml_split_01", cover_r3=True)
+    draft.topics[2].seed_question = llm_seed_en
+
+    llm = FakeLLM(
+        structured_responses={
+            NeedsExtraction: [_build_extraction_for_e2e()],
+            PlanningDraft: [draft],
+            TopicRubricDraft: [_clean_rubric_draft(f"T{i}") for i in range(1, 4)],
+            ProductThinkingRubric: [_clean_product_thinking()],
+        }
+    )
+    result = asyncio.run(
+        build_interview_plan(
+            "sess-b4-en",
+            _make_candidate(technical_language="en"),
+            llm=llm,
+            retriever=_FakeBankSearcher({"R1": [same_topic_hit]}),
+            settings=Settings(_env_file=None, planner_reuse_min_cosine=0.5),
+        )
+    )
+
+    assert result.meta.counts["reuse_rejected"] == 0
+    assert result.meta.counts["rubrics_reviewed"] == 1
+    tech_topic = next(t for t in result.plan.topics if t.stage == "technical")
+    assert tech_topic.seed_question == llm_seed_en
+    assert tech_topic.seed_question != bank_q_vi
+    tech_rubric = result.rubric.rubric_for(tech_topic.topic_id)
+    assert tech_rubric.provenance == "reviewed"
+    assert tech_rubric.source_question_id == "ml_split_01"
+    plan_json = result.plan.model_dump_json()
+    for secret_marker in (
+        "KEY-SEALED-ALPHA",
+        "TRAP-SEALED-ALPHA",
+        "TRUTH-SEALED-ALPHA",
+        "BODY-SEALED-ALPHA",
+    ):
+        assert secret_marker not in plan_json
+
+
+def test_reuse_vietnamese_session_uses_vietnamese_bank_question_as_seed() -> None:
+    """B4: phiên technical_language='vi' dùng lại câu kho tiếng Việt thì seed lấy nguyên văn kho."""
+    bank_q_vi = "Vì sao cần tách riêng tập kiểm thử trước bước tiền xử lý đặc trưng?"
+    same_topic_hit = _make_concept_hit(
+        concept_id="ml_split_01",
+        topic="ML_Fundamentals",
+        question=bank_q_vi,
+        reviewed=True,
+        cosine=0.88,
+    )
+    draft = _valid_planning_draft(reuse_question_id="ml_split_01", cover_r3=True)
+    draft.topics[2].seed_question = "Câu hỏi dự phòng do LLM tự viết cho chủ đề kỹ thuật?"
+
+    llm = FakeLLM(
+        structured_responses={
+            NeedsExtraction: [_build_extraction_for_e2e()],
+            PlanningDraft: [draft],
+            TopicRubricDraft: [_clean_rubric_draft(f"T{i}") for i in range(1, 4)],
+            ProductThinkingRubric: [_clean_product_thinking()],
+        }
+    )
+    result = asyncio.run(
+        build_interview_plan(
+            "sess-b4-vi",
+            _make_candidate(technical_language="vi"),
+            llm=llm,
+            retriever=_FakeBankSearcher({"R1": [same_topic_hit]}),
+            settings=Settings(_env_file=None, planner_reuse_min_cosine=0.5),
+        )
+    )
+
+    assert result.meta.counts["reuse_rejected"] == 0
+    assert result.meta.counts["rubrics_reviewed"] == 1
+    tech_topic = next(t for t in result.plan.topics if t.stage == "technical")
+    assert tech_topic.seed_question == bank_q_vi
+    tech_rubric = result.rubric.rubric_for(tech_topic.topic_id)
+    assert tech_rubric.provenance == "reviewed"
+    assert tech_rubric.source_question_id == "ml_split_01"
