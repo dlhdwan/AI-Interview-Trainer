@@ -3,3 +3,4 @@
 229a45e9bd521c025938db5da652b287afbe65d4:tests/test_scripts_cli.py:generic-api-key:19
 96be74391d75b52484254a041620eed82d70dec3:data/interview_bank/concept_questions.json:generic-api-key:1303
 1ba00fffbd3e16d392c06afd7fef7130e2148657:tests/test_bank_retriever.py:generic-api-key:743
+afd79323f00e65283e185c8d3f88d696b98527ca:tests/test_providers_stt.py:generic-api-key:364
