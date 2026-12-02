@@ -1,0 +1,123 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Bảng màu "Phòng luyện yên tĩnh" (RGB triplets hỗ trợ Tailwind alpha modifiers). */
+:root {
+  --c-canvas: 247 249 248;
+  --c-surface: 255 255 255;
+  --c-surface-subtle: 239 243 241;
+  --c-ink: 19 34 38;
+  --c-ink-muted: 74 93 97;
+  --c-border: 220 227 224;
+  --c-border-strong: 194 206 201;
+
+  --c-primary: 15 92 88;
+  --c-primary-hover: 11 71 68;
+  --c-primary-soft: 234 244 243;
+  --c-primary-border: 189 218 215;
+
+  --c-danger: 200 30 30;
+  --c-danger-hover: 166 23 23;
+  --c-danger-soft: 254 242 242;
+  --c-danger-border: 245 194 194;
+
+  --c-amber-ink: 138 79 6;
+  --c-amber-soft: 254 247 230;
+  --c-amber-border: 232 206 145;
+  --c-amber-accent: 180 105 14;
+
+  --c-sage-ink: 22 101 52;
+  --c-sage-soft: 237 248 240;
+  --c-sage-border: 187 226 200;
+
+  --c-indigo-ink: 55 48 163;
+  --c-indigo-soft: 241 242 253;
+  --c-indigo-border: 199 203 239;
+}
+
+@layer base {
+  html {
+    font-family: "Source Sans 3", system-ui, -apple-system, sans-serif;
+    color: rgb(var(--c-ink));
+    background-color: rgb(var(--c-canvas));
+    -webkit-tap-highlight-color: rgb(15 92 88 / 0.14);
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: "Lexend", system-ui, -apple-system, sans-serif;
+    scroll-margin-top: 5rem;
+  }
+
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  summary {
+    touch-action: manipulation;
+  }
+}
+
+@media (pointer: fine) {
+  html {
+    overscroll-behavior: none;
+  }
+}
+
+/* Sóng âm tối giản khi đang ghi âm (chỉ dùng transform để giữ mượt compositor). */
+@keyframes rec-wave {
+  0%,
+  100% {
+    transform: scaleY(0.35);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.rec-bar-1 {
+  transform-origin: center;
+  animation: rec-wave 0.75s ease-in-out infinite;
+}
+
+.rec-bar-2 {
+  transform-origin: center;
+  animation: rec-wave 0.55s ease-in-out 0.12s infinite;
+}
+
+.rec-bar-3 {
+  transform-origin: center;
+  animation: rec-wave 0.9s ease-in-out 0.24s infinite;
+}
+
+.rec-bar-4 {
+  transform-origin: center;
+  animation: rec-wave 0.65s ease-in-out 0.08s infinite;
+}
+
+.safe-bottom-pad {
+  padding-bottom: max(1.25rem, env(safe-area-inset-bottom));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rec-bar-1,
+  .rec-bar-2,
+  .rec-bar-3,
+  .rec-bar-4 {
+    animation: none;
+    transform: scaleY(0.7);
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}

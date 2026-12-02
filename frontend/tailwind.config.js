@@ -1,0 +1,40 @@
+/** @type {import('tailwindcss').Config} */
+export default {
+  content: ["./index.html", "./src/**/*.{ts,tsx}"],
+  theme: {
+    extend: {
+      fontFamily: {
+        heading: ["Lexend", "system-ui", "sans-serif"],
+        sans: ['"Source Sans 3"', "system-ui", "sans-serif"],
+      },
+      colors: {
+        canvas: "rgb(var(--c-canvas) / <alpha-value>)",
+        surface: "rgb(var(--c-surface) / <alpha-value>)",
+        "surface-subtle": "rgb(var(--c-surface-subtle) / <alpha-value>)",
+        ink: "rgb(var(--c-ink) / <alpha-value>)",
+        "ink-muted": "rgb(var(--c-ink-muted) / <alpha-value>)",
+        border: "rgb(var(--c-border) / <alpha-value>)",
+        "border-strong": "rgb(var(--c-border-strong) / <alpha-value>)",
+        primary: "rgb(var(--c-primary) / <alpha-value>)",
+        "primary-hover": "rgb(var(--c-primary-hover) / <alpha-value>)",
+        "primary-soft": "rgb(var(--c-primary-soft) / <alpha-value>)",
+        "primary-border": "rgb(var(--c-primary-border) / <alpha-value>)",
+        danger: "rgb(var(--c-danger) / <alpha-value>)",
+        "danger-hover": "rgb(var(--c-danger-hover) / <alpha-value>)",
+        "danger-soft": "rgb(var(--c-danger-soft) / <alpha-value>)",
+        "danger-border": "rgb(var(--c-danger-border) / <alpha-value>)",
+        "amber-ink": "rgb(var(--c-amber-ink) / <alpha-value>)",
+        "amber-soft": "rgb(var(--c-amber-soft) / <alpha-value>)",
+        "amber-border": "rgb(var(--c-amber-border) / <alpha-value>)",
+        "amber-accent": "rgb(var(--c-amber-accent) / <alpha-value>)",
+        "sage-ink": "rgb(var(--c-sage-ink) / <alpha-value>)",
+        "sage-soft": "rgb(var(--c-sage-soft) / <alpha-value>)",
+        "sage-border": "rgb(var(--c-sage-border) / <alpha-value>)",
+        "indigo-ink": "rgb(var(--c-indigo-ink) / <alpha-value>)",
+        "indigo-soft": "rgb(var(--c-indigo-soft) / <alpha-value>)",
+        "indigo-border": "rgb(var(--c-indigo-border) / <alpha-value>)",
+      },
+    },
+  },
+  plugins: [],
+};

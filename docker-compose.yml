@@ -92,9 +92,8 @@ services:
       - "8000"
       - --no-access-log
       - --no-proxy-headers
-    ports:
-      # Tạm mở để gọi HTTP khi chưa có frontend; nhánh web-ui sẽ đóng lại và đi qua nginx.
-      - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
+    # Không mở cổng ra máy: chỉ `frontend` (nginx) gọi trong mạng compose. Cần gọi thẳng (curl,
+    # `npm run dev`) thì thêm `-f docker-compose.dev.yml`.
     environment:
       <<: [*llm-env, *interview-rules]
       APP_ENV: ${APP_ENV:-development}
@@ -116,8 +115,8 @@ services:
       IP_HASH_SALT: ${IP_HASH_SALT:?Thiếu IP_HASH_SALT trong .env, xem hướng dẫn tạo ở .env.example}
       BOT_CHECK_ENABLED: ${BOT_CHECK_ENABLED:-false}
       SESSIONS_PER_IP_PER_HOUR: ${SESSIONS_PER_IP_PER_HOUR:-3}
-      # 0 vì `api` đang mở thẳng ra 127.0.0.1 (X-Forwarded-For do client tự điền, không tin được).
-      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-0}
+      # 1 vì mọi request đi qua nginx của `frontend` (nginx ghi đè X-Forwarded-For bằng IP thật).
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
     depends_on:
       postgres:
         condition: service_healthy
@@ -186,6 +185,21 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=256m
+    logging: *default-logging
+
+  # nginx phục vụ bản build React, chuyển `/api/**` sang `api`, gắn header bảo mật.
+  frontend:
+    build: ./frontend
+    image: ai-interview-trainer-frontend:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${FRONTEND_HOST_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
     logging: *default-logging
 
 volumes:
