@@ -311,7 +311,7 @@ def _is_jd_covered(state: IsolatedInterviewSessionState, req_id: str) -> bool:
 
 
 def test_constants_stage_order_and_english_only_stages() -> None:
-    """STAGE_ORDER giữ đúng 6 giai đoạn và ENGLISH_ONLY_STAGES gồm 2 giai đoạn đầu."""
+    """STAGE_ORDER giữ đúng 6 giai đoạn và ENGLISH_ONLY_STAGES chỉ gồm giai đoạn đầu."""
     assert get_args(Stage) == STAGE_ORDER
     assert STAGE_ORDER == (
         "intro_project",
@@ -321,7 +321,7 @@ def test_constants_stage_order_and_english_only_stages() -> None:
         "jd_gap",
         "scenario",
     )
-    assert frozenset({"intro_project", "project_deep_dive"}) == ENGLISH_ONLY_STAGES
+    assert frozenset({"intro_project"}) == ENGLISH_ONLY_STAGES
 
 
 def test_interview_flow_error_metadata() -> None:
@@ -340,7 +340,7 @@ def test_interview_flow_error_metadata() -> None:
     [
         ("intro_project", "vi", "en"),
         ("intro_project", "en", "en"),
-        ("project_deep_dive", "vi", "en"),
+        ("project_deep_dive", "vi", "vi"),
         ("project_deep_dive", "en", "en"),
         ("skills", "vi", "vi"),
         ("skills", "en", "en"),
@@ -357,7 +357,7 @@ def test_language_for_stage(
     technical_language: Language,
     expected: Language,
 ) -> None:
-    """Giai đoạn 1-2 luôn dùng tiếng Anh; từ giai đoạn 3 trở đi theo technical_language."""
+    """Giai đoạn 1 luôn dùng tiếng Anh; từ giai đoạn 2 trở đi theo technical_language."""
     assert language_for_stage(stage, technical_language) == expected
 
 
@@ -1715,8 +1715,8 @@ def test_decide_next_zero_max_probes_never_probes() -> None:
     assert isinstance(dec, NextMainDecision)
 
 
-def test_decide_next_probe_language_en_in_project_deep_dive_even_when_vi() -> None:
-    """ProbeDecision ở project_deep_dive có language='en' dù technical_language='vi'."""
+def test_decide_next_probe_language_follows_switch_in_project_deep_dive() -> None:
+    """ProbeDecision ở project_deep_dive theo công tắc: 'vi' thì language='vi'."""
     plan = _make_plan(technical_language="vi")
     limits = _make_limits()
     state, step = _advance_to_stage(plan, "project_deep_dive", limits)
@@ -1738,7 +1738,7 @@ def test_decide_next_probe_language_en_in_project_deep_dive_even_when_vi() -> No
     dec = decide_next(state, plan, probe_assess, now=_step_clock(step), limits=limits)
     assert isinstance(dec, ProbeDecision)
     assert dec.stage == "project_deep_dive"
-    assert dec.language == "en"
+    assert dec.language == "vi"
 
 
 # --- 10. decide_next – ngân sách giai đoạn ---
@@ -1783,7 +1783,7 @@ def test_decide_next_intro_project_budget_transitions_on_next_main_but_allows_pr
     assert isinstance(change_dec, StageChangeDecision)
     assert change_dec.from_stage == "intro_project"
     assert change_dec.to_stage == "project_deep_dive"
-    assert change_dec.language == "en"
+    assert change_dec.language == "vi"
     assert change_dec.skipped_stages == []
 
 

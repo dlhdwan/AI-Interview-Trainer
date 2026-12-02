@@ -338,7 +338,7 @@ Hai luật dừng được kiểm tra trước, nên LLM không thể kéo dài 
 - Chạm khoảng 30 phút hoặc 10 câu chính thì kết thúc.
 - Trước giai đoạn 5, code tính danh sách yêu cầu JD chưa phủ. Danh sách rỗng thì bỏ qua giai đoạn 5.
 - Kết thúc sớm chỉ khi xong mọi giai đoạn, phủ đủ JD và không còn chủ đề "chưa rõ".
-- Giai đoạn 1–2 luôn tiếng Anh; từ giai đoạn 3 theo công tắc EN/VI.
+- Giai đoạn 1 (giới thiệu + trình bày dự án) luôn tiếng Anh; từ giai đoạn 2 (đào sâu dự án) theo công tắc EN/VI (chốt 2026-12-03).
 
 **Cô lập ngữ cảnh bằng code.** Hàm dựng prompt của Agent 2 chỉ nhận kiểu `PublicInterviewPlan`. Module của Agent 2 không import `TopicRubric`, `retriever`, `SealedStore` hay chuỗi kết nối database `sealed`. Một test quét import để đảm bảo điều này không bị ai sửa vô tình.
 
@@ -370,7 +370,7 @@ Giọng nói đi qua ba chặng: ghi âm và cắt khoảng lặng trên trình 
 1. **Ghi âm:** `MediaRecorder` trên trình duyệt, bấm để thu, bấm để dừng, mỗi câu trả lời giới hạn khoảng 1–2 phút. Audio chỉ nằm trong bộ nhớ của tab.
 2. **Cắt khoảng lặng (VAD) trên trình duyệt:** Silero VAD chạy bằng ONNX tìm đoạn có tiếng nói và bỏ phần im lặng. Câu trả lời gần như im lặng thì báo người dùng thu lại, không gửi đi. Server chỉ kiểm tra lại kích thước và thời lượng tối thiểu.
 3. **STT:** server đọc bytes trong RAM (`await request.body()`, không qua file tạm), gọi STT với ba tham số quan trọng:
-   - `language`: `en` cho giai đoạn 1–2, sau đó theo công tắc.
+   - `language`: `en` cho giai đoạn 1, từ giai đoạn 2 theo công tắc.
    - `prompt` (glossary): danh sách thuật ngữ lấy từ Pitch, Skills, JD, ví dụ "PyTorch, LoRA, overfitting, RAG". Whisper sẽ nghiêng về cách viết đúng của các từ này. Prompt của Whisper ngắn (khoảng 224 token), nên chỉ đưa thuật ngữ quan trọng nhất. Glossary **không** lấy từ keys của rubric.
    - Định dạng trả về có thời điểm từng đoạn, để sau này đo tốc độ nói nếu cần.
 4. **Ẩn PII và thuộc tính nhạy cảm** trên transcript trước khi lưu vào PostgreSQL, vì ứng viên có thể tự nói tên mình hoặc tên trường.

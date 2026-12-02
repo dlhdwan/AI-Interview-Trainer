@@ -485,7 +485,7 @@ def test_build_turn_prompt_context_block_language_probes_and_no_next_topic() -> 
     limits = _make_limits()
     state1, _ = _started_state(plan)
 
-    # Sang project_deep_dive (technical_language="vi", stage này vẫn bắt buộc tiếng Anh).
+    # Sang project_deep_dive (technical_language="vi", từ giai đoạn này hỏi theo công tắc).
     assess_end = PreliminaryAssessment(
         topic_status="solid", jd_requirements_answered=[], proposed_action="end_stage"
     )
@@ -512,7 +512,8 @@ def test_build_turn_prompt_context_block_language_probes_and_no_next_topic() -> 
         plan, state_proj, "I split before scaling.", limits=limits, next_topic=None
     )
     ctx_proj = msgs_proj[-1].content.split("</candidate_answer>", maxsplit=1)[1].casefold()
-    assert "tiếng anh" in ctx_proj or "english" in ctx_proj
+    assert "tiếng việt" in ctx_proj
+    assert "tiếng anh" not in ctx_proj
     assert "không còn chủ đề mới" in ctx_proj
 
     # Đi tiếp qua skills -> technical, mở T3 và thực hiện 1 lượt hỏi vặn counter_example.

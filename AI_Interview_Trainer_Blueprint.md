@@ -33,7 +33,7 @@
 3. **Skills (Tùy chọn, nhập tay hoặc lấy từ CV):** Danh sách kỹ năng ứng viên tự khai, dùng cho phần hỏi theo skills. **Nếu không cung cấp, Agent 1 tự suy ra skills từ Project Pitch và JD.**
 4. **CV File (Tùy chọn — vì CV chứa thông tin cá nhân):** Nếu ứng viên chọn tải lên, hệ thống chỉ trích **project và skills**, **bỏ toàn bộ thông tin cá nhân** (họ tên, email, số điện thoại, địa chỉ...) trước khi đưa vào LLM, và **không lưu file CV** sau khi trích xong. Không tải CV thì hệ thống vẫn chạy đầy đủ.
    > 📝 **Ghi chú cho lúc build UI (TODO):** trên màn hình nhập liệu, hiển thị lời nhắc **khuyến khích ứng viên gửi CV và JD** để buổi phỏng vấn sát và hiệu quả hơn, kèm ngay bên cạnh **thông báo quyền riêng tư** (nội dung ở mục 9). Lời nhắc chỉ khuyến khích, **không bắt buộc**.
-5. **Ngôn ngữ phần Technical (Tùy chọn, mặc định Tiếng Việt):** Một công tắc **EN / VI** cho các phần sau phần Project. *Phần 1 và 2 (giới thiệu & project) luôn bằng Tiếng Anh.*
+5. **Ngôn ngữ phần Technical (Tùy chọn, mặc định Tiếng Việt):** Một công tắc **EN / VI** cho các phần từ bước 2 (đào sâu Project) trở đi. *Chỉ phần 1 (giới thiệu bản thân & trình bày project) luôn bằng Tiếng Anh* (chốt 2026-12-03).
 6. **Phương thức trả lời:** **AI ra câu hỏi dạng Text — Ứng viên trả lời bằng Giọng nói (Voice $\rightarrow$ Speech-to-Text)**, kèm tùy chọn nhập text thay thế.
 7. **Đồng ý ghi âm và xử lý dữ liệu (Bắt buộc):** ô xác nhận trước khi bắt đầu, kèm link tới trang chính sách quyền riêng tư (nội dung ở mục 9).
 
@@ -181,7 +181,7 @@ $$\text{Topic Score} = \min\Big(10,\; \max\big(0,\; \sum(\text{Điểm Key đún
 
 ### 5.6. Voice Pipeline (STT)
 1. **Mô hình:** Whisper large-v3 (qua Groq hoặc API tương đương); có thể thử Gemini nhận audio. **Chọn bằng benchmark**, không chọn theo cảm tính (xem 8).
-2. **Gợi ý ngôn ngữ theo bước:** bước 1–2 đặt Tiếng Anh; các bước sau theo công tắc EN/VI.
+2. **Gợi ý ngôn ngữ theo bước:** bước 1 đặt Tiếng Anh; từ bước 2 theo công tắc EN/VI.
 3. **Glossary prompt:** đưa danh sách thuật ngữ (lấy từ Project Pitch, Skills và JD: PyTorch, LoRA, overfitting, RAG...) vào tham số `prompt` của STT để thiên về nhận đúng các từ này.
 4. **Bấm để thu, bấm để dừng** (không streaming liên tục); giới hạn mỗi câu trả lời ~1–2 phút.
 5. **Cắt khoảng lặng (VAD) ngay trên trình duyệt** (Silero VAD chạy bằng ONNX) trước khi gửi, để tránh Whisper tự bịa chữ và giảm tải cho server. Server chỉ kiểm tra lại thời lượng tối thiểu.

@@ -33,8 +33,9 @@ from src.schemas.public import (
 logger = logging.getLogger(__name__)
 
 STAGE_ORDER: Final[tuple[Stage, ...]] = get_args(Stage)
-# Hai giai đoạn đầu luôn hỏi bằng tiếng Anh, bất kể công tắc ngôn ngữ kỹ thuật.
-ENGLISH_ONLY_STAGES: Final[frozenset[Stage]] = frozenset({"intro_project", "project_deep_dive"})
+# Chỉ giai đoạn 1 (giới thiệu + trình bày dự án) luôn hỏi bằng tiếng Anh, bất kể công tắc ngôn ngữ
+# kỹ thuật. Từ giai đoạn 2 (đào sâu dự án) trở đi theo công tắc.
+ENGLISH_ONLY_STAGES: Final[frozenset[Stage]] = frozenset({"intro_project"})
 
 ProposedAction = Literal["probe", "next_main", "end_stage"]
 EndReason = Literal["time_limit", "main_question_limit", "enough_signal", "all_stages_done"]
@@ -204,7 +205,7 @@ def _validate_state(data: dict[str, object]) -> IsolatedInterviewSessionState:
 
 
 def language_for_stage(stage: Stage, technical_language: Language) -> Language:
-    """Giai đoạn 1-2 luôn tiếng Anh; từ giai đoạn 3 theo công tắc ngôn ngữ kỹ thuật."""
+    """Giai đoạn 1 luôn tiếng Anh; từ giai đoạn 2 theo công tắc ngôn ngữ kỹ thuật."""
     return "en" if stage in ENGLISH_ONLY_STAGES else technical_language
 
 
