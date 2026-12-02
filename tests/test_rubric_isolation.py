@@ -290,6 +290,9 @@ def test_no_file_outside_whitelist_directly_imports_sealed_schema() -> None:
         "tests/test_bank_agent1_evaluator.py",
         "tests/test_bank_agent1_report.py",
         "tests/test_bank_agent1_evaluate_session.py",
+        "tests/test_bank_run_interview.py",
+        # CLI dev chạy mô phỏng phỏng vấn bằng FakeLLM (được miễn trừ TID251 trong pyproject.toml).
+        "scripts/_fake_interview.py",
     }
     allowed_prefixes = (
         "src/agent1_evaluator/",

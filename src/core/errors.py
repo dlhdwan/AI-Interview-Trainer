@@ -34,6 +34,13 @@ class InputValidationError(AppError):
     default_http_status = 400
 
 
+class CvNoTextLayerError(InputValidationError):
+    """PDF CV không có lớp văn bản (thường là bản scan), không trích được nội dung."""
+
+    default_code = "cv_no_text_layer"
+    default_http_status = 422
+
+
 class SessionNotFoundError(AppError):
     """Không tìm thấy phiên phỏng vấn hoặc phiên đã hết hạn."""
 
