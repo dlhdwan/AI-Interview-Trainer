@@ -657,7 +657,10 @@ async def _handle_leaks(
     tally: _Tally,
 ) -> _LeakOutcome:
     """Viết lại văn bản rò (tối đa `leak_rewrite_attempts` lần), rồi bỏ hoặc raise nếu còn rò."""
-    findings = find_leaks(plan, rubric, settings=settings, embedder=embedder)
+    # Embedding đồng bộ (ONNX) nên chạy ở thread riêng để không chặn event loop của worker.
+    findings = await asyncio.to_thread(
+        find_leaks, plan, rubric, settings=settings, embedder=embedder
+    )
     leaks_found = len(findings)
     replaced: set[str] = set()
     for _ in range(settings.leak_rewrite_attempts):
@@ -675,7 +678,9 @@ async def _handle_leaks(
         }
         plan = _apply_rewrites(plan, rewrites)
         replaced |= set(rewrites)
-        findings = find_leaks(plan, rubric, settings=settings, embedder=embedder)
+        findings = await asyncio.to_thread(
+            find_leaks, plan, rubric, settings=settings, embedder=embedder
+        )
 
     remaining = _unique_locations(findings)
     if any(_is_fatal_location(location) for location in remaining):
@@ -684,7 +689,7 @@ async def _handle_leaks(
         )
     if remaining:
         plan = _drop_items(plan, set(remaining))
-    assert_no_leaks(plan, rubric, settings=settings, embedder=embedder)
+    await asyncio.to_thread(assert_no_leaks, plan, rubric, settings=settings, embedder=embedder)
     return _LeakOutcome(
         plan=plan,
         leaks_found=leaks_found,

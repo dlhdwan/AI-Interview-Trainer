@@ -1,0 +1,2 @@
+# Script chạy trong container Linux phải giữ LF, nếu không entrypoint của postgres sẽ lỗi.
+*.sh text eol=lf

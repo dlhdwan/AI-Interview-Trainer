@@ -2,10 +2,10 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
 
@@ -30,6 +30,9 @@ class Settings(BaseSettings):
         default_factory=lambda: PROJECT_ROOT / "data" / "interview_bank"
     )
     vector_db_dir: Path = Field(default_factory=lambda: PROJECT_ROOT / "data" / "vector_db")
+    # Ghi đè đường dẫn file khuôn mẫu hỏi xoáy (worker nạp lúc khởi động); để trống thì dùng
+    # `interview_bank_dir/project_probing_patterns.json`.
+    probing_patterns_file: Path | None = None
 
     # Provider LLM / STT / Embedding (chưa chốt, cấu hình qua env khi triển khai)
     llm_provider: str = "unconfigured"
@@ -49,11 +52,16 @@ class Settings(BaseSettings):
     stt_timeout_seconds: float = Field(default=30, ge=5, le=120)
     stt_max_retries: int = Field(default=2, ge=0, le=5)
     # Giới hạn audio một câu trả lời (byte và giây) và độ dài glossary gửi làm prompt Whisper.
+    # API chỉ nhận WAV PCM 16-bit mono; 5 MB đủ 150 giây ở 16 kHz (thời lượng đọc từ header).
     stt_min_audio_bytes: int = Field(default=1_024, ge=1)
-    stt_max_audio_bytes: int = Field(default=10 * 1024 * 1024, ge=10_240, le=25 * 1024 * 1024)
+    stt_max_audio_bytes: int = Field(default=5 * 1024 * 1024, ge=10_240, le=25 * 1024 * 1024)
     stt_min_duration_seconds: float = Field(default=1.0, ge=0)
     stt_max_duration_seconds: float = Field(default=150, ge=10, le=600)
     stt_prompt_max_tokens: int = Field(default=224, ge=16, le=224)
+    # Trần chi phí theo phiên: số lần gọi POST /answers (mọi lần qua xác thực đều tính, kể cả lỗi)
+    # và tổng số giây audio đã gửi cho nhà cung cấp STT. Vượt trần audio vẫn cho gõ văn bản.
+    max_answer_attempts_per_session: int = Field(default=40, ge=1, le=500)
+    stt_seconds_budget_per_session: float = Field(default=1200, ge=1, le=36_000)
 
     # Embedding chạy local bằng fastembed (ONNX); "fake" chỉ dành cho test/dev
     embedding_provider: Literal["unconfigured", "fastembed", "fake"] = "fastembed"
@@ -131,6 +139,39 @@ class Settings(BaseSettings):
     # URL chứa mật khẩu nên dùng SecretStr.
     session_database_url: SecretStr | None = None
     sealed_database_url: SecretStr | None = None
+    # URL của role chủ sở hữu, chỉ dùng cho `scripts.migrate`; không cấp cho `api`/`worker`.
+    migration_interview_database_url: SecretStr | None = None
+    migration_sealed_database_url: SecretStr | None = None
+    db_pool_min_size: int = Field(default=1, ge=1)
+    db_pool_max_size: int = Field(default=5, ge=1, le=50)
+    # Số lần tối đa một job được chạy (gồm cả lần đầu) trước khi đánh dấu thất bại.
+    worker_max_attempts: int = Field(default=3, ge=1, le=10)
+
+    # API công khai: CORS, cookie, chống lạm dụng. Danh sách origin tách bằng dấu phẩy trong env.
+    allowed_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    cookie_secure: bool = True
+    ip_hash_salt: SecretStr | None = None
+    # 0 = tin IP kết nối trực tiếp (api mở thẳng ra máy); đặt 1 khi có reverse proxy phía trước.
+    trusted_proxy_hops: int = Field(default=0, ge=0, le=3)
+    bot_check_enabled: bool = False  # dịch vụ chống bot chưa chốt: bật thì `api` không khởi động
+    sessions_per_ip_per_hour: int = Field(default=3, ge=1)
+    answer_min_interval_seconds: float = Field(default=2.0, ge=0)
+    answer_grace_seconds: int = Field(default=180, ge=0, le=900)
+    default_max_active_sessions: int = Field(default=20, ge=1)
+    waiting_room_activity_minutes: int = Field(default=15, ge=1)
+    runtime_config_cache_seconds: int = Field(default=30, ge=0)
+    request_body_max_bytes: int = Field(default=65_536, ge=1_024)
+    feedback_ttl_days: int = Field(default=90, ge=1)
+
+    # Worker (Agent 1): song song, thử lại, dọn dẹp
+    worker_concurrency: int = Field(default=2, ge=1, le=16)
+    worker_poll_seconds: float = Field(default=1.5, gt=0)
+    worker_backoff_base_seconds: int = Field(default=10, ge=1)
+    worker_job_stale_seconds: int = Field(default=600, ge=60)
+    purge_interval_seconds: int = Field(default=3600, ge=60)
+    # File worker chạm (cập nhật mtime) mỗi vài giây để healthcheck của container kiểm sống chết;
+    # để trống thì không ghi file.
+    worker_liveness_file: Path | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -139,6 +180,14 @@ class Settings(BaseSettings):
         extra="ignore",
         hide_input_in_errors=True,  # không để lộ giá trị (khóa API) trong lỗi cấu hình
     )
+
+    @field_validator("allowed_origins", mode="before")
+    @classmethod
+    def _split_allowed_origins(cls, value: object) -> object:
+        """Tách chuỗi `a,b,c` từ biến môi trường thành danh sách origin (bỏ mục rỗng)."""
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
 
     @model_validator(mode="after")
     def _validate_paths_and_bounds(self) -> "Settings":
@@ -157,6 +206,14 @@ class Settings(BaseSettings):
 
         if self.app_env == "production" and self.embedding_provider == "fake":
             raise ValueError("embedding_provider='fake' không được dùng ở môi trường production.")
+        if self.app_env == "production":
+            if not self.cookie_secure:
+                raise ValueError("cookie_secure phải bật ở môi trường production.")
+            # Compose truyền `IP_HASH_SALT=` rỗng khi người dùng chưa điền: coi như thiếu.
+            if self.ip_hash_salt is None or not self.ip_hash_salt.get_secret_value():
+                raise ValueError("ip_hash_salt là bắt buộc ở môi trường production.")
+            if not self.allowed_origins:
+                raise ValueError("allowed_origins không được rỗng ở môi trường production.")
         if self.jd_min_chars > self.jd_max_chars:
             raise ValueError("jd_min_chars không được lớn hơn jd_max_chars.")
         if self.rag_section_min_chars > self.rag_section_max_chars:
@@ -167,6 +224,8 @@ class Settings(BaseSettings):
             raise ValueError("pitch_min_chars không được lớn hơn pitch_max_chars.")
         if self.stt_min_audio_bytes > self.stt_max_audio_bytes:
             raise ValueError("stt_min_audio_bytes không được lớn hơn stt_max_audio_bytes.")
+        if self.db_pool_min_size > self.db_pool_max_size:
+            raise ValueError("db_pool_min_size không được lớn hơn db_pool_max_size.")
         if self.stt_min_duration_seconds >= self.stt_max_duration_seconds:
             raise ValueError("stt_min_duration_seconds phải nhỏ hơn stt_max_duration_seconds.")
         return self
@@ -178,7 +237,9 @@ class Settings(BaseSettings):
 
     @property
     def probing_patterns_path(self) -> Path:
-        """Đường dẫn file khuôn mẫu hỏi xoáy dự án."""
+        """Đường dẫn file khuôn mẫu hỏi xoáy dự án (mặc định nằm trong `interview_bank_dir`)."""
+        if self.probing_patterns_file is not None:
+            return _resolve_repo_path(self.probing_patterns_file)
         return self.interview_bank_dir / "project_probing_patterns.json"
 
     @property

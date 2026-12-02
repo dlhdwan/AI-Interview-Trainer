@@ -208,7 +208,8 @@ frontend/
 └── Dockerfile
 docker-compose.yml          # frontend, api, worker, postgres (mục 10)
 Dockerfile                  # ảnh dùng chung cho api và worker
-docker/postgres/init/       # script khởi tạo database, role, schema (mục 10.5)
+docker/postgres/init/       # script khởi tạo database, role và áp migration lần đầu (mục 10.5)
+migrations/                 # file SQL đánh số của hai database (interview, sealed)
 .env.example                # mẫu biến môi trường (.env không commit)
 infra/                      # Terraform, chỉ tạo khi đã chọn cloud (mục 13)
 eval/                       # leakage_test, scoring_consistency, fairness_test, stt_benchmark, load_test
@@ -243,7 +244,7 @@ Chỉ mục cần có: `sessions(status, last_activity_at)` cho truy vấn phòn
 | --- | --- | --- |
 | `rubrics` | `session_id` (khóa chính; không có khóa ngoại vì khác database), `SealedRubric` dạng `jsonb`: theo từng chủ đề có `core_technical_truth`, `common_misconceptions_traps`, `must_have_keys` (tổng điểm chuẩn hóa về 10), `provenance` (`reviewed` / `generated`); `schema_version`, `created_at` | Có |
 
-Lượt hỏi–đáp nằm ở bảng riêng để dòng phiên không phình ra. Mỗi lượt ghi trong một transaction có khóa dòng phiên (`SELECT ... FOR UPDATE`), nên hai request cùng một phiên không ghi chồng lên nhau. Việc đổi `status` và thêm job vào `jobs` nằm cùng một transaction trên database `interview`, nên không xảy ra tình huống "đã đổi trạng thái mà quên đẩy việc". Hai database là hai kết nối khác nhau, nên khi lập kế hoạch `worker` vẫn ghi rubric ở `sealed` **trước**, rồi mới ghi kế hoạch công khai ở `interview` (7.5).
+Lượt hỏi–đáp nằm ở bảng riêng để dòng phiên không phình ra. Hai request cùng một phiên không ghi chồng lên nhau nhờ **khóa lạc quan**: cột `sessions.version` tăng 1 mỗi lần ghi, và `UPDATE ... WHERE session_id = ... AND version = <đã đọc>` chỉ thành công cho một bên (bên kia nhận `concurrent_update`, 10.8). Không giữ `SELECT ... FOR UPDATE` trong lúc gọi LLM hay STT. Việc đổi `status` và thêm job vào `jobs` nằm cùng một transaction trên database `interview`, nên không xảy ra tình huống "đã đổi trạng thái mà quên đẩy việc". Hai database là hai kết nối khác nhau, nên khi lập kế hoạch `worker` vẫn ghi rubric ở `sealed` **trước**, rồi mới ghi kế hoạch công khai ở `interview` (7.5).
 
 Trình duyệt không bao giờ kết nối PostgreSQL. Chỉ `api` và `worker` kết nối, và cổng PostgreSQL local chỉ bind `127.0.0.1` (mục 10.2).
 
@@ -490,7 +491,7 @@ Các giới hạn nằm trong `src/core/config.py` để chỉnh được. Chún
 
 **`api` xử lý:**
 1. Xác thực cookie: tách `session_id` và token; `session_id` phải trùng với đường dẫn; `sha256(token)` phải khớp `token_hash` (so sánh hằng thời gian bằng `hmac.compare_digest`).
-2. Transaction (khóa dòng phiên bằng `SELECT ... FOR UPDATE`): `status` phải là `ready`. Đặt `status = interviewing`, `state.started_at = now`, giai đoạn 1.
+2. Một lần ghi có kiểm `version` (khóa lạc quan, xem 5.1 và 10.8): `status` phải là `ready`. Đặt `status = interviewing`, `state.started_at = now`, giai đoạn 1.
 3. Agent 2 (vai model nhanh) dựng câu hỏi đầu từ câu seed của giai đoạn 1 trong `PublicInterviewPlan`.
 4. Ghi một dòng `turns` với câu hỏi, đặt `current_turn_id`. Trả `{turn_id, stage: 1, question}`.
 
@@ -769,7 +770,7 @@ Người dùng sửa cờ bằng `psql` với role chủ sở hữu hoặc `work
 
 ## 10. Chạy local bằng docker compose
 
-Đây là cách chạy chính của giai đoạn hiện tại: sản phẩm hoàn chỉnh chạy trên một máy, bằng một lệnh. Các tên file, thư mục và biến môi trường dưới đây là **đề xuất**, sẽ được tạo khi viết code (`docker-compose.yml`, `Dockerfile`, `frontend/Dockerfile`, `docker/postgres/init/`).
+Đây là cách chạy chính của giai đoạn hiện tại: sản phẩm hoàn chỉnh chạy trên một máy, bằng một lệnh. `docker-compose.yml`, `Dockerfile`, `docker/postgres/init/` và `migrations/` đã có (nhánh `backend-api`); `frontend/Dockerfile` và dịch vụ `frontend` sẽ thêm ở nhánh web-ui. Những chỗ code thật khác thiết kế ban đầu được ghi ở 10.8.
 
 ### 10.1. Yêu cầu máy
 
@@ -780,8 +781,9 @@ Docker (Docker Desktop trên Windows) và khoảng 8 GiB RAM trống cho Docker 
 | Dịch vụ | Chạy gì | Cổng trên máy | Phụ thuộc | RAM đề xuất |
 | --- | --- | --- | --- | --- |
 | `frontend` | nginx phục vụ bản build React + Vite, chuyển `/api/**` sang `api`, gắn header bảo mật | `127.0.0.1:8080` | `api` | vài trăm MiB |
-| `api` | FastAPI (`uvicorn src.api.main:app`), chạy Agent 2 và `interview_flow` | Không mở ra máy theo mặc định (chỉ `frontend` gọi trong mạng compose); profile `dev` mở `127.0.0.1:8000` để xem `/docs` | `postgres` (chờ khỏe) | 2 GiB |
-| `worker` | `python -m src.worker.main`: lấy job `plan`, `score`, `purge` và chạy vòng lặp dọn hết hạn; chạy Agent 1 | Không có cổng | `postgres` (chờ khỏe) | từ 4 GiB |
+| `api` | FastAPI (`uvicorn src.api.main:app`), chạy Agent 2 và `interview_flow` | `127.0.0.1:8000` (tạm mở để gọi bằng `curl` khi chưa có frontend; nhánh web-ui sẽ đóng lại và chỉ `frontend` gọi trong mạng compose). `/docs` chỉ bật khi `APP_ENV=development` | `postgres` (chờ khỏe), `migrate` (thoát mã 0) | 2 GiB |
+| `migrate` | `python -m scripts.migrate` cho `interview` rồi `sealed` bằng role chủ sở hữu; chạy một lần rồi thoát | Không có cổng | `postgres` (chờ khỏe) | vài chục MiB |
+| `worker` | `python -m src.worker.main`: lấy job `plan`, `score`, `purge` và chạy vòng lặp dọn hết hạn; chạy Agent 1 | Không có cổng | `postgres` (chờ khỏe), `migrate` (thoát mã 0) | từ 4 GiB (giới hạn 6 GiB) |
 | `postgres` | Ảnh PostgreSQL chính thức (chốt phiên bản major khi viết compose, cùng bản với cloud) | `127.0.0.1:5432` (chỉ bind `127.0.0.1`, không bind `0.0.0.0`) | — | 512 MiB–1 GiB |
 
 Khi làm giao diện có thể thay `frontend` bằng `npm run dev` (Vite, cổng 5173, proxy `/api` sang `127.0.0.1:8000`).
@@ -803,7 +805,7 @@ Khi làm giao diện có thể thay `frontend` bằng `npm run dev` (Vite, cổn
 | `ALLOWED_ORIGINS`, `COOKIE_SECURE`, `IP_HASH_SALT`, `BOT_CHECK_ENABLED` | `api` | Local: `http://localhost:8080`, `false`, một chuỗi ngẫu nhiên, `false` |
 | `WORKER_CONCURRENCY` | `worker` | Số job chạy song song, đề xuất 2 ở local |
 
-Các biến `SESSION_DATABASE_URL`, `SEALED_DATABASE_URL`, `EMBEDDING_CACHE_DIR`, `VECTOR_DB_DIR` đã có trong `src/core/config.py`; các biến còn lại sẽ được thêm vào đó và vào `.env.example` khi viết code.
+Mọi biến trên đã có trong `src/core/config.py` và `.env.example`. Compose ghép `SESSION_DATABASE_URL` và `SEALED_DATABASE_URL` từ `API_APP_PASSWORD` / `WORKER_APP_PASSWORD` (mật khẩu chỉ dùng chữ và số vì nằm trong URL); hai dòng đó trong `.env.example` chỉ dùng khi chạy ngoài Docker. Compose chỉ chuyển vào container những biến được liệt kê trong từng mục `environment` (gồm các luật buổi phỏng vấn như `STAGE_BUDGET_*` và `MAX_MAIN_QUESTIONS`, để `api` và `worker` dùng cùng giá trị). Muốn đổi biến khác thì thêm nó vào `docker-compose.yml`. `API_HOST_PORT` và `POSTGRES_HOST_PORT` đổi cổng trên máy khi cổng mặc định đã bận.
 
 ### 10.4. Volume
 
@@ -811,10 +813,11 @@ Các biến `SESSION_DATABASE_URL`, `SEALED_DATABASE_URL`, `EMBEDDING_CACHE_DIR`
 | --- | --- | --- |
 | `pgdata` (named volume) | `postgres` | Dữ liệu PostgreSQL. `docker compose down` giữ lại; `docker compose down -v` xóa sạch |
 | `./data/vector_db` (chỉ đọc) | **Chỉ `worker`** | Index RAG (`.npy` + JSON), chứa keys/traps nên `api` không mount |
-| `./data/cache/fastembed` (đọc ghi) | `worker` | Cache model `BAAI/bge-m3` (khoảng 2,3 GB). Tải ở lần chạy đầu, giữ qua các lần chạy lại nên không phải tải lại |
-| `./docker/postgres/init` (chỉ đọc) | `postgres` (`/docker-entrypoint-initdb.d`) | Script khởi tạo database, role, schema (10.5) |
+| `./data/interview_bank/project_probing_patterns.json` (chỉ đọc) | `worker` | Khuôn mẫu hỏi xoáy dự án (dữ liệu tự tổng hợp); thiếu file thì worker chỉ cảnh báo |
+| `fastembed_cache` (named volume, đọc ghi) | `worker` | Cache model `BAAI/bge-m3` (khoảng 2,3 GB). Tải ở lần chạy đầu, giữ qua các lần chạy lại (`docker compose down -v` mới xóa) |
+| `./docker/postgres/init` (chỉ đọc) | `postgres` (`/docker-entrypoint-initdb.d`) | Script tạo role và database (10.5); schema do service `migrate` áp |
 
-`data/vector_db/` và `data/cache/` bị gitignore, nên mỗi máy tự dựng (10.6).
+`data/vector_db/` bị gitignore, nên mỗi máy tự dựng (10.6).
 
 ### 10.5. Khởi tạo database và role
 
@@ -823,17 +826,16 @@ Các biến `SESSION_DATABASE_URL`, `SEALED_DATABASE_URL`, `EMBEDDING_CACHE_DIR`
 | File | Làm gì |
 | --- | --- |
 | `01_roles_and_databases.sh` | Đọc `API_APP_PASSWORD` và `WORKER_APP_PASSWORD` từ môi trường (file `.sql` không đọc được biến môi trường nên dùng `.sh` gọi `psql`). Tạo role `api_app`, `worker_app` (chỉ `LOGIN`, không superuser, không tạo database); tạo database `interview` và `sealed`; `REVOKE CONNECT ON DATABASE interview FROM PUBLIC` và `REVOKE CONNECT ON DATABASE sealed FROM PUBLIC`; `GRANT CONNECT ON DATABASE interview TO api_app, worker_app`; `GRANT CONNECT ON DATABASE sealed TO worker_app` |
-| `02_schema_interview.sql` | Trong database `interview`: tạo các bảng ở 5.1, chỉ mục, rồi `GRANT` quyền bảng cho hai role đúng như bảng ở 8.2 (lớp 4) |
-| `03_schema_sealed.sql` | Trong database `sealed`: tạo bảng `rubrics`, chỉ `GRANT` cho `worker_app` |
+| `02_migrate.sh` | Không làm gì (chỉ còn ghi chú). Mọi migration đi qua một đường duy nhất là service `migrate` của compose (xem dưới và 10.8). Schema, chỉ mục và `GRANT` (bảng ở 8.2, lớp 4) nằm trong các file `migrations/*/NNN_*.sql`, mỗi file ghi một dòng vào bảng `schema_migrations` |
 
-Sau khi khởi tạo, thay đổi schema phải đi bằng migration (công cụ chọn sau, mục 14), chạy bằng role chủ sở hữu. Ở local, đổi script khởi tạo thì phải `docker compose down -v` (mất dữ liệu cục bộ) để script chạy lại.
+Schema do service `migrate` của compose áp mỗi lần `docker compose up`: nó chạy `python -m scripts.migrate` cho `interview` rồi `sealed` bằng role chủ sở hữu, rồi thoát (`restart: "no"`); `api` và `worker` chỉ khởi động sau khi `migrate` thoát với mã 0. Chạy lại thì `migrate` báo "đã ở phiên bản mới nhất". Thay đổi schema đi bằng file migration mới có số lớn hơn; chạy tay ngoài Docker bằng `uv run python -m scripts.migrate --database interview` (hoặc `sealed`), URL lấy từ `MIGRATION_INTERVIEW_DATABASE_URL` / `MIGRATION_SEALED_DATABASE_URL`. Công cụ chỉ áp file có số lớn hơn version cao nhất đã ghi, mỗi file một transaction. Hai URL này không bao giờ đưa cho `api` hay `worker`. Mọi file `.sh` phải giữ line ending LF (`.gitattributes` có `*.sh text eol=lf`), nếu không container `postgres` lỗi khi chạy.
 
 ### 10.6. Lệnh khởi động và dựng index
 
 ```bash
 cp .env.example .env              # điền mật khẩu, khóa API (file này không commit)
 uv run python -m scripts.ingest_notes   # dựng index RAG vào data/vector_db/ (offline, lần đầu hoặc khi kho đổi)
-docker compose up --build         # lần chạy đầu: worker tải model bge-m3 (~2,3 GB) vào data/cache/fastembed
+docker compose up --build         # lần chạy đầu: worker tải model bge-m3 (~2,3 GB) vào volume fastembed_cache
 docker compose logs -f worker     # xem log JSON của worker
 docker compose down               # dừng, giữ dữ liệu; thêm -v để xóa volume pgdata
 ```
@@ -843,11 +845,40 @@ Kho câu hỏi còn rỗng thì hệ thống vẫn chạy: mọi rubric đều l
 **Kiểm tra cô lập rubric sau khi dựng:**
 - Kết nối `sealed` bằng role `api_app` phải bị từ chối (`permission denied for database "sealed"`), ví dụ `docker compose exec postgres psql -U api_app -d sealed` rồi nhập mật khẩu của `api_app`.
 - Trong container `api`, biến `SEALED_DATABASE_URL` phải không tồn tại (`docker compose exec api printenv SEALED_DATABASE_URL` không in ra gì).
-- Hai kiểm tra này nên có trong test tích hợp (11.2).
+- Hai kiểm tra này nên có trong test tích hợp (11.2). Với PostgreSQL của compose đang chạy, `uv run pytest -m db -o addopts=""` chạy các test lưu trữ và test role (có cả kiểm `api_app` bị từ chối khi vào `sealed`). Test đọc URL từ các biến môi trường `TEST_DB_WORKER_INTERVIEW_URL`, `TEST_DB_WORKER_SEALED_URL` (role `worker_app`), `TEST_DB_API_INTERVIEW_URL`, `TEST_DB_API_SEALED_URL` (role `api_app`); thiếu biến thì test bỏ qua.
 
 ### 10.7. Giới hạn của bản local
 
 Chưa có HTTPS (cookie `Secure` tắt), chưa có chống bot, WAF hay giám sát tập trung, chỉ một bản sao mỗi dịch vụ, và chạy trên máy cá nhân nên không dành cho người dùng thật. Đó là việc của mục 13.
+
+### 10.8. Chỗ lệch so với thiết kế ban đầu
+
+Các điểm sau khác với phần mô tả ở trên (code là nguồn sự thật, tài liệu đã được sửa theo):
+
+- **Khóa lạc quan thay `SELECT ... FOR UPDATE`** (5.1, 7.6, 7.7): bảng `sessions` có cột `version`; `update`, `complete_with_report`, `add_feedback` kiểm `version` và trả `SessionConflictError(concurrent_update)` khi lệch. Không giữ transaction trong lúc gọi LLM/STT. Đổi trạng thái và thêm job vẫn nằm trong cùng một transaction.
+- **Migration bằng file SQL** (`migrations/`, `scripts.migrate`) thay cho `02_schema_interview.sql`/`03_schema_sealed.sql` (10.5).
+- **Cổng `SealedStore`** nằm trong `src/adapters/sealed_store.py` (cùng `PostgresSealedStore` và bản giả), không ở `src/ports/`, vì cổng dùng kiểu `SealedRubric` mà `src/ports/` không được import. Model response công khai của `api` nằm ở `src/api/schemas.py`, không ở `schemas/public.py`.
+- **`api` mở `127.0.0.1:8000`** tới khi có frontend (10.2); nhánh web-ui đóng lại.
+- **Hạn của rubric**: lúc lập kế hoạch rubric hết hạn sau `session_ttl + interview_time_limit + 1 giờ`, chấm xong thì đặt lại `session_ttl`. Vòng dọn mỗi giờ còn quét rubric mồ côi (không còn phiên ở `interview`). Phiên `ready` để quá khoảng 23 giờ rồi mới bắt đầu có thể không chấm được (`failed/rubric_missing`); chấp nhận ca hiếm này để giữ lời hứa xóa sau 24 giờ.
+- **Tắt access log của uvicorn** (`--no-access-log`, vì nó ghi IP); middleware tự ghi một dòng JSON mỗi request với `request_id`, route (mẫu, không phải path thô), `status`, `latency_ms`.
+- **Healthcheck của `worker`** dựa trên file: `WORKER_LIVENESS_FILE` (compose đặt `/tmp/worker_alive`) được một tác vụ nền chạm mỗi 10 giây; healthcheck kiểm file mới hơn 60 giây (vòng sự kiện kẹt thì file cũ đi). `start_period` 600 giây vì lần đầu worker tải model embedding. Worker có `mem_limit: 6g`.
+- **Container `read_only: true`** với `tmpfs /tmp`, chạy bằng user uid 10001, image không chứa `.env`, `data/`, `tests/`. Cache model embedding của `worker` nằm ở named volume `fastembed_cache` (ghi được, quyền uid 10001 lấy từ image) nên không còn phụ thuộc quyền thư mục trên máy.
+- **`TRUSTED_PROXY_HOPS` mặc định 0** (config, compose và `.env.example`): `api` đang mở thẳng ra `127.0.0.1` nên header `X-Forwarded-For` do client tự điền, không được tin khi giới hạn tần suất theo IP. Đặt 1 khi có reverse proxy phía trước (nhánh web-ui, nginx). uvicorn chạy với `--no-proxy-headers` để chính uvicorn cũng không thay IP kết nối bằng `X-Forwarded-For` (mặc định uvicorn tin header này khi kết nối đến từ 127.0.0.1, nên chạy `uv run uvicorn` trực tiếp trên máy sẽ lách được giới hạn).
+- **Log của uvicorn đi qua handler JSON**: `configure_logging` gỡ handler riêng của `uvicorn`, `uvicorn.error` để chúng dùng handler JSON của root (traceback bị lọc bỏ), và tắt hẳn `uvicorn.access` (access log ghi path kèm query). JSON lồng quá sâu gửi vào `/answers` trả 422 `json_invalid` như body JSON sai.
+- **`plan_id` gắn kế hoạch với rubric**: mỗi lần chạy job `plan` sinh một `plan_id`, ghi vào cả `PublicInterviewPlan` (chỉ là id) và `SealedRubric`. Job bị lấy lại có thể làm hai lần chạy `plan` song song; lần chạy chậm đọc lại phiên trước khi ghi rubric, và chỉ xóa rubric mang đúng `plan_id` của nó (`delete_rubric(..., only_plan_id=...)`). `handle_score` từ chối khi `plan_id` của rubric lệch phiên (`failed/rubric_mismatch`). Từ vòng sửa 2 rubric lưu theo khóa `(session_id, plan_id)` (migration `sealed/002`), xem mục "Rubric theo từng `plan_id`" bên dưới. Tồn đọng đã biết: `_RELEASE_SQL` và heartbeat của hàng đợi chưa kiểm `locked_by` (cần đổi chữ ký cổng `TaskQueue`); dữ liệu phiên vẫn an toàn nhờ CAS `version` và `plan_id`.
+- **Migration qua một đường** (vòng sửa 2): image chứa `migrations/` và `scripts/_common.py` (root sở hữu, chỉ đọc); service `migrate` chạy `scripts.migrate` bằng `postgres` (không phải `api_app`/`worker_app`); `docker/postgres/init/` chỉ tạo role và database. Thư mục migration thiếu hoặc không có `.sql` thì `scripts.migrate` báo lỗi (`migrations_directory_missing`/`migrations_empty`), không còn báo "đã mới nhất". Service `migrate` nhận `POSTGRES_PASSWORD` (superuser) nên chỉ nó và `postgres` có biến này.
+- **Audio chỉ nhận WAV PCM 16-bit mono** (vòng sửa 2): `src/intake/voice.py` đọc header RIFF/WAVE trong RAM, tính thời lượng `data_bytes / (rate * 2)` và từ chối đoạn ngoài `[STT_MIN_DURATION_SECONDS, STT_MAX_DURATION_SECONDS]` TRƯỚC khi gọi STT (`audio_unsupported_format` 415, `audio_invalid`, `audio_too_short`, `audio_too_long` 400); không tin `Content-Type`. Header khai ít hơn dữ liệu thật (quá 4 KB thừa) hoặc nhiều hơn dữ liệu thật bị coi là file hỏng. `STT_MAX_AUDIO_BYTES` mặc định 5 MB. Frontend sẽ mã hóa WAV sau VAD. Groq vẫn kiểm lại `duration` trả về. Lệnh `:audio` của `scripts/run_interview.py` vẫn nhận định dạng khác (`require_wav=False`, chỉ để chạy thử).
+- **Trần chi phí theo phiên** (vòng sửa 2): cột `answer_attempts` và `stt_seconds_used` của bảng `sessions` (migration `interview/002`). Mỗi `POST /answers` qua xác thực tăng `answer_attempts` TRƯỚC khi gọi STT/LLM (thành công hay lỗi đều tính); vượt `MAX_ANSWER_ATTEMPTS_PER_SESSION` (40) thì 429 `answer_attempts_exceeded`. Mỗi audio hợp lệ cộng thời lượng vào `stt_seconds_used`; vượt `STT_SECONDS_BUDGET_PER_SESSION` (1200) thì 429 `stt_budget_exceeded`, vẫn gõ văn bản được. Hai bộ đếm cập nhật bằng câu lệnh riêng, không đổi `version`.
+- **Rubric theo từng `plan_id`** (vòng sửa 2; thay đoạn `plan_id` ở trên về phần cửa sổ hẹp): migration `sealed/002` đổi khóa chính `rubrics` thành `(session_id, plan_id)`; `put_rubric` chỉ ghi dòng của `plan_id` mình, `get_rubric(session_id, plan_id=...)` lấy đúng dòng của kế hoạch phiên. Worker thua cuộc chỉ xóa dòng của mình; worker thắng xóa các `plan_id` khác của phiên sau khi cập nhật phiên thành công (`delete_other_plans`). Xóa phiên và purge xóa mọi dòng. Dòng cũ không có `plan_id` nhận `plan_id = ''` (chỉ khớp phiên cũng không có `plan_id`, hết hạn như cũ). Cửa sổ hẹp ở mục trên không còn: hai lần lập kế hoạch không ghi đè rubric của nhau.
+- **Worker và event loop** (vòng sửa 2): `find_leaks` (có embedder) chạy qua `asyncio.to_thread`; `FastEmbedEmbeddingClient._load_model` có khóa (không nạp đúp); worker nạp thử embedder lúc khởi động (lỗi thì thoát mã 1); `api` chạy đọc CV (PyMuPDF), ẩn PII form và ẩn PII câu trả lời ở thread riêng.
+- **Worker nạp thêm dữ liệu** (vòng sửa 2): `project_probing_patterns.json` (mount chỉ đọc; thiếu file thì cảnh báo và chạy với `None`) truyền vào `build_interview_plan`; `bank_version` (ngày dựng index và băm nguồn, lấy từ manifest của index RAG) truyền vào `evaluate_session`.
+- **Độ bền job** (vòng sửa 2): job `score` gặp `LLMOutputError` chỉ được thử lại ở tầng job đúng 1 lần (chờ một nhịp `WORKER_BACKOFF_BASE_SECONDS`); các loại job và lỗi khác giữ nguyên. Trong lúc chạy job worker gia hạn `locked_at` mỗi `WORKER_JOB_STALE_SECONDS / 3` giây (`TaskQueue.heartbeat`), nên `requeue_stale` chỉ lấy job đã mất heartbeat.
+- **Phòng chờ nguyên tử và muối IP** (vòng sửa 2): `SessionStore.create(..., max_active_sessions=, active_since=)` đếm phiên đang hoạt động và chèn phiên trong cùng transaction có `pg_advisory_xact_lock`, nên burst đồng thời không vượt trần (kiểm sớm ở route vẫn còn để đỡ tốn tài nguyên). `IP_HASH_SALT` bắt buộc trong compose (`${IP_HASH_SALT:?...}`); ngoài compose ở development, `api` sinh muối ngẫu nhiên và ghi cảnh báo `ip_hash_salt_random` một lần. Ẩn PII câu trả lời giữ nguyên tên trong `plan.stage_plan.skills` và `plan.glossary`.
+- **Docker và CI** (vòng sửa 2): `UV_COMPILE_BYTECODE=1` và cache uv khi build; các luật buổi phỏng vấn và cấu hình LLM gom bằng anchor YAML. CI có service `postgres:17.12` (xác thực `trust`, mật khẩu role ngẫu nhiên sinh lúc chạy), chạy `docker/postgres/init/01_*.sh`, `scripts.migrate` và `pytest -m db`, kèm job `docker build` không đẩy lên registry.
+- **Mọi lỗi xác thực phiên** (thiếu hoặc sai cookie, id lệch đường dẫn, phiên không tồn tại hay hết hạn) đều trả 401 `session_unauthorized` cùng một thông báo, để không lộ phiên nào đang tồn tại.
+- **Chống bot chưa có**: `BOT_CHECK_ENABLED=true` làm `api` không khởi động (14).
+- **Một image dùng chung** cho `api` và `worker` (kèm `fastembed` dù `api` không nạp); tách nhóm dependency để sau (14).
+
 
 ## 11. CI và phát hành
 

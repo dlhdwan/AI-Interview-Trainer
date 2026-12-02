@@ -6,6 +6,8 @@ tuyệt đối không đưa hit sang Agent 2 hay API. Log chỉ ghi số lượn
 text truy vấn, `chunk_id`, topic hay nội dung mẩu.
 """
 
+import hashlib
+import json
 import logging
 import math
 import time
@@ -169,6 +171,21 @@ class BankRetriever:
     def is_empty(self) -> bool:
         """True khi không có mẩu nào để tra."""
         return self.num_chunks == 0
+
+    @property
+    def bank_version(self) -> str | None:
+        """Phiên bản kho câu hỏi: ngày dựng index và 12 ký tự đầu của băm các nguồn.
+
+        Dùng ghi vào báo cáo để biết kết quả chấm dựa trên bản kho nào. `None` khi chưa có index.
+        """
+        if self._index is None:
+            return None
+        manifest = self._index.manifest
+        payload = json.dumps(
+            {"sources": manifest.source_hashes, "files": manifest.file_hashes}, sort_keys=True
+        )
+        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+        return f"rag-{manifest.created_at:%Y%m%d}-{digest}"
 
     @property
     def num_chunks(self) -> int:

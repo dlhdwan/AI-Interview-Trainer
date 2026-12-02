@@ -214,6 +214,8 @@ class SealedRubric(BaseModel):
 
     schema_version: Literal[1] = 1
     session_id: str = Field(pattern=SESSION_ID_PATTERN)
+    # Mã lần lập kế hoạch, trùng `PublicInterviewPlan.plan_id` của phiên; `None` với dữ liệu cũ.
+    plan_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     topic_rubrics: list[TopicRubric] = Field(min_length=1)
     product_thinking: ProductThinkingRubric
 
