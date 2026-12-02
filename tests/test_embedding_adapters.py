@@ -1,6 +1,9 @@
 """Unit tests cho các adapter embedding và factory trong `src.adapters`."""
 
+import threading
+import time
 from collections.abc import Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import numpy as np
@@ -281,3 +284,57 @@ def test_fastembed_real_model_cross_lingual_similarity() -> None:
     )
 
     assert _cosine(vectors[0], vectors[1]) > _cosine(vectors[0], vectors[2])
+
+
+def test_fastembed_load_model_concurrent_threads_loads_once() -> None:
+    """_load_model và embed_queries gọi đồng thời từ nhiều thread chỉ nạp model đúng 1 lần."""
+    model_name = "sentence-transformers/paraphrase-multilingual-mpnet-base-v2"
+    workers = 8
+
+    count_lock = threading.Lock()
+    load_count_1 = 0
+    recorded_1: list[list[str]] = []
+
+    def _slow_factory_1(**_kwargs: Any) -> _RecordingEmbedModelStub:
+        nonlocal load_count_1
+        time.sleep(0.05)
+        with count_lock:
+            load_count_1 += 1
+        return _RecordingEmbedModelStub(dim=client_1.dimension, recorded=recorded_1)
+
+    client_1 = FastEmbedEmbeddingClient(model_name, model_factory=_slow_factory_1)
+    barrier_1 = threading.Barrier(workers)
+
+    def _call_load() -> Any:
+        barrier_1.wait(timeout=5.0)
+        return client_1._load_model()
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        models = list(pool.map(lambda _: _call_load(), range(workers)))
+
+    assert load_count_1 == 1
+    assert len({id(model) for model in models}) == 1
+
+    load_count_2 = 0
+    recorded_2: list[list[str]] = []
+
+    def _slow_factory_2(**_kwargs: Any) -> _RecordingEmbedModelStub:
+        nonlocal load_count_2
+        time.sleep(0.05)
+        with count_lock:
+            load_count_2 += 1
+        return _RecordingEmbedModelStub(dim=client_2.dimension, recorded=recorded_2)
+
+    client_2 = FastEmbedEmbeddingClient(model_name, model_factory=_slow_factory_2)
+    barrier_2 = threading.Barrier(workers)
+
+    def _call_embed() -> np.ndarray:
+        barrier_2.wait(timeout=5.0)
+        return client_2.embed_queries(["data leakage"])
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        outputs = list(pool.map(lambda _: _call_embed(), range(workers)))
+
+    assert load_count_2 == 1
+    for vec in outputs:
+        assert vec.shape == (1, client_2.dimension)

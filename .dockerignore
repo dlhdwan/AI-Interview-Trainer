@@ -1,0 +1,17 @@
+# Ngữ cảnh build cần pyproject.toml, uv.lock, src/, migrations/ và vài file trong scripts/.
+.env
+.env.*
+!.env.example
+.venv/
+data/
+**/*.pdf
+.git/
+.claude/
+.github/
+tests/
+eval/
+docs/
+frontend/
+**/__pycache__/
+*.md
+docker/
