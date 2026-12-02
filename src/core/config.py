@@ -37,9 +37,23 @@ class Settings(BaseSettings):
     agent1_model: str = ""
     agent2_model: str = ""
     extractor_model: str = ""
+    # Gọi LLM thật: timeout mỗi lần gọi, số lần thử lại lỗi tạm thời (429/5xx/timeout) và số lần
+    # gọi lại khi đầu ra không khớp schema (mỗi lần gọi lại tốn thêm token).
+    llm_timeout_seconds: float = Field(default=60, ge=5, le=300)
+    llm_max_retries: int = Field(default=2, ge=0, le=5)
+    llm_schema_retries: int = Field(default=1, ge=0, le=3)
 
     stt_provider: str = "unconfigured"
     stt_api_key: SecretStr | None = None
+    stt_model: str = "whisper-large-v3"
+    stt_timeout_seconds: float = Field(default=30, ge=5, le=120)
+    stt_max_retries: int = Field(default=2, ge=0, le=5)
+    # Giới hạn audio một câu trả lời (byte và giây) và độ dài glossary gửi làm prompt Whisper.
+    stt_min_audio_bytes: int = Field(default=1_024, ge=1)
+    stt_max_audio_bytes: int = Field(default=10 * 1024 * 1024, ge=10_240, le=25 * 1024 * 1024)
+    stt_min_duration_seconds: float = Field(default=1.0, ge=0)
+    stt_max_duration_seconds: float = Field(default=150, ge=10, le=600)
+    stt_prompt_max_tokens: int = Field(default=224, ge=16, le=224)
 
     # Embedding chạy local bằng fastembed (ONNX); "fake" chỉ dành cho test/dev
     embedding_provider: Literal["unconfigured", "fastembed", "fake"] = "fastembed"
@@ -105,6 +119,12 @@ class Settings(BaseSettings):
     skills_max_chars: int = Field(default=1_000, ge=50)
     cv_max_bytes: int = Field(default=5 * 1024 * 1024, ge=1024)
     cv_max_pages: int = Field(default=10, ge=1, le=50)
+    # Text CV bị cắt về ngưỡng này trước khi ẩn PII và gửi extractor.
+    cv_text_max_chars: int = Field(default=20_000, ge=1_000, le=100_000)
+    # Dưới ngưỡng ký tự không trắng này thì coi PDF là bản scan (không có lớp văn bản).
+    cv_min_text_chars: int = Field(default=100, ge=1, le=5_000)
+    # Khớp InterviewTurn.answer_raw (tối đa 4000 ký tự).
+    answer_max_chars: int = Field(default=4_000, ge=100, le=4_000)
 
     # PostgreSQL: hai database tách biệt. Dịch vụ `api` chỉ được cấp SESSION_DATABASE_URL;
     # SEALED_DATABASE_URL (rubric niêm phong) chỉ cấp cho `worker`.
@@ -145,6 +165,10 @@ class Settings(BaseSettings):
             raise ValueError("rag_top_k không được lớn hơn rag_candidate_pool.")
         if self.pitch_min_chars > self.pitch_max_chars:
             raise ValueError("pitch_min_chars không được lớn hơn pitch_max_chars.")
+        if self.stt_min_audio_bytes > self.stt_max_audio_bytes:
+            raise ValueError("stt_min_audio_bytes không được lớn hơn stt_max_audio_bytes.")
+        if self.stt_min_duration_seconds >= self.stt_max_duration_seconds:
+            raise ValueError("stt_min_duration_seconds phải nhỏ hơn stt_max_duration_seconds.")
         return self
 
     @property

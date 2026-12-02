@@ -6,6 +6,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "fastembed>=0.9.1",
+    "google-genai>=3.6.1",
+    "groq>=1.7.0",
     "numpy>=2.5.5",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
@@ -57,6 +59,10 @@ ban-relative-imports = "all"
 "src/adapters/sealed_store.py" = ["TID251"]
 "scripts/validate_bank.py" = ["TID251"]
 "scripts/ingest_notes.py" = ["TID251"]
+# CLI dev chạy Agent 1 và Agent 2 trong một tiến trình; rubric chỉ nằm trong biến cục bộ, Agent 2
+# chỉ nhận PublicInterviewPlan. Không dùng trong api.
+"scripts/run_interview.py" = ["TID251"]
+"scripts/_fake_interview.py" = ["TID251"]
 "tests/test_bank_*.py" = ["TID251"]
 "tests/test_schemas_sealed.py" = ["TID251"]
 

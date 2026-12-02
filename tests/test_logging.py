@@ -61,3 +61,32 @@ def test_logging_strips_sensitive_extra_fields() -> None:
     assert payload["session_id"] == "sess-456"
     for forbidden in ("jd", "cv", "transcript", "rubric", "answer", "token"):
         assert forbidden not in payload
+
+
+def test_configure_logging_debug_clamps_third_party_loggers_to_warning() -> None:
+    """Khi LOG_LEVEL=DEBUG, các logger SDK bên thứ ba vẫn bị giữ tối thiểu mức WARNING."""
+    third_party = ("groq", "httpx", "httpcore", "google_genai")
+    tracked = (*third_party, "groq._base_client")
+    root_logger = logging.getLogger()
+    saved_root_level = root_logger.level
+    saved_levels = {name: logging.getLogger(name).level for name in tracked}
+
+    for name in tracked:
+        logging.getLogger(name).setLevel(logging.NOTSET)
+
+    buffer = io.StringIO()
+    configure_logging(level="DEBUG", stream=buffer)
+    try:
+        assert root_logger.getEffectiveLevel() == logging.DEBUG
+        for name in third_party:
+            assert logging.getLogger(name).getEffectiveLevel() >= logging.WARNING
+
+        groq_child = logging.getLogger("groq._base_client")
+        assert groq_child.getEffectiveLevel() >= logging.WARNING
+        groq_child.debug("Request options: CANARY_AUDIO_BYTES_RAW")
+        assert "CANARY_AUDIO_BYTES_RAW" not in buffer.getvalue()
+    finally:
+        root_logger.handlers.clear()
+        root_logger.setLevel(saved_root_level)
+        for name, level in saved_levels.items():
+            logging.getLogger(name).setLevel(level)
