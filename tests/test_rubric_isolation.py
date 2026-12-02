@@ -291,6 +291,10 @@ def test_no_file_outside_whitelist_directly_imports_sealed_schema() -> None:
         "tests/test_bank_agent1_report.py",
         "tests/test_bank_agent1_evaluate_session.py",
         "tests/test_bank_run_interview.py",
+        "tests/test_bank_sealed_store.py",
+        "tests/test_bank_db_sealed_store.py",
+        "tests/test_bank_worker.py",
+        "tests/test_bank_e2e_http.py",
         # CLI dev chạy mô phỏng phỏng vấn bằng FakeLLM (được miễn trừ TID251 trong pyproject.toml).
         "scripts/_fake_interview.py",
     }
@@ -335,17 +339,28 @@ def test_no_file_outside_whitelist_directly_imports_sealed_schema() -> None:
         "src.agent2_interviewer.prompts",
         "src.agent2_interviewer.interviewer",
         "src.schemas.report",
+        "src.ports.session_store",
+        "src.ports.task_queue",
+        "src.adapters.memory_stores",
+        "src.adapters.postgres_session_store",
+        "src.adapters.postgres_task_queue",
+        "src.adapters.postgres_common",
+        "src.api.main",
+        "src.api.security",
+        "src.api.schemas",
     ],
 )
 def test_public_and_knowledge_modules_do_not_import_sealed_transitively(
     module_name: str,
 ) -> None:
-    """Import module công khai/knowledge/adapter không kéo theo sealed hay agent1_evaluator."""
+    """Import module công khai/knowledge/adapter/API không kéo theo sealed, agent1 hay worker."""
     script = (
         "import importlib, sys; "
         f"importlib.import_module({module_name!r}); "
         "assert 'src.schemas.sealed' not in sys.modules; "
-        "leaked = [m for m in sys.modules if m.startswith('src.agent1_evaluator')]; "
+        "prefixes = ('src.agent1_evaluator', 'src.worker', 'src.adapters.sealed_store'); "
+        "leaked = [m for m in sys.modules "
+        "if any(m == p or m.startswith(p + '.') for p in prefixes)]; "
         "assert not leaked, leaked"
     )
     result = subprocess.run(

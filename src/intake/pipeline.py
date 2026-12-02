@@ -4,6 +4,7 @@
 không log số lần ẩn hay bất kỳ nội dung nào.
 """
 
+import asyncio
 import logging
 import time
 from collections import Counter
@@ -85,22 +86,27 @@ def _build_candidate(
         ) from None
 
 
-async def build_candidate_input(
+@dataclass(frozen=True)
+class _TextStage:
+    """Kết quả bước kiểm tra và ẩn PII các ô văn bản (jd, pitch, skills)."""
+
+    jd: str
+    pitch: str
+    user_skills: list[str]
+    skills_cap: int
+    active: PiiRedactor
+    counts: Counter[PiiLabel]
+
+
+def _redact_text_fields(
     *,
     jd_text: str,
     project_pitch: str,
     skills_text: str | None,
-    cv_pdf: bytes | None,
-    technical_language: Language,
     settings: Settings,
-    llm: LLMClient | None = None,
-    redactor: PiiRedactor | None = None,
-) -> IntakeResult:
-    """Kiểm tra và ẩn PII toàn bộ đầu vào ứng viên, trả `CandidateInput` an toàn cho Agent 1."""
-    started = time.perf_counter()
-    if cv_pdf is not None and llm is None:
-        raise ConfigurationError("Cần cấu hình LLM (vai extractor) để đọc CV.")
-
+    redactor: PiiRedactor | None,
+) -> _TextStage:
+    """Kiểm độ dài rồi ẩn PII jd, pitch, skills (đồng bộ, CPU: nơi gọi chạy ở thread riêng)."""
     # Kiểm độ dài thô trước khi chạy regex để chặn đầu vào khổng lồ.
     jd_raw = check_text_field(
         "jd", jd_text, min_chars=settings.jd_min_chars, max_chars=settings.jd_max_chars
@@ -135,26 +141,63 @@ async def build_candidate_input(
     pitch_result = active.redact(pitch_raw)
     counts.update(jd_result.counts)
     counts.update(pitch_result.counts)
+    return _TextStage(
+        jd=jd_result.text,
+        pitch=pitch_result.text,
+        user_skills=user_skills,
+        skills_cap=skills_cap,
+        active=active,
+        counts=counts,
+    )
+
+
+async def build_candidate_input(
+    *,
+    jd_text: str,
+    project_pitch: str,
+    skills_text: str | None,
+    cv_pdf: bytes | None,
+    technical_language: Language,
+    settings: Settings,
+    llm: LLMClient | None = None,
+    redactor: PiiRedactor | None = None,
+) -> IntakeResult:
+    """Kiểm tra và ẩn PII toàn bộ đầu vào ứng viên, trả `CandidateInput` an toàn cho Agent 1."""
+    started = time.perf_counter()
+    if cv_pdf is not None and llm is None:
+        raise ConfigurationError("Cần cấu hình LLM (vai extractor) để đọc CV.")
+
+    # Regex ẩn PII và đọc PDF là việc CPU đồng bộ: chạy ở thread riêng để không chặn event loop.
+    stage = await asyncio.to_thread(
+        _redact_text_fields,
+        jd_text=jd_text,
+        project_pitch=project_pitch,
+        skills_text=skills_text,
+        settings=settings,
+        redactor=redactor,
+    )
+    active, counts = stage.active, stage.counts
 
     cv_projects: list[str] = []
     cv_skills: list[str] = []
     if cv_pdf is not None and llm is not None:
-        cv_text = extract_cv_text(
+        cv_text = await asyncio.to_thread(
+            extract_cv_text,
             cv_pdf,
             max_bytes=settings.cv_max_bytes,
             max_pages=settings.cv_max_pages,
             max_chars=settings.cv_text_max_chars,
             min_text_chars=settings.cv_min_text_chars,
         )
-        cv_result = active.redact(cv_text, source="cv")
+        cv_result = await asyncio.to_thread(active.redact, cv_text, source="cv")
         counts.update(cv_result.counts)
         profile = await extract_cv_profile(cv_result.text, llm, redactor=active)
         cv_projects, cv_skills = profile.projects, profile.skills
 
     candidate = _build_candidate(
-        jd=jd_result.text,
-        pitch=pitch_result.text,
-        skills=_merge_skills(user_skills, cv_skills, max_chars=skills_cap),
+        jd=stage.jd,
+        pitch=stage.pitch,
+        skills=_merge_skills(stage.user_skills, cv_skills, max_chars=stage.skills_cap),
         cv_projects=cv_projects,
         technical_language=technical_language,
     )

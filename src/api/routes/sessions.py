@@ -1,0 +1,263 @@
+"""Route vòng đời phiên: tạo, xem, bắt đầu, kết thúc và xóa."""
+
+import logging
+from datetime import datetime, timedelta
+from typing import Final, get_args
+
+from fastapi import APIRouter, Depends, Request, Response
+
+from src.api.deps import ApiDeps, DepsDep, RuntimeConfigCache
+from src.api.multipart import parse_form
+from src.api.routes.common import (
+    move_to_scoring,
+    read_body,
+    require_origin,
+    session_expiry,
+)
+from src.api.schemas import CreateSessionResponse, QuestionView, SessionView, StatusResponse
+from src.api.security import (
+    authorize_session,
+    clear_session_cookie,
+    client_ip,
+    hash_token,
+    ip_rate_bucket,
+    new_session_credentials,
+    set_session_cookie,
+)
+from src.api.views import pending_turn, question_view, session_view
+from src.core.errors import (
+    InputValidationError,
+    RateLimitExceededError,
+    ServiceUnavailableError,
+    SessionConflictError,
+    WaitingRoomFullError,
+)
+from src.intake.pipeline import build_candidate_input
+from src.ports.session_store import RuntimeConfig, SessionRecord
+from src.ports.task_queue import JobRequest
+from src.schemas.public import IsolatedInterviewSessionState, Language
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1", dependencies=[Depends(require_origin)])
+
+_FORM_TEXT_FIELDS: Final = frozenset(
+    {"jd", "project_pitch", "skills", "technical_language", "consent"}
+)
+_CV_FIELD: Final = "cv"
+_PDF_TYPE: Final = "application/pdf"
+_RATE_BUCKET_TTL: Final = timedelta(hours=2)
+_LANGUAGES: Final = frozenset(get_args(Language))
+_SERVICE_PAUSED_MESSAGE: Final = "Hệ thống tạm ngừng nhận phiên mới, vui lòng quay lại sau."
+_WAITING_ROOM_MESSAGE: Final = "Hệ thống đang đầy, vui lòng thử lại sau ít phút."
+_RATE_LIMIT_MESSAGE: Final = "Bạn tạo phiên quá nhiều lần, vui lòng thử lại sau."
+_CONSENT_MESSAGE: Final = "Bạn cần đồng ý xử lý dữ liệu để bắt đầu."
+_NOT_READY_MESSAGE: Final = "Phiên chưa sẵn sàng để thực hiện thao tác này."
+
+
+def _active_since(deps: ApiDeps, now: datetime) -> datetime:
+    """Mốc hoạt động gần nhất để một phiên còn được tính là đang hoạt động (phòng chờ)."""
+    return now - timedelta(minutes=deps.settings.waiting_room_activity_minutes)
+
+
+async def _check_capacity(request: Request, deps: ApiDeps, now: datetime) -> RuntimeConfig:
+    """Cầu dao, giới hạn theo IP và phòng chờ; chạy trước khi đọc body để tiết kiệm tài nguyên.
+
+    Đây chỉ là kiểm sớm cho đỡ tốn tài nguyên; trần phiên đồng thời được ép lại một cách nguyên
+    tử ở `SessionStore.create` (kiểm và chèn trong cùng transaction có khóa).
+    """
+    settings = deps.settings
+    cache: RuntimeConfigCache = request.app.state.runtime_cache
+    runtime = await cache.get(deps.sessions, now)
+    if not runtime.accept_new_sessions:
+        raise ServiceUnavailableError(_SERVICE_PAUSED_MESSAGE)
+
+    ip = client_ip(
+        request.headers.get("x-forwarded-for"),
+        request.client.host if request.client else None,
+        trusted_hops=settings.trusted_proxy_hops,
+    )
+    bucket = ip_rate_bucket(ip, salt=request.app.state.ip_salt, now=now)
+    count = await deps.sessions.increment_rate_limit(bucket, expires_at=now + _RATE_BUCKET_TTL)
+    if count > settings.sessions_per_ip_per_hour:
+        raise RateLimitExceededError(_RATE_LIMIT_MESSAGE)
+
+    active = await deps.sessions.count_active(active_since=_active_since(deps, now))
+    if active >= runtime.max_active_sessions:
+        raise WaitingRoomFullError(_WAITING_ROOM_MESSAGE)
+    return runtime
+
+
+def _technical_language(raw: str | None, default: Language) -> Language:
+    """Ngôn ngữ kỹ thuật từ form; thiếu thì dùng mặc định, sai thì báo lỗi."""
+    if raw is None or raw == "":
+        return default
+    if raw not in _LANGUAGES:
+        raise InputValidationError(
+            "Ngôn ngữ kỹ thuật phải là 'vi' hoặc 'en'.", code="technical_language_invalid"
+        )
+    return "vi" if raw == "vi" else "en"
+
+
+async def _build_record(
+    request: Request, deps: ApiDeps, now: datetime
+) -> tuple[SessionRecord, str]:
+    """Đọc form, ẩn PII và dựng bản ghi phiên `planning`. Bytes CV bị bỏ ngay sau khi intake."""
+    settings = deps.settings
+    parsed = parse_form(
+        await read_body(request),
+        request.headers.get("content-type", ""),
+        text_fields=_FORM_TEXT_FIELDS,
+        file_field=_CV_FIELD,
+        max_field_bytes=settings.request_body_max_bytes,
+        max_file_bytes=settings.cv_max_bytes,
+    )
+    fields = parsed.fields
+    if fields.get("consent") != "true":
+        raise InputValidationError(_CONSENT_MESSAGE, code="consent_required", http_status=422)
+    cv_pdf = parsed.file or None
+    if cv_pdf is not None and parsed.file_content_type != _PDF_TYPE:
+        raise InputValidationError("Tệp CV phải là PDF.", code="cv_invalid")
+    language = _technical_language(
+        fields.get("technical_language"), settings.default_technical_language
+    )
+    intake = await build_candidate_input(
+        jd_text=fields.get("jd", ""),
+        project_pitch=fields.get("project_pitch", ""),
+        skills_text=fields.get("skills"),
+        cv_pdf=cv_pdf,
+        technical_language=language,
+        settings=settings,
+        llm=deps.llm,
+    )
+    del cv_pdf, parsed  # bytes CV không còn được giữ sau intake
+    session_id, token = new_session_credentials()
+    record = SessionRecord(
+        session_id=session_id,
+        status="planning",
+        token_hash=hash_token(token),
+        technical_language=language,
+        consent_at=now,
+        candidate=intake.candidate,
+        created_at=now,
+        last_activity_at=now,
+        expires_at=session_expiry(settings, now),
+    )
+    return record, token
+
+
+@router.post("/sessions", response_model=CreateSessionResponse, status_code=202)
+async def create_session(
+    request: Request, response: Response, deps: DepsDep
+) -> CreateSessionResponse:
+    """Tạo phiên: kiểm năng lực hệ thống, nhận form, ẩn PII, lưu và xếp job lập kế hoạch."""
+    now = deps.clock()
+    runtime = await _check_capacity(request, deps, now)
+    record, token = await _build_record(request, deps, now)
+    await deps.sessions.create(
+        record,
+        job=JobRequest(kind="plan", session_id=record.session_id),
+        max_active_sessions=runtime.max_active_sessions,
+        active_since=_active_since(deps, now),
+    )
+    set_session_cookie(
+        response,
+        record.session_id,
+        token,
+        secure=deps.settings.cookie_secure,
+        max_age=deps.settings.session_ttl_hours * 3600,
+    )
+    logger.info(
+        "session_created", extra={"event": "session_created", "session_id": record.session_id}
+    )
+    return CreateSessionResponse(session_id=record.session_id, status=record.status)
+
+
+def _overdue(record: SessionRecord, deps: ApiDeps, now: datetime) -> bool:
+    """Phiên đang phỏng vấn đã quá trần thời gian cộng thời gian ân hạn."""
+    state = record.state
+    if record.status != "interviewing" or state is None or state.started_at is None:
+        return False
+    settings = deps.settings
+    limit = timedelta(
+        minutes=settings.interview_time_limit_minutes, seconds=settings.answer_grace_seconds
+    )
+    return now - state.started_at > limit
+
+
+@router.get("/sessions/{session_id}", response_model=SessionView)
+async def get_session(session_id: str, request: Request, deps: DepsDep) -> SessionView:
+    """Trạng thái phiên; phiên quá trần 30 phút khi quay lại thì chuyển sang chấm điểm."""
+    now = deps.clock()
+    record = await authorize_session(request, session_id, sessions=deps.sessions, now=now)
+    if _overdue(record, deps, now):
+        record = await move_to_scoring(deps, record, now)
+    return session_view(record, deps.settings)
+
+
+async def _pending_question(record: SessionRecord) -> QuestionView:
+    """Câu đang chờ của phiên `interviewing`; không có thì phiên đang ở trạng thái bất thường."""
+    waiting = pending_turn(record.state)
+    if waiting is None:
+        raise SessionConflictError("Phiên không có câu hỏi đang chờ.")
+    return question_view(waiting, record.technical_language)
+
+
+@router.post("/sessions/{session_id}/start", response_model=QuestionView)
+async def start_session(session_id: str, request: Request, deps: DepsDep) -> QuestionView:
+    """Bắt đầu bằng câu seed giai đoạn 1; gọi lại khi đang phỏng vấn thì trả câu đang chờ."""
+    now = deps.clock()
+    record = await authorize_session(request, session_id, sessions=deps.sessions, now=now)
+    if record.status == "interviewing":
+        return await _pending_question(record)
+    if record.status != "ready" or record.plan is None:
+        raise SessionConflictError(_NOT_READY_MESSAGE)
+    initial = IsolatedInterviewSessionState.from_plan(session_id, record.plan)
+    step = deps.interviewer.start(initial, record.plan, now=now)
+    if step.question_turn is None:
+        raise SessionConflictError(_NOT_READY_MESSAGE)
+    try:
+        await deps.sessions.update(
+            session_id,
+            expected_version=record.version,
+            now=now,
+            expires_at=session_expiry(deps.settings, now),
+            status="interviewing",
+            state=step.state,
+        )
+    except SessionConflictError as exc:
+        if exc.code != "concurrent_update":
+            raise
+        # Một request start khác thắng: trả câu đang chờ của bản mới nhất.
+        fresh = await deps.sessions.get(session_id, now=now)
+        if fresh is None or fresh.status != "interviewing":
+            raise
+        return await _pending_question(fresh)
+    return question_view(step.question_turn, record.technical_language)
+
+
+@router.post("/sessions/{session_id}/finish", response_model=StatusResponse, status_code=202)
+async def finish_session(session_id: str, request: Request, deps: DepsDep) -> StatusResponse:
+    """Kết thúc sớm và chuyển sang chấm điểm; gọi lại khi đã `scoring`/`done` thì trả nguyên."""
+    now = deps.clock()
+    record = await authorize_session(request, session_id, sessions=deps.sessions, now=now)
+    if record.status == "interviewing":
+        record = await move_to_scoring(deps, record, now)
+    elif record.status not in ("scoring", "done"):
+        raise SessionConflictError(_NOT_READY_MESSAGE)
+    return StatusResponse(session_id=session_id, status=record.status)
+
+
+@router.delete("/sessions/{session_id}", response_model=StatusResponse, status_code=202)
+async def delete_session(
+    session_id: str,
+    request: Request,
+    response: Response,
+    deps: DepsDep,
+) -> StatusResponse:
+    """Xóa phiên ngay; job `purge` sẽ xóa rubric ở database sealed."""
+    now = deps.clock()
+    await authorize_session(request, session_id, sessions=deps.sessions, now=now)
+    await deps.sessions.delete(session_id, job=JobRequest(kind="purge", session_id=session_id))
+    clear_session_cookie(response, secure=deps.settings.cookie_secure)
+    return StatusResponse(session_id=session_id, status="deleted")

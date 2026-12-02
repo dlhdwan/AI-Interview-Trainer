@@ -104,6 +104,13 @@ class LLMOutputError(ExternalProviderError):
     default_http_status = 502
 
 
+class StorageError(AppError):
+    """Không truy cập được kho lưu trữ (PostgreSQL). Thông báo chung, không kèm SQL hay tham số."""
+
+    default_code = "storage_unavailable"
+    default_http_status = 503
+
+
 class BankValidationError(AppError):
     """Kho câu hỏi hoặc markdown nguồn không hợp lệ."""
 
@@ -123,3 +130,27 @@ class IndexMismatchError(ConfigurationError):
 
     default_code = "index_mismatch"
     default_http_status = 500
+
+
+class SessionUnauthorizedError(AppError):
+    """Thiếu hoặc sai thông tin xác thực phiên (cookie), phiên không tồn tại hoặc đã hết hạn.
+
+    Mọi trường hợp dùng chung một thông báo để không lộ phiên nào đang tồn tại.
+    """
+
+    default_code = "session_unauthorized"
+    default_http_status = 401
+
+
+class OriginForbiddenError(AppError):
+    """Yêu cầu thay đổi dữ liệu thiếu hoặc sai header Origin."""
+
+    default_code = "origin_forbidden"
+    default_http_status = 403
+
+
+class PayloadTooLargeError(AppError):
+    """Nội dung yêu cầu vượt giới hạn kích thước cho phép."""
+
+    default_code = "payload_too_large"
+    default_http_status = 413
