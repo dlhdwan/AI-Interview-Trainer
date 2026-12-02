@@ -135,7 +135,8 @@ def _seed_is_usable(stage: Stage, technical_language: Language) -> bool:
     """Seed dùng được khi viết đúng ngôn ngữ của giai đoạn đích.
 
     Seed giai đoạn 1 luôn tiếng Anh. Seed chủ đề do Agent 1 viết theo ngôn ngữ kỹ thuật, nên chỉ
-    dùng được khi giai đoạn đích cũng hỏi bằng ngôn ngữ đó.
+    dùng được khi giai đoạn đích cũng hỏi bằng ngôn ngữ đó (với luật hiện tại, mọi giai đoạn từ 2
+    trở đi đều theo công tắc nên seed chủ đề luôn dùng được; giữ phép kiểm phòng khi luật đổi).
     """
     return stage == "intro_project" or language_for_stage(stage, technical_language) == (
         technical_language

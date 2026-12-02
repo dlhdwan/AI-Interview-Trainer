@@ -532,7 +532,7 @@ sequenceDiagram
 1. **Xác thực và giới hạn:** cookie như 7.6, kiểm tra `Origin`, rate limit theo phiên (đề xuất tối thiểu 2 giây giữa hai lần gửi), giới hạn audio (tối đa 2 phút, 6 MB) và text (tối đa 3.000 ký tự).
 2. **Kiểm tra lượt:** đọc phiên. `status` phải là `interviewing`. `turn_id` phải đúng `current_turn_id`. Nếu lượt này đã có câu trả lời (An bấm gửi hai lần, hoặc mạng chập chờn nên trình duyệt gửi lại) thì trả lại kết quả đã lưu, không xử lý lần hai.
 3. **Kiểm tra trần thời gian:** nếu đã quá khoảng 30 phút kể từ `started_at`, vẫn nhận câu trả lời này rồi chuyển sang kết thúc (bước 10).
-4. **STT** qua port `SpeechToText`: audio đọc bằng `await request.body()` nên chỉ nằm trong RAM; ngôn ngữ `en` cho giai đoạn 1–2, từ giai đoạn 3 theo công tắc (An chọn `vi`); kèm glossary từ plan. Kết quả là transcript. **MVP không có bước LLM dọn lỗi riêng** (TECHNICAL_DESIGN, Bước 5).
+4. **STT** qua port `SpeechToText`: audio đọc bằng `await request.body()` nên chỉ nằm trong RAM; ngôn ngữ `en` cho giai đoạn 1, từ giai đoạn 2 theo công tắc (An chọn `vi`); kèm glossary từ plan. Kết quả là transcript. **MVP không có bước LLM dọn lỗi riêng** (TECHNICAL_DESIGN, Bước 5).
 5. **Ẩn PII và thuộc tính nhạy cảm** trên transcript, vì An có thể tự nói tên mình hoặc tên trường. Biến chứa audio ra khỏi phạm vi và bị thu hồi; audio không được ghi đi đâu.
 6. **Agent 2 ra quyết định:** dựng prompt *chỉ* từ `PublicInterviewPlan`, mục tiêu giai đoạn hiện tại, lịch sử các lượt (đã ẩn PII) và câu trả lời mới bọc trong thẻ `<candidate_answer>`. Một lời gọi LLM vai model nhanh, trả về `InterviewerDecision` theo schema (TECHNICAL_DESIGN, Bước 4):
    `answer_assessment` → `topic_status` → `jd_requirements_answered` → `action` → `probe_type` → `question`. Nếu sau này bật sửa thuật ngữ thì thêm trường `term_corrections`; code chỉ áp dụng chỗ sửa có từ gốc trong transcript và từ mới thuộc glossary.
@@ -545,7 +545,7 @@ sequenceDiagram
    | Giai đoạn 5 (độ phủ JD) | Trước giai đoạn 5, code tính các yêu cầu JD chưa phủ; danh sách rỗng thì bỏ qua giai đoạn 5 |
    | Một yêu cầu JD chỉ tính là đã phủ khi ứng viên đã trả lời về nó | Chỉ cập nhật bảng phủ JD từ `jd_requirements_answered` của lượt có câu trả lời |
    | Kết thúc sớm | Chỉ khi xong mọi giai đoạn, phủ đủ JD và không còn chủ đề "chưa rõ" |
-   | Ngôn ngữ | Giai đoạn 1–2 luôn tiếng Anh, từ giai đoạn 3 theo công tắc |
+   | Ngôn ngữ | Giai đoạn 1 luôn tiếng Anh, từ giai đoạn 2 theo công tắc |
 
 8. **Ghi trong một transaction** (đã khóa dòng phiên): cập nhật dòng `turns` của lượt này (transcript, cờ, nhận xét); cập nhật `sessions.state` (giai đoạn, bộ đếm, trạng thái chủ đề, bảng phủ JD), `last_activity_at`.
     - Nếu hỏi tiếp: thêm một dòng `turns` với câu hỏi mới và đặt `current_turn_id`.
