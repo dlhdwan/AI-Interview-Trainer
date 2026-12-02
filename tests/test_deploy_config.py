@@ -14,6 +14,7 @@ import pytest
 from src.core.config import PROJECT_ROOT, Settings
 
 COMPOSE_PATH = PROJECT_ROOT / "docker-compose.yml"
+DEV_COMPOSE_PATH = PROJECT_ROOT / "docker-compose.dev.yml"
 DOCKERFILE_PATH = PROJECT_ROOT / "Dockerfile"
 DOCKERIGNORE_PATH = PROJECT_ROOT / ".dockerignore"
 ENV_EXAMPLE_PATH = PROJECT_ROOT / ".env.example"
@@ -456,8 +457,17 @@ def test_compose_worker_has_sealed_db_readonly_vector_db_and_no_ports() -> None:
     assert not worker_svc.get("ports"), "worker không được mở ports"
 
 
-def test_compose_ports_bind_localhost_only_and_api_binds_8000() -> None:
-    """Mọi ports trong compose chỉ bind 127.0.0.1; api bind 127.0.0.1:8000."""
+def _load_dev_compose() -> dict[str, Any]:
+    """Đọc docker-compose.dev.yml (override khi phát triển giao diện)."""
+    yaml = pytest.importorskip("yaml")
+    assert DEV_COMPOSE_PATH.is_file(), f"Thiếu file {DEV_COMPOSE_PATH}"
+    data = yaml.safe_load(DEV_COMPOSE_PATH.read_text(encoding="utf-8"))
+    assert isinstance(data, dict)
+    return data
+
+
+def test_compose_ports_bind_localhost_only_and_api_not_exposed() -> None:
+    """Mọi ports chỉ bind 127.0.0.1; `api` chỉ đi qua nginx, chỉ file dev mới mở 127.0.0.1:8000."""
     compose = _load_compose()
     services = compose["services"]
 
@@ -469,14 +479,15 @@ def test_compose_ports_bind_localhost_only_and_api_binds_8000() -> None:
                 f"Service '{svc_name}' mở cổng ngoài localhost: {port_entry}"
             )
 
-    api_ports = services["api"].get("ports") or []
-    assert any(_is_api_localhost_8000_port(p) for p in api_ports), (
-        f"api phải bind 127.0.0.1:8000, hiện có: {api_ports}"
-    )
+    assert not services["api"].get("ports"), "api không được mở cổng ra máy (đi qua frontend)"
+    frontend_ports = services["frontend"].get("ports") or []
+    assert frontend_ports, "frontend phải mở cổng giao diện trên 127.0.0.1"
 
-    postgres_ports = services["postgres"].get("ports") or []
-    for port_entry in postgres_ports:
-        assert _is_localhost_port(port_entry)
+    dev_services = _load_dev_compose()["services"]
+    dev_api_ports = dev_services["api"].get("ports") or []
+    assert any(_is_api_localhost_8000_port(p) for p in dev_api_ports), (
+        f"docker-compose.dev.yml phải mở api ở 127.0.0.1:8000, hiện có: {dev_api_ports}"
+    )
 
 
 def test_compose_database_roles_and_postgres_password_isolated() -> None:
@@ -724,15 +735,20 @@ def _extract_copy_chown_and_paths(args: str) -> tuple[str | None, list[str]]:
     return chown_owner, shlex.split(text)
 
 
-def test_compose_and_env_example_configure_trusted_proxy_hops_default_zero() -> None:
-    """Compose truyền TRUSTED_PROXY_HOPS mặc định 0 và .env.example khai báo mặc định là 0."""
+def test_compose_and_env_example_configure_trusted_proxy_hops() -> None:
+    """Compose mặc định 1 hop (nginx của frontend); file dev đặt 0; .env.example khai báo 1."""
     compose = _load_compose()
     api_env = _normalize_env(compose["services"]["api"].get("environment"))
 
     assert "TRUSTED_PROXY_HOPS" in api_env, "api.environment thiếu biến TRUSTED_PROXY_HOPS"
     compose_val = (api_env["TRUSTED_PROXY_HOPS"] or "").strip()
-    assert compose_val in {"0", "${TRUSTED_PROXY_HOPS:-0}"}, (
-        f"TRUSTED_PROXY_HOPS trong compose phải mặc định 0, hiện tại: {compose_val!r}"
+    assert compose_val in {"1", "${TRUSTED_PROXY_HOPS:-1}"}, (
+        f"TRUSTED_PROXY_HOPS trong compose phải mặc định 1, hiện tại: {compose_val!r}"
+    )
+
+    dev_env = _normalize_env(_load_dev_compose()["services"]["api"].get("environment"))
+    assert (dev_env.get("TRUSTED_PROXY_HOPS") or "").strip() == "0", (
+        "docker-compose.dev.yml mở thẳng api nên phải đặt TRUSTED_PROXY_HOPS=0"
     )
 
     assert ENV_EXAMPLE_PATH.is_file(), f"Thiếu file {ENV_EXAMPLE_PATH}"
@@ -743,8 +759,8 @@ def test_compose_and_env_example_configure_trusted_proxy_hops_default_zero() -> 
             declared_hops.append(_strip_inline_comment(match.group(2)))
 
     assert declared_hops, ".env.example thiếu khai báo biến TRUSTED_PROXY_HOPS"
-    assert declared_hops[-1] == "0", (
-        f"TRUSTED_PROXY_HOPS trong .env.example phải mặc định 0, hiện tại: {declared_hops[-1]!r}"
+    assert declared_hops[-1] == "1", (
+        f"TRUSTED_PROXY_HOPS trong .env.example phải mặc định 1, hiện tại: {declared_hops[-1]!r}"
     )
 
 
