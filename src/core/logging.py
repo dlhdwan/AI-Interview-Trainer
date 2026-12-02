@@ -27,6 +27,18 @@ ALLOWED_LOG_FIELDS: frozenset[str] = frozenset(
 
 _BASE_LOG_FIELDS: frozenset[str] = frozenset({"timestamp", "severity", "logger", "message"})
 
+# Logger của SDK/HTTP bên thứ ba: ở mức DEBUG chúng ghi nguyên request (bytes audio, glossary,
+# prompt gửi LLM) vào `message`. Luôn giữ ở WARNING trở lên bất kể LOG_LEVEL.
+_NOISY_THIRD_PARTY_LOGGERS: tuple[str, ...] = (
+    "groq",
+    "httpx",
+    "httpcore",
+    "httpx2",
+    "httpcore2",
+    "google_genai",
+    "google.genai",
+)
+
 
 class SafeJsonFormatter(JsonFormatter):
     """Định dạng log JSON chỉ giữ lại metadata kỹ thuật được phép."""
@@ -58,7 +70,12 @@ class SafeJsonFormatter(JsonFormatter):
 
 
 def configure_logging(level: str = "INFO", stream: TextIO | None = None) -> None:
-    """Thiết lập root logger xuất log JSON sạch ra stdout hoặc stream chỉ định."""
+    """Thiết lập root logger xuất log JSON sạch ra stdout hoặc stream chỉ định.
+
+    Logger của `groq`, `httpx`, `httpcore`, `google_genai`... bị ép tối thiểu WARNING dù
+    `level` là DEBUG: ở DEBUG các SDK này ghi nội dung request (audio thô, prompt, glossary),
+    vi phạm quy tắc log không chứa nội dung ứng viên.
+    """
     target_stream = stream if stream is not None else sys.stdout
     handler = logging.StreamHandler(target_stream)
     handler.setFormatter(SafeJsonFormatter())
@@ -67,6 +84,9 @@ def configure_logging(level: str = "INFO", stream: TextIO | None = None) -> None
     root_logger.handlers.clear()
     root_logger.addHandler(handler)
     root_logger.setLevel(level.upper())
+    root_level = root_logger.level
+    for name in _NOISY_THIRD_PARTY_LOGGERS:
+        logging.getLogger(name).setLevel(max(root_level, logging.WARNING))
 
 
 def get_logger(name: str) -> logging.Logger:
