@@ -42,9 +42,9 @@
         "page": 7,
         "question_label": "Q22"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "ml_fund_002",
@@ -87,9 +87,9 @@
         "page": 10,
         "question_label": "Q33"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "ml_fund_003",
@@ -132,9 +132,9 @@
         "page": 10,
         "question_label": "Q32"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "ml_fund_004",
@@ -177,9 +177,9 @@
         "page": 15,
         "question_label": "Q50"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "ml_fund_005",
@@ -222,9 +222,9 @@
         "page": 11,
         "question_label": "Q35"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "ml_fund_006",
@@ -267,9 +267,9 @@
         "page": 12,
         "question_label": "Q38"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "ml_fund_007",
@@ -308,9 +308,9 @@
         "page": 14,
         "question_label": "Q47"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "ml_fund_008",
@@ -353,9 +353,9 @@
         "page": 14,
         "question_label": "Q46"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "ml_fund_009",
@@ -402,9 +402,9 @@
         "page": 13,
         "question_label": "Q43"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "ml_fund_010",
@@ -447,9 +447,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "ml_fund_011",
@@ -492,9 +492,9 @@
         "page": 11,
         "question_label": "Q36"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "ml_fund_012",
@@ -537,9 +537,9 @@
         "page": 13,
         "question_label": "Q41"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "dl_pt_001",
@@ -578,9 +578,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "dl_pt_002",
@@ -615,9 +615,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "dl_pt_003",
@@ -660,9 +660,9 @@
         "page": 7,
         "question_label": "Q24"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "dl_pt_004",
@@ -709,9 +709,9 @@
         "page": 5,
         "question_label": "Q16"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "dl_pt_005",
@@ -754,9 +754,9 @@
         "page": 5,
         "question_label": "Q17"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "dl_pt_006",
@@ -799,9 +799,9 @@
         "page": 6,
         "question_label": "Q19"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "dl_pt_007",
@@ -844,9 +844,9 @@
         "page": 8,
         "question_label": "Q27"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "dl_pt_008",
@@ -880,9 +880,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "dl_pt_009",
@@ -916,9 +916,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "dl_pt_010",
@@ -957,9 +957,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "nlp_llm_001",
@@ -1006,9 +1006,9 @@
         "page": 1,
         "question_label": "Q3"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "nlp_llm_002",
@@ -1055,9 +1055,9 @@
         "page": 2,
         "question_label": "Q?"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "nlp_llm_003",
@@ -1100,9 +1100,9 @@
         "page": 2,
         "question_label": "Q?"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "nlp_llm_004",
@@ -1141,9 +1141,9 @@
         "page": 3,
         "question_label": "Q11"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "nlp_llm_005",
@@ -1190,9 +1190,9 @@
         "page": 2,
         "question_label": "Q?"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "nlp_llm_006",
@@ -1235,9 +1235,9 @@
         "page": 4,
         "question_label": "Q13"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "nlp_llm_007",
@@ -1284,9 +1284,9 @@
         "page": 2,
         "question_label": "Q?"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "nlp_llm_008",
@@ -1329,9 +1329,9 @@
         "page": 6,
         "question_label": "Q21"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "nlp_llm_009",
@@ -1374,9 +1374,9 @@
         "page": 10,
         "question_label": "Q?"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "nlp_llm_010",
@@ -1410,9 +1410,9 @@
         "page": 3,
         "question_label": "Q10"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "nlp_llm_011",
@@ -1454,9 +1454,9 @@
         "page": 2,
         "question_label": "Q6"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "genai_rag_001",
@@ -1494,9 +1494,9 @@
         "page": 6,
         "question_label": "Q?"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "genai_rag_002",
@@ -1539,9 +1539,9 @@
         "page": 8,
         "question_label": null
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "genai_rag_003",
@@ -1584,9 +1584,9 @@
         "page": 28,
         "question_label": null
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "genai_rag_004",
@@ -1629,9 +1629,9 @@
         "page": 8,
         "question_label": null
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "genai_rag_005",
@@ -1678,9 +1678,9 @@
         "page": 6,
         "question_label": null
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "genai_rag_006",
@@ -1727,9 +1727,9 @@
         "page": 6,
         "question_label": "Q?"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "genai_rag_007",
@@ -1772,9 +1772,9 @@
         "page": 10,
         "question_label": "Q?"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "genai_rag_008",
@@ -1817,9 +1817,9 @@
         "page": 8,
         "question_label": "Q?"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "genai_rag_009",
@@ -1862,9 +1862,9 @@
         "page": 8,
         "question_label": null
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "genai_rag_010",
@@ -1911,9 +1911,9 @@
         "page": 9,
         "question_label": "Q?"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "genai_rag_011",
@@ -1955,9 +1955,9 @@
         "page": 12,
         "question_label": "Q?"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "data_pipe_001",
@@ -1996,9 +1996,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "data_pipe_002",
@@ -2041,9 +2041,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "data_pipe_003",
@@ -2086,9 +2086,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "data_pipe_004",
@@ -2131,9 +2131,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "data_pipe_005",
@@ -2172,9 +2172,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "data_pipe_006",
@@ -2217,9 +2217,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "data_pipe_007",
@@ -2257,9 +2257,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "data_pipe_008",
@@ -2298,9 +2298,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "behav_001",
@@ -2347,9 +2347,9 @@
         "page": 4,
         "question_label": "Q8"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "behav_002",
@@ -2396,9 +2396,9 @@
         "page": 9,
         "question_label": "Q19"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "behav_003",
@@ -2436,9 +2436,9 @@
         "page": 7,
         "question_label": "Q14"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "behav_004",
@@ -2476,9 +2476,9 @@
         "page": 8,
         "question_label": "Q16"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "behav_005",
@@ -2525,9 +2525,9 @@
         "page": 11,
         "question_label": "Q21"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "behav_006",
@@ -2565,9 +2565,9 @@
         }
       ],
       "source": null,
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     },
     {
       "id": "behav_007",
@@ -2606,9 +2606,234 @@
         "page": 2,
         "question_label": "Q4"
       },
-      "review_status": "draft",
-      "reviewed_by": null,
-      "reviewed_at": null
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
+    },
+    {
+      "id": "behav_008",
+      "topic": "Behavioral",
+      "difficulty_tier": "fundamental",
+      "question": "Bạn thấy mình ở đâu trong 5 năm tới?",
+      "core_technical_truth": "Câu trả lời tốt nêu một mục tiêu nghề nghiệp cụ thể, có tham vọng vừa phải, gắn với hướng AI/ML của vị trí; có lộ trình các bước (kỹ năng cần học, kinh nghiệm cần tích lũy) và cho thấy vị trí này là một bước phù hợp trên lộ trình đó. Chấm theo mức cụ thể và mức liên hệ với vị trí, không chấm đúng sai về quan điểm.",
+      "must_have_keys": [
+        {
+          "key": "Nêu mục tiêu nghề nghiệp cụ thể, liên quan đến lĩnh vực AI/ML của vị trí (hướng chuyên môn hoặc mức trách nhiệm muốn đạt)",
+          "points": 3
+        },
+        {
+          "key": "Có lộ trình các bước để đạt mục tiêu: kỹ năng hoặc kiến thức cần bổ sung, kinh nghiệm cần tích lũy",
+          "points": 3
+        },
+        {
+          "key": "Giải thích vị trí này giúp ích cho mục tiêu đó thế nào (kinh nghiệm sẽ học được ở đây)",
+          "points": 2.5
+        },
+        {
+          "key": "Thái độ thực tế: biết hướng đi có thể điều chỉnh, ưu tiên xây nền tảng vững trước",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Trả lời chưa nghĩ tới hoặc quá chung chung, không nêu được mục tiêu nào",
+          "penalty": 1.5,
+          "critical": false
+        },
+        {
+          "trap": "Mục tiêu tách rời hẳn khỏi vị trí đang ứng tuyển, cho thấy chỉ xem vị trí là chỗ dừng tạm",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Top_26_Cau_Hoi_Phong_Van_Xin_Viec.pdf",
+        "page": 8,
+        "question_label": "Q17"
+      },
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
+    },
+    {
+      "id": "behav_009",
+      "topic": "Behavioral",
+      "difficulty_tier": "fundamental",
+      "question": "Điểm mạnh nổi bật nhất của bạn trong công việc là gì?",
+      "core_technical_truth": "Câu trả lời tốt chọn 1–3 điểm mạnh (không liệt kê dài), mỗi điểm có ví dụ cụ thể từ dự án, học tập hoặc thực tập làm minh chứng, và chọn điểm mạnh liên quan đến yêu cầu của vị trí AI/ML. Chấm theo mức cụ thể và có minh chứng, không chấm đúng sai về quan điểm.",
+      "must_have_keys": [
+        {
+          "key": "Chọn 1–3 điểm mạnh rõ ràng, không liệt kê tràn lan",
+          "points": 2
+        },
+        {
+          "key": "Mỗi điểm mạnh có ví dụ cụ thể (dự án, tình huống, kết quả) làm minh chứng",
+          "points": 4
+        },
+        {
+          "key": "Điểm mạnh được chọn liên quan đến yêu cầu của vị trí hoặc JD",
+          "points": 2.5
+        },
+        {
+          "key": "Nói được điểm mạnh đó giúp gì cho nhóm hoặc công việc sắp tới",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Liệt kê nhiều tính từ chung chung (chăm chỉ, cầu tiến, ham học) mà không có ví dụ nào",
+          "penalty": 1.5,
+          "critical": false
+        },
+        {
+          "trap": "Tự nhận thành thạo một công nghệ nhưng không giải thích được khi bị hỏi lại",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Top_26_Cau_Hoi_Phong_Van_Xin_Viec.pdf",
+        "page": 3,
+        "question_label": "Q7"
+      },
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
+    },
+    {
+      "id": "behav_010",
+      "topic": "Behavioral",
+      "difficulty_tier": "fundamental",
+      "question": "Vì sao chúng tôi nên chọn bạn cho vị trí này?",
+      "core_technical_truth": "Câu trả lời tốt cho thấy đã hiểu vị trí cần gì, ghép yêu cầu chính với kỹ năng hoặc dự án cụ thể đã làm, và nói rõ mình đóng góp được gì khi vào làm. Với intern/fresher, có thể dựa vào dự án và khả năng học nhanh có minh chứng thay cho số năm kinh nghiệm. Chấm theo mức cụ thể và mức liên hệ với vị trí, không chấm đúng sai về quan điểm.",
+      "must_have_keys": [
+        {
+          "key": "Thể hiện hiểu vị trí cần gì (nêu được 1–2 yêu cầu chính của JD)",
+          "points": 2.5
+        },
+        {
+          "key": "Ghép yêu cầu đó với kỹ năng hoặc dự án cụ thể của mình",
+          "points": 4
+        },
+        {
+          "key": "Nêu đóng góp cụ thể có thể làm ngay hoặc sau thời gian ngắn",
+          "points": 2
+        },
+        {
+          "key": "Nêu điểm khác biệt có minh chứng (đã triển khai thật, có kết quả đo được)",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Chỉ nói mình muốn học hỏi, không nói được mình mang lại gì cho nhóm",
+          "penalty": 1.5,
+          "critical": false
+        },
+        {
+          "trap": "Trả lời chung chung, dùng được cho bất kỳ vị trí nào",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Top_26_Cau_Hoi_Phong_Van_Xin_Viec.pdf",
+        "page": 3,
+        "question_label": "Q5"
+      },
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
+    },
+    {
+      "id": "behav_011",
+      "topic": "Behavioral",
+      "difficulty_tier": "fundamental",
+      "question": "Công việc mơ ước của bạn là gì?",
+      "core_technical_truth": "Câu trả lời tốt mô tả công việc mơ ước theo điểm giao giữa kỹ năng, sở thích và giá trị của bản thân, cụ thể về loại việc hoặc bài toán muốn làm, và có điểm chung với vị trí đang ứng tuyển. Chấm theo mức cụ thể và mức tự nhận thức, không chấm đúng sai về quan điểm.",
+      "must_have_keys": [
+        {
+          "key": "Mô tả cụ thể loại việc hoặc bài toán muốn làm, không chỉ nêu chức danh hay tên công ty",
+          "points": 3
+        },
+        {
+          "key": "Gắn với kỹ năng và sở thích có thật, kèm trải nghiệm dẫn tới sở thích đó",
+          "points": 3
+        },
+        {
+          "key": "Nêu giá trị cá nhân quan trọng trong công việc (tác động tới người dùng, học hỏi, làm việc nhóm...)",
+          "points": 2
+        },
+        {
+          "key": "Có điểm chung với vị trí đang ứng tuyển",
+          "points": 2
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Công việc mơ ước khác hẳn hướng vị trí đang ứng tuyển mà không có liên hệ nào",
+          "penalty": 1.5,
+          "critical": false
+        },
+        {
+          "trap": "Chỉ nói về lương, chức danh hoặc tên công ty lớn, không nói về nội dung công việc",
+          "penalty": 1,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Top_26_Cau_Hoi_Phong_Van_Xin_Viec.pdf",
+        "page": 5,
+        "question_label": "Q11"
+      },
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
+    },
+    {
+      "id": "behav_012",
+      "topic": "Behavioral",
+      "difficulty_tier": "fundamental",
+      "question": "Bạn thích làm việc trong môi trường như thế nào?",
+      "core_technical_truth": "Câu trả lời tốt mô tả cụ thể điều kiện giúp mình làm việc hiệu quả (cách nhận hướng dẫn và phản hồi, mức tự chủ, làm nhóm, nhịp độ), lấy ví dụ từ trải nghiệm thật và thể hiện khả năng thích nghi. Chỉ dùng cụm từ sáo rỗng thì không đạt. Chấm theo mức cụ thể, không chấm đúng sai về sở thích.",
+      "must_have_keys": [
+        {
+          "key": "Mô tả cụ thể yếu tố môi trường giúp mình làm tốt (cách nhận phản hồi, mức tự chủ, làm nhóm, nhịp độ)",
+          "points": 3.5
+        },
+        {
+          "key": "Có ví dụ từ trải nghiệm thật (dự án nhóm, thực tập, câu lạc bộ)",
+          "points": 3
+        },
+        {
+          "key": "Thể hiện khả năng thích nghi khi môi trường khác với mong muốn",
+          "points": 2
+        },
+        {
+          "key": "Liên hệ với cách làm việc của nhóm AI/ML (thử nghiệm nhiều, review code, làm với dữ liệu)",
+          "points": 1.5
+        }
+      ],
+      "red_flags": [
+        {
+          "trap": "Chỉ dùng cụm từ sáo rỗng (năng động, thân thiện, cởi mở) mà không có chi tiết",
+          "penalty": 1.5,
+          "critical": false
+        },
+        {
+          "trap": "Đặt điều kiện cứng nhắc cho thấy khó làm việc nhóm hoặc khó nhận phản hồi",
+          "penalty": 1.5,
+          "critical": false
+        }
+      ],
+      "source": {
+        "file": "Top_26_Cau_Hoi_Phong_Van_Xin_Viec.pdf",
+        "page": 7,
+        "question_label": "Q15"
+      },
+      "review_status": "reviewed",
+      "reviewed_by": "dlhdwan",
+      "reviewed_at": "2026-12-03T14:32:23+07:00"
     }
   ]
 }
