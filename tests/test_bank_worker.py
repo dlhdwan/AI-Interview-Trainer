@@ -19,9 +19,9 @@ from tests.test_store_contract import BASE_NOW, DEFAULT_TTL, make_public_plan, m
 import src.worker.handlers as worker_handlers
 import src.worker.main as worker_main
 from scripts._fake_interview import (
+    SAMPLE_CV_PROJECT,
+    SAMPLE_CV_SKILLS,
     SAMPLE_JD,
-    SAMPLE_PITCH,
-    SAMPLE_SKILLS,
     build_fake_llm,
     fake_settings,
 )
@@ -104,7 +104,7 @@ def _worker_settings(**overrides: Any) -> Settings:
     """Tạo Settings giả dùng cho worker."""
     base = Settings(
         _env_file=None,
-        ip_hash_salt=SecretStr("x" * 16),
+        rate_limit_ip_salt=SecretStr("x" * 16),
         worker_max_attempts=3,
         worker_backoff_base_seconds=10,
         worker_job_stale_seconds=600,
@@ -119,9 +119,8 @@ def _sample_candidate() -> CandidateInput:
     """CandidateInput giả khớp với kịch bản build_fake_llm()."""
     return CandidateInput(
         jd_text=SAMPLE_JD,
-        project_pitch=SAMPLE_PITCH,
-        skills=[item.strip() for item in SAMPLE_SKILLS.split(",")],
-        cv_projects=[],
+        skills=list(SAMPLE_CV_SKILLS),
+        cv_projects=[SAMPLE_CV_PROJECT],
         technical_language="vi",
     )
 
@@ -609,7 +608,7 @@ def test_worker_logs_exclude_rubric_jd_transcript_and_exception_text() -> None:
         logs = stream.getvalue()
         assert logs.strip() != ""
         assert SAMPLE_JD not in logs
-        assert SAMPLE_PITCH not in logs
+        assert SAMPLE_CV_PROJECT not in logs
         assert transcript_canary not in logs
         assert "EXCEPTION_CANARY_DO_NOT_LOG" not in logs
         for secret_text in _extract_rubric_secrets(rubric):
@@ -1081,8 +1080,8 @@ def test_worker_passes_probing_patterns_and_non_unknown_bank_version(
         embedding_provider="fake",
         interview_bank_dir=bank_dir,
         vector_db_dir=vector_dir,
-        session_database_url=SecretStr("postgresql://worker_app:x@127.0.0.1:5432/interview"),
-        sealed_database_url=SecretStr("postgresql://worker_app:x@127.0.0.1:5432/sealed"),
+        session_database_url=SecretStr("postgresql://evaluator_app:x@127.0.0.1:5432/interview"),
+        sealed_database_url=SecretStr("postgresql://evaluator_app:x@127.0.0.1:5432/sealed"),
     )
     build_index(cfg, FakeEmbeddingClient(), include_notes=False)
 
@@ -1165,8 +1164,8 @@ def test_worker_warns_and_continues_when_probing_patterns_missing(
         embedding_provider="fake",
         interview_bank_dir=missing_bank,
         vector_db_dir=vector_dir,
-        session_database_url=SecretStr("postgresql://worker_app:x@127.0.0.1:5432/interview"),
-        sealed_database_url=SecretStr("postgresql://worker_app:x@127.0.0.1:5432/sealed"),
+        session_database_url=SecretStr("postgresql://evaluator_app:x@127.0.0.1:5432/interview"),
+        sealed_database_url=SecretStr("postgresql://evaluator_app:x@127.0.0.1:5432/sealed"),
     )
     queue = InMemoryTaskQueue(max_attempts=cfg.worker_max_attempts)
     store = InMemorySessionStore(queue, job_ttl=DEFAULT_TTL)

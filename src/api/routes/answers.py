@@ -93,7 +93,9 @@ def _replay(record: SessionRecord, turn: InterviewTurn, index: int) -> AnswerRes
     return AnswerResponse(
         transcript=turn.answer_raw or "",
         status=record.status,
-        next=question_view(following, record.technical_language) if following else None,
+        next=question_view(following, record.technical_language, record.hr_language)
+        if following
+        else None,
     )
 
 
@@ -144,7 +146,7 @@ async def _answer_text(deps: ApiDeps, record: SessionRecord, answer: _AnswerInpu
     transcription = await transcribe_answer(
         deps.stt,
         answer.audio,
-        language=language_for_stage(stage, plan.technical_language),
+        language=language_for_stage(stage, plan.technical_language, plan.hr_language),
         glossary=trim_glossary(
             ", ".join(plan.glossary), max_tokens=deps.settings.stt_prompt_max_tokens
         ),
@@ -212,7 +214,7 @@ async def submit_answer(session_id: str, request: Request, deps: DepsDep) -> Ans
     return AnswerResponse(
         transcript=text,
         status=updated.status,
-        next=question_view(step.question_turn, record.technical_language)
+        next=question_view(step.question_turn, record.technical_language, record.hr_language)
         if step.question_turn is not None
         else None,
     )

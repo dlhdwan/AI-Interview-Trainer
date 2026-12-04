@@ -2,7 +2,7 @@
 
 Thuộc vùng Agent 1 (được import `src.schemas.sealed` và `retriever`); không đặt trong
 `src/schemas/` vì Agent 2 và API không cần các kiểu này. Chỉ `PlanningResult.plan` được phép
-đi tiếp sang Agent 2; `PlanningResult.rubric` chỉ dành cho Agent 1 và `worker`.
+đi tiếp sang Agent 2; `PlanningResult.rubric` chỉ dành cho Agent 1 và `evaluator`.
 """
 
 from dataclasses import dataclass

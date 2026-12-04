@@ -7,7 +7,7 @@ Dùng cho mọi lần review trước khi merge vào `develop` hoặc `main`. Ng
 Agent 1 giữ rubric niêm phong. Agent 2 phỏng vấn ứng viên và không bao giờ được thấy rubric.
 
 - Các trường rubric niêm phong: `core_technical_truth`, `common_misconceptions_traps`, `must_have_keys`, `red_flags`, tiêu chí Product Thinking.
-- Chỉ được nằm trong: code của Agent 1 (`agent1_evaluator/`), dịch vụ `worker`, adapter của database `sealed`, model rubric niêm phong trong `schemas/sealed.py`. `interview_flow.py` và mọi thứ trong dịch vụ `api` **không** được import rubric.
+- Chỉ được nằm trong: code của Agent 1 (`agent1_evaluator/`), dịch vụ `evaluator`, adapter của database `sealed`, model rubric niêm phong trong `schemas/sealed.py`. `interview_flow.py` và mọi thứ trong dịch vụ `interviewer` **không** được import rubric.
 - **Lỗi** nếu bất kỳ trường nào ở trên có đường đi tới:
   - prompt hoặc payload của Agent 2;
   - JSON response của API (ứng viên mở DevTools là đọc được đáp án);
@@ -18,7 +18,7 @@ Agent 1 giữ rubric niêm phong. Agent 2 phỏng vấn ứng viên và không b
 ## 2. PII và log
 
 - Nội dung JD, CV, transcript, audio không được xuất hiện trong log, exception message hay file trên đĩa. Log chỉ chứa ID phiên và số liệu kỹ thuật.
-- Dữ liệu phải đi qua `pii_redactor` trước khi tới LLM, log hoặc database (PostgreSQL). Ngoài PII (tên, email, số điện thoại, địa chỉ, link, ngày sinh), phải ẩn cả **thuộc tính nhạy cảm**: tên trường, giới tính, tuổi, quê quán. Áp dụng cho JD, Project Pitch, CV **và mọi transcript**, không chỉ CV.
+- Dữ liệu phải đi qua `pii_redactor` trước khi tới LLM, log hoặc database (PostgreSQL). Ngoài PII (tên, email, số điện thoại, địa chỉ, link, ngày sinh), phải ẩn cả **thuộc tính nhạy cảm**: tên trường, giới tính, tuổi, quê quán. Áp dụng cho JD, mọi định dạng CV (PDF, DOCX, TEX) **và mọi transcript**, không chỉ CV.
 - Góp ý CSAT cũng phải qua `pii_redactor`, và bản ghi `feedback/` không được chứa `session_id`.
 - File upload (CV, audio) xử lý trong bộ nhớ. Ghi ra file tạm, kể cả qua cơ chế spool của `UploadFile` (file trên 1 MB), là lỗi.
 

@@ -54,26 +54,26 @@ def test_pending_migrations_rejects_duplicate_version(tmp_path: Path) -> None:
         pending_migrations(tmp_path, applied=0)
 
 
-def test_sealed_init_sql_excludes_api_app() -> None:
-    """migrations/sealed/001_init.sql tuyệt đối không nhắc hoặc cấp quyền cho api_app."""
+def test_sealed_init_sql_excludes_interviewer_app() -> None:
+    """migrations/sealed/001_init.sql tuyệt đối không nhắc hoặc cấp quyền cho interviewer_app."""
     sql_path = PROJECT_ROOT / "migrations" / "sealed" / "001_init.sql"
     content = sql_path.read_text(encoding="utf-8")
     lowered = content.lower()
 
-    assert "api_app" not in lowered
-    assert "worker_app" in lowered
+    assert "interviewer_app" not in lowered
+    assert "evaluator_app" in lowered
     assert "rubrics" in lowered
     assert "schema_migrations" in lowered
 
 
-def test_interview_init_sql_restricts_api_app_privileges() -> None:
-    """api_app không được cấp UPDATE/DELETE trên jobs và không được ghi runtime_config."""
+def test_interview_init_sql_restricts_interviewer_app_privileges() -> None:
+    """interviewer_app không được cấp UPDATE/DELETE trên jobs và không được ghi runtime_config."""
     sql_path = PROJECT_ROOT / "migrations" / "interview" / "001_init.sql"
     content = sql_path.read_text(encoding="utf-8")
     statements = [" ".join(stmt.split()).lower() for stmt in content.split(";") if stmt.strip()]
 
     for stmt in statements:
-        if not stmt.startswith("grant ") or "api_app" not in stmt:
+        if not stmt.startswith("grant ") or "interviewer_app" not in stmt:
             continue
         if " on table jobs " in stmt or " on jobs " in stmt:
             assert "update" not in stmt
@@ -94,9 +94,9 @@ def test_roles_and_databases_script_isolates_sealed_and_has_no_literal_password(
     lowered = normalized.lower()
 
     assert "revoke connect on database sealed from public" in lowered
-    assert "grant connect on database sealed to worker_app" in lowered
+    assert "grant connect on database sealed to evaluator_app" in lowered
     assert not re.search(
-        r"grant\s+connect\s+on\s+database\s+sealed\b[^;]*\bapi_app\b",
+        r"grant\s+connect\s+on\s+database\s+sealed\b[^;]*\binterviewer_app\b",
         lowered,
     )
     assert "nosuperuser" in lowered
@@ -170,10 +170,28 @@ def test_apply_migrations_rejects_missing_or_empty_directory(
         apply_migrations(fake_url, empty_dir)
 
 
-def test_all_sealed_migrations_exclude_api_app() -> None:
-    """Mọi file migration trong migrations/sealed/*.sql tuyệt đối không nhắc api_app."""
+def test_all_sealed_migrations_exclude_interviewer_app() -> None:
+    """Mọi file migration trong migrations/sealed/*.sql tuyệt đối không nhắc interviewer_app."""
     sealed_dir = PROJECT_ROOT / "migrations" / "sealed"
     sql_files = sorted(sealed_dir.glob("*.sql"))
     assert sql_files, "Phải có ít nhất một file migration trong migrations/sealed/."
     for sql_path in sql_files:
-        assert "api_app" not in sql_path.read_text(encoding="utf-8").lower()
+        assert "interviewer_app" not in sql_path.read_text(encoding="utf-8").lower()
+
+
+def test_interview_migrations_include_003_hr_language() -> None:
+    """Thư mục migrations/interview có đủ chuỗi version liên tiếp tới 3 (003_hr_language)."""
+    migrations = pending_migrations(PROJECT_ROOT / "migrations" / "interview", applied=0)
+    versions = [version for version, _ in migrations]
+    assert versions == list(range(1, len(versions) + 1))
+    assert 3 in versions
+
+    path_003 = dict(migrations)[3]
+    assert path_003.name == "003_hr_language.sql"
+    sql = path_003.read_text(encoding="utf-8").lower()
+    assert "hr_language" in sql
+    assert "default 'en'" in sql
+    assert "check" in sql
+    assert "'vi'" in sql
+    assert "'en'" in sql
+    assert "values (3)" in sql

@@ -1,8 +1,8 @@
 # Chạy local: `docker compose up --build` (cần file `.env` ở gốc repo, mẫu là `.env.example`).
 # - `migrate` chạy một lần bằng role chủ sở hữu rồi thoát: áp migration cho cả hai database.
-#   `api` và `worker` chỉ khởi động sau khi `migrate` thoát với mã 0.
-# - `api` (FastAPI, Agent 2) chỉ có URL của database `interview`, không có đường tới rubric.
-# - `worker` (Agent 1) có cả hai database và index RAG mount chỉ-đọc.
+#   `interviewer` và `evaluator` chỉ khởi động sau khi `migrate` thoát với mã 0.
+# - `interviewer` (FastAPI, Agent 2) chỉ có URL của database `interview`, không có đường tới rubric.
+# - `evaluator` (Agent 1) có cả hai database và index RAG mount chỉ-đọc.
 # Container không dùng `env_file`: chỉ các biến liệt kê dưới đây mới vào container.
 x-logging: &default-logging
   driver: json-file
@@ -10,9 +10,10 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
-# Luật buổi phỏng vấn: `api` và `worker` phải dùng cùng giá trị nên gom về một chỗ.
+# Luật buổi phỏng vấn: `interviewer` và `evaluator` phải dùng cùng giá trị nên gom về một chỗ.
 x-interview-rules: &interview-rules
   DEFAULT_TECHNICAL_LANGUAGE: ${DEFAULT_TECHNICAL_LANGUAGE:-vi}
+  DEFAULT_HR_LANGUAGE: ${DEFAULT_HR_LANGUAGE:-en}
   MAX_PROBES_PER_QUESTION: ${MAX_PROBES_PER_QUESTION:-2}
   MAX_MAIN_QUESTIONS: ${MAX_MAIN_QUESTIONS:-10}
   INTERVIEW_TIME_LIMIT_MINUTES: ${INTERVIEW_TIME_LIMIT_MINUTES:-30}
@@ -24,7 +25,7 @@ x-interview-rules: &interview-rules
   STAGE_BUDGET_SCENARIO: ${STAGE_BUDGET_SCENARIO:-1}
   SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-24}
 
-# Cấu hình gọi LLM dùng chung. Client Gemini đòi cả hai tên model khi dựng, nên `api` và `worker`
+# Cấu hình gọi LLM dùng chung. Client Gemini đòi cả hai tên model khi dựng, nên `interviewer` và `evaluator`
 # đều nhận đủ ba biến model (không phải bí mật).
 x-llm-env: &llm-env
   LLM_PROVIDER: ${LLM_PROVIDER:-unconfigured}
@@ -41,9 +42,9 @@ services:
     image: postgres:17.12
     restart: unless-stopped
     environment:
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Thiếu POSTGRES_PASSWORD trong .env}
-      API_APP_PASSWORD: ${API_APP_PASSWORD:?Thiếu API_APP_PASSWORD trong .env}
-      WORKER_APP_PASSWORD: ${WORKER_APP_PASSWORD:?Thiếu WORKER_APP_PASSWORD trong .env}
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?Thiếu DB_ADMIN_PASSWORD trong .env}
+      DB_INTERVIEWER_PASSWORD: ${DB_INTERVIEWER_PASSWORD:?Thiếu DB_INTERVIEWER_PASSWORD trong .env}
+      DB_EVALUATOR_PASSWORD: ${DB_EVALUATOR_PASSWORD:?Thiếu DB_EVALUATOR_PASSWORD trong .env}
     ports:
       # Chỉ bind localhost. Đổi cổng trên máy bằng POSTGRES_HOST_PORT nếu 5432 đã bận.
       - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
@@ -58,7 +59,7 @@ services:
       retries: 10
     logging: *default-logging
 
-  # Chạy một lần rồi thoát. Dùng role chủ sở hữu (không phải api_app/worker_app); idempotent:
+  # Chạy một lần rồi thoát. Dùng role chủ sở hữu (không phải interviewer_app/evaluator_app); idempotent:
   # chạy lại thì báo "đã ở phiên bản mới nhất".
   migrate:
     build: .
@@ -69,8 +70,8 @@ services:
       - -c
       - python -m scripts.migrate --database interview && python -m scripts.migrate --database sealed
     environment:
-      MIGRATION_INTERVIEW_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/interview
-      MIGRATION_SEALED_DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgres:5432/sealed
+      MIGRATION_INTERVIEW_DATABASE_URL: postgresql://postgres:${DB_ADMIN_PASSWORD}@postgres:5432/interview
+      MIGRATION_SEALED_DATABASE_URL: postgresql://postgres:${DB_ADMIN_PASSWORD}@postgres:5432/sealed
     depends_on:
       postgres:
         condition: service_healthy
@@ -79,7 +80,7 @@ services:
       - /tmp:size=16m
     logging: *default-logging
 
-  api:
+  interviewer:
     build: .
     image: ai-interview-trainer:local
     restart: unless-stopped
@@ -98,7 +99,7 @@ services:
       <<: [*llm-env, *interview-rules]
       APP_ENV: ${APP_ENV:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      SESSION_DATABASE_URL: postgresql://api_app:${API_APP_PASSWORD}@postgres:5432/interview
+      SESSION_DATABASE_URL: postgresql://interviewer_app:${DB_INTERVIEWER_PASSWORD}@postgres:5432/interview
       STT_PROVIDER: ${STT_PROVIDER:-unconfigured}
       STT_API_KEY: ${STT_API_KEY:-}
       STT_MODEL: ${STT_MODEL:-whisper-large-v3}
@@ -112,7 +113,7 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:8080,http://localhost:5173}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       # Bắt buộc: muối băm IP phải ổn định qua các lần khởi động lại.
-      IP_HASH_SALT: ${IP_HASH_SALT:?Thiếu IP_HASH_SALT trong .env, xem hướng dẫn tạo ở .env.example}
+      RATE_LIMIT_IP_SALT: ${RATE_LIMIT_IP_SALT:?Thiếu RATE_LIMIT_IP_SALT trong .env, xem hướng dẫn tạo ở .env.example}
       BOT_CHECK_ENABLED: ${BOT_CHECK_ENABLED:-false}
       SESSIONS_PER_IP_PER_HOUR: ${SESSIONS_PER_IP_PER_HOUR:-3}
       # 1 vì mọi request đi qua nginx của `frontend` (nginx ghi đè X-Forwarded-For bằng IP thật).
@@ -137,7 +138,7 @@ services:
       - /tmp:size=16m
     logging: *default-logging
 
-  worker:
+  evaluator:
     build: .
     image: ai-interview-trainer:local
     restart: unless-stopped
@@ -146,16 +147,19 @@ services:
       <<: [*llm-env, *interview-rules]
       APP_ENV: ${APP_ENV:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      SESSION_DATABASE_URL: postgresql://worker_app:${WORKER_APP_PASSWORD}@postgres:5432/interview
-      SEALED_DATABASE_URL: postgresql://worker_app:${WORKER_APP_PASSWORD}@postgres:5432/sealed
+      SESSION_DATABASE_URL: postgresql://evaluator_app:${DB_EVALUATOR_PASSWORD}@postgres:5432/interview
+      SEALED_DATABASE_URL: postgresql://evaluator_app:${DB_EVALUATOR_PASSWORD}@postgres:5432/sealed
       EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-fastembed}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-BAAI/bge-m3}
       EMBEDDING_CACHE_DIR: /app/data/cache/fastembed
+      # Container read-only: huggingface_hub (tải model qua Xet) cần chỗ ghi log và chunk cache,
+      # mặc định là ~/.cache/huggingface nên lỗi "Read-only file system". Trỏ vào volume cache.
+      HF_HOME: /app/data/cache/fastembed/huggingface
       VECTOR_DB_DIR: /app/data/vector_db
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-2}
       RAG_TOPIC_BOOST_WEIGHT: ${RAG_TOPIC_BOOST_WEIGHT:-1.0}
       WORKER_JOB_STALE_SECONDS: ${WORKER_JOB_STALE_SECONDS:-600}
-      # Worker ghi file này mỗi vài giây; healthcheck kiểm file còn mới (vòng sự kiện còn sống).
+      # Evaluator ghi file này mỗi vài giây; healthcheck kiểm file còn mới (vòng sự kiện còn sống).
       WORKER_LIVENESS_FILE: /tmp/worker_alive
     depends_on:
       postgres:
@@ -165,7 +169,7 @@ services:
     volumes:
       # Index RAG dựng sẵn bằng `scripts.ingest_notes`, chỉ đọc.
       - ./data/vector_db:/app/data/vector_db:ro
-      # Khuôn mẫu hỏi xoáy dự án (dữ liệu tự tổng hợp), chỉ đọc; thiếu file thì worker chỉ cảnh báo.
+      # Khuôn mẫu hỏi xoáy dự án (dữ liệu tự tổng hợp), chỉ đọc; thiếu file thì evaluator chỉ cảnh báo.
       - ./data/interview_bank/project_probing_patterns.json:/app/data/interview_bank/project_probing_patterns.json:ro
       # Cache mô hình embedding (named volume, ghi được; không phụ thuộc quyền thư mục trên máy).
       - fastembed_cache:/app/data/cache/fastembed
@@ -178,16 +182,16 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
-      # Lần đầu worker tải mô hình embedding (vài GB) nên cho thời gian khởi động dài.
+      # Lần đầu evaluator tải mô hình embedding (vài GB) nên cho thời gian khởi động dài.
       start_period: 600s
-    # bge-m3 (ONNX, khoảng 2,3 GB) cùng bộ đệm tính toán; chặn để worker không nuốt hết RAM máy.
+    # bge-m3 (ONNX, khoảng 2,3 GB) cùng bộ đệm tính toán; chặn để evaluator không nuốt hết RAM máy.
     mem_limit: 6g
     read_only: true
     tmpfs:
       - /tmp:size=256m
     logging: *default-logging
 
-  # nginx phục vụ bản build React, chuyển `/api/**` sang `api`, gắn header bảo mật.
+  # nginx phục vụ bản build React, chuyển `/api/**` sang `interviewer`, gắn header bảo mật.
   frontend:
     build: ./frontend
     image: ai-interview-trainer-frontend:local
@@ -195,7 +199,7 @@ services:
     ports:
       - "127.0.0.1:${FRONTEND_HOST_PORT:-8080}:8080"
     depends_on:
-      api:
+      interviewer:
         condition: service_healthy
     read_only: true
     tmpfs:

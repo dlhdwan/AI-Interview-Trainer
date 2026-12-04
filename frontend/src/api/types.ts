@@ -40,6 +40,7 @@ export interface SessionView {
   session_id: string;
   status: SessionStatus;
   technical_language: Language;
+  hr_language: Language;
   stage: Stage | null;
   stage_index: number | null;
   main_questions_asked: number;
@@ -181,9 +182,8 @@ export interface EvaluationReport {
 
 export interface CreateSessionInput {
   jd: string;
-  projectPitch: string;
-  skills?: string;
-  cv?: File | null;
+  cv: File;
   technicalLanguage: Language;
+  hrLanguage: Language;
   consent: boolean;
 }

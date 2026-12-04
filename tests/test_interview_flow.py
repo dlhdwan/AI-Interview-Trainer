@@ -12,7 +12,7 @@ from pydantic import BaseModel, ValidationError
 from src.core.config import PROJECT_ROOT, Settings, get_settings
 from src.core.errors import InterviewFlowError, SessionConflictError
 from src.interview_flow import (
-    ENGLISH_ONLY_STAGES,
+    HR_STAGES,
     STAGE_ORDER,
     EndDecision,
     FlowLimits,
@@ -69,6 +69,7 @@ def _step_clock(step: int) -> datetime:
 
 def _make_plan(
     technical_language: Language = "vi",
+    hr_language: Language = "en",
     *,
     extra_topics: list[TopicPublic] | None = None,
     extra_jd_requirements: list[JdRequirement] | None = None,
@@ -175,6 +176,7 @@ def _make_plan(
 
     return PublicInterviewPlan(
         technical_language=technical_language,
+        hr_language=hr_language,
         jd_requirements=jd_reqs,
         stage_plan=stage_plan,
         topics=topics,
@@ -310,8 +312,8 @@ def _is_jd_covered(state: IsolatedInterviewSessionState, req_id: str) -> bool:
 # --- 1. Hằng số & lỗi nghiệp vụ ---
 
 
-def test_constants_stage_order_and_english_only_stages() -> None:
-    """STAGE_ORDER giữ đúng 6 giai đoạn và ENGLISH_ONLY_STAGES chỉ gồm giai đoạn đầu."""
+def test_constants_stage_order_and_hr_stages() -> None:
+    """STAGE_ORDER giữ đúng 6 giai đoạn và HR_STAGES gồm intro_project và scenario."""
     assert get_args(Stage) == STAGE_ORDER
     assert STAGE_ORDER == (
         "intro_project",
@@ -321,7 +323,7 @@ def test_constants_stage_order_and_english_only_stages() -> None:
         "jd_gap",
         "scenario",
     )
-    assert frozenset({"intro_project"}) == ENGLISH_ONLY_STAGES
+    assert frozenset({"intro_project", "scenario"}) == HR_STAGES
 
 
 def test_interview_flow_error_metadata() -> None:
@@ -336,29 +338,186 @@ def test_interview_flow_error_metadata() -> None:
 
 
 @pytest.mark.parametrize(
-    ("stage", "technical_language", "expected"),
+    ("stage", "technical_language", "hr_language", "expected"),
     [
-        ("intro_project", "vi", "en"),
-        ("intro_project", "en", "en"),
-        ("project_deep_dive", "vi", "vi"),
-        ("project_deep_dive", "en", "en"),
-        ("skills", "vi", "vi"),
-        ("skills", "en", "en"),
-        ("technical", "vi", "vi"),
-        ("technical", "en", "en"),
-        ("jd_gap", "vi", "vi"),
-        ("jd_gap", "en", "en"),
-        ("scenario", "vi", "vi"),
-        ("scenario", "en", "en"),
+        (
+            stage,
+            tech_lang,
+            hr_lang,
+            hr_lang if stage in ("intro_project", "scenario") else tech_lang,
+        )
+        for tech_lang in ("vi", "en")
+        for hr_lang in ("vi", "en")
+        for stage in STAGE_ORDER
     ],
 )
 def test_language_for_stage(
     stage: Stage,
     technical_language: Language,
+    hr_language: Language,
     expected: Language,
 ) -> None:
-    """Giai đoạn 1 luôn dùng tiếng Anh; từ giai đoạn 2 trở đi theo technical_language."""
-    assert language_for_stage(stage, technical_language) == expected
+    """intro_project và scenario theo hr_language; các giai đoạn 2-5 theo technical_language."""
+    assert language_for_stage(stage, technical_language, hr_language) == expected
+
+
+def test_state_plan_hr_language_mismatch_raises_interview_flow_error() -> None:
+    """Lệch hr_language giữa state và plan báo InterviewFlowError ở mọi hàm flow."""
+    plan_en = _make_plan(technical_language="vi", hr_language="en")
+    plan_vi = _make_plan(technical_language="vi", hr_language="vi")
+    limits = _make_limits()
+    raw = IsolatedInterviewSessionState.from_plan("sess_hr_mismatch", plan_en)
+
+    with pytest.raises(InterviewFlowError):
+        start_interview(raw, plan_vi, now=NOW0)
+
+    started, first_dec = start_interview(raw, plan_en, now=NOW0)
+    with pytest.raises(InterviewFlowError):
+        apply_decision(
+            started,
+            plan_vi,
+            first_dec,
+            turn_id="turn_1",
+            question="Please introduce yourself.",
+            now=_step_clock(1),
+            topic_id="T0",
+        )
+
+    asked = apply_decision(
+        started,
+        plan_en,
+        first_dec,
+        turn_id="turn_1",
+        question="Please introduce yourself.",
+        now=_step_clock(1),
+        topic_id="T0",
+    )
+    assess = PreliminaryAssessment(topic_status="solid", proposed_action="next_main")
+    with pytest.raises(InterviewFlowError):
+        record_answer(
+            asked,
+            plan_vi,
+            turn_id="turn_1",
+            answer_raw="I built a RAG chatbot.",
+            assessment=assess,
+            now=_step_clock(2),
+        )
+
+    answered = record_answer(
+        asked,
+        plan_en,
+        turn_id="turn_1",
+        answer_raw="I built a RAG chatbot.",
+        assessment=assess,
+        now=_step_clock(2),
+    )
+    with pytest.raises(InterviewFlowError):
+        decide_next(answered, plan_vi, assess, now=_step_clock(3), limits=limits)
+
+
+def test_flow_decisions_use_hr_language_for_intro_and_scenario_and_tech_for_middle() -> None:
+    """Quyết định flow chọn hr_language cho intro/scenario và technical_language cho 2-5."""
+    plan = _make_plan(technical_language="en", hr_language="vi")
+    limits = _make_limits()
+    raw = IsolatedInterviewSessionState.from_plan("sess_2lang", plan)
+
+    started, d_intro = start_interview(raw, plan, now=NOW0)
+    assert d_intro.stage == "intro_project"
+    assert d_intro.language == "vi"
+
+    state = apply_decision(
+        started,
+        plan,
+        d_intro,
+        turn_id="turn_1",
+        question="Hãy giới thiệu bản thân và dự án của bạn.",
+        now=_step_clock(1),
+        topic_id="T0",
+    )
+    assess_end = PreliminaryAssessment(topic_status="solid", proposed_action="end_stage")
+    state = record_answer(
+        state,
+        plan,
+        turn_id="turn_1",
+        answer_raw="Em làm chatbot RAG.",
+        assessment=assess_end,
+        now=_step_clock(2),
+    )
+    d_proj = decide_next(state, plan, assess_end, now=_step_clock(3), limits=limits)
+    assert isinstance(d_proj, StageChangeDecision)
+    assert d_proj.to_stage == "project_deep_dive"
+    assert d_proj.language == "en"
+
+    state = apply_decision(
+        state,
+        plan,
+        d_proj,
+        turn_id="turn_2",
+        question="How did you split train and test data?",
+        now=_step_clock(4),
+        topic_id="T1",
+    )
+    assess_probe = PreliminaryAssessment(
+        topic_status="weak",
+        proposed_action="probe",
+        probe_type="fundamental_drill_down",
+    )
+    state_p = record_answer(
+        state,
+        plan,
+        turn_id="turn_2",
+        answer_raw="I scaled before splitting.",
+        assessment=assess_probe,
+        now=_step_clock(5),
+    )
+    d_proj_probe = decide_next(state_p, plan, assess_probe, now=_step_clock(6), limits=limits)
+    assert isinstance(d_proj_probe, ProbeDecision)
+    assert d_proj_probe.stage == "project_deep_dive"
+    assert d_proj_probe.language == "en"
+
+    state_tech, step = _advance_to_stage(plan, "technical", limits, cover_r1=True)
+    assess_tech_done = PreliminaryAssessment(
+        topic_status="solid",
+        jd_requirements_answered=["R2"],
+        proposed_action="end_stage",
+    )
+    state_tech = record_answer(
+        state_tech,
+        plan,
+        turn_id=state_tech.turns[-1].turn_id,
+        answer_raw="I evaluated Recall@K and faithfulness.",
+        assessment=assess_tech_done,
+        now=_step_clock(step),
+    )
+    d_scen = decide_next(
+        state_tech, plan, assess_tech_done, now=_step_clock(step + 1), limits=limits
+    )
+    assert isinstance(d_scen, StageChangeDecision)
+    assert d_scen.to_stage == "scenario"
+    assert d_scen.language == "vi"
+
+    state_scen = apply_decision(
+        state_tech,
+        plan,
+        d_scen,
+        turn_id="turn_scen",
+        question="Khi dữ liệu lệch phân phối trên production, bạn làm gì?",
+        now=_step_clock(step + 2),
+    )
+    state_scen = record_answer(
+        state_scen,
+        plan,
+        turn_id="turn_scen",
+        answer_raw="Em sẽ theo dõi log.",
+        assessment=assess_probe,
+        now=_step_clock(step + 3),
+    )
+    d_scen_probe = decide_next(
+        state_scen, plan, assess_probe, now=_step_clock(step + 4), limits=limits
+    )
+    assert isinstance(d_scen_probe, ProbeDecision)
+    assert d_scen_probe.stage == "scenario"
+    assert d_scen_probe.language == "vi"
 
 
 def test_next_stage_sequence() -> None:

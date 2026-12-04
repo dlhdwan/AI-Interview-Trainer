@@ -50,7 +50,7 @@ P1_P2_SETTINGS_FIELDS: frozenset[str] = frozenset(
         # P2
         "allowed_origins",
         "cookie_secure",
-        "ip_hash_salt",
+        "rate_limit_ip_salt",
         "trusted_proxy_hops",
         "bot_check_enabled",
         "sessions_per_ip_per_hour",
@@ -167,7 +167,7 @@ def _is_localhost_port(port_entry: Any) -> bool:
 
 
 def _is_api_localhost_8000_port(port_entry: Any) -> bool:
-    """Kiểm tra khai báo port của api có bind 127.0.0.1:8000->8000 hay không."""
+    """Kiểm tra khai báo port của interviewer có bind 127.0.0.1:8000->8000 hay không."""
     if isinstance(port_entry, dict):
         host_ip = str(port_entry.get("host_ip", ""))
         published = str(port_entry.get("published", ""))
@@ -248,7 +248,7 @@ def _is_secret_env_key(key: str) -> bool:
     return (
         "PASSWORD" in upper
         or upper.endswith("_API_KEY")
-        or upper == "IP_HASH_SALT"
+        or upper == "RATE_LIMIT_IP_SALT"
         or upper.endswith("_SECRET")
         or upper.endswith("_TOKEN")
     )
@@ -383,29 +383,29 @@ def test_compose_has_required_services_with_healthcheck_depends_on_and_read_only
     compose = _load_compose()
     services = compose["services"]
 
-    for name in ("postgres", "api", "worker"):
+    for name in ("postgres", "interviewer", "evaluator"):
         assert name in services, f"Thiếu service '{name}' trong docker-compose.yml"
         assert isinstance(services[name], dict)
 
-    for healthy_svc in ("postgres", "api"):
+    for healthy_svc in ("postgres", "interviewer"):
         healthcheck = services[healthy_svc].get("healthcheck")
         assert isinstance(healthcheck, dict), f"Service '{healthy_svc}' thiếu healthcheck"
         assert "test" in healthcheck, f"Healthcheck của '{healthy_svc}' thiếu 'test'"
 
-    api_depends = services["api"].get("depends_on")
-    assert isinstance(api_depends, dict), "api.depends_on phải là mapping có condition"
+    api_depends = services["interviewer"].get("depends_on")
+    assert isinstance(api_depends, dict), "interviewer.depends_on phải là mapping có condition"
     if "postgres" in api_depends:
         assert isinstance(api_depends["postgres"], dict)
         assert api_depends["postgres"].get("condition") == "service_healthy"
 
-    worker_depends = services["worker"].get("depends_on")
+    worker_depends = services["evaluator"].get("depends_on")
     if worker_depends is not None:
         assert isinstance(worker_depends, dict)
         if "postgres" in worker_depends:
             assert isinstance(worker_depends["postgres"], dict)
             assert worker_depends["postgres"].get("condition") == "service_healthy"
 
-    for ro_svc in ("api", "worker"):
+    for ro_svc in ("interviewer", "evaluator"):
         assert services[ro_svc].get("read_only") is True, f"'{ro_svc}' phải đặt read_only: true"
         tmpfs_list = _normalize_tmpfs(services[ro_svc].get("tmpfs"))
         assert any(item == "/tmp" or item.startswith("/tmp:") for item in tmpfs_list), (
@@ -414,9 +414,9 @@ def test_compose_has_required_services_with_healthcheck_depends_on_and_read_only
 
 
 def test_compose_api_isolated_from_sealed_db_worker_credentials_and_data_volumes() -> None:
-    """Service api không nhận SEALED_DATABASE_URL, env_file, khóa worker hay mount data."""
+    """interviewer không nhận SEALED_DATABASE_URL, env_file, khóa evaluator hay mount data."""
     compose = _load_compose()
-    api_svc = compose["services"]["api"]
+    api_svc = compose["services"]["interviewer"]
     api_env = _normalize_env(api_svc.get("environment"))
 
     assert "SEALED_DATABASE_URL" not in api_env
@@ -425,11 +425,15 @@ def test_compose_api_isolated_from_sealed_db_worker_credentials_and_data_volumes
     for key, val in api_env.items():
         if val is None:
             continue
-        assert "WORKER_APP_PASSWORD" not in val, f"api.environment[{key}] chứa WORKER_APP_PASSWORD"
-        assert "worker_app" not in val, f"api.environment[{key}] chứa role worker_app"
-        assert "/sealed" not in val, f"api.environment[{key}] trỏ tới database /sealed"
+        assert "DB_EVALUATOR_PASSWORD" not in val, (
+            f"interviewer.environment[{key}] chứa DB_EVALUATOR_PASSWORD"
+        )
+        assert "evaluator_app" not in val, f"interviewer.environment[{key}] chứa role evaluator_app"
+        assert "/sealed" not in val, f"interviewer.environment[{key}] trỏ tới database /sealed"
 
-    assert not api_svc.get("env_file"), "api không được dùng env_file để tránh lọt biến nhạy cảm"
+    assert not api_svc.get("env_file"), (
+        "interviewer không được dùng env_file để tránh lọt biến nhạy cảm"
+    )
 
     for source, target, _ in _normalize_volumes(api_svc.get("volumes")):
         combined = f"{source} {target}".lower()
@@ -438,23 +442,23 @@ def test_compose_api_isolated_from_sealed_db_worker_credentials_and_data_volumes
 
 
 def test_compose_worker_has_sealed_db_readonly_vector_db_and_no_ports() -> None:
-    """Service worker có SEALED_DATABASE_URL, volume vector_db chỉ đọc (:ro) và không mở cổng."""
+    """Service evaluator có SEALED_DATABASE_URL, volume vector_db chỉ đọc (:ro) và không mở cổng."""
     compose = _load_compose()
-    worker_svc = compose["services"]["worker"]
+    worker_svc = compose["services"]["evaluator"]
     worker_env = _normalize_env(worker_svc.get("environment"))
 
     sealed_url = worker_env.get("SEALED_DATABASE_URL")
-    assert sealed_url, "worker phải được cấp SEALED_DATABASE_URL"
+    assert sealed_url, "evaluator phải được cấp SEALED_DATABASE_URL"
 
     volumes = _normalize_volumes(worker_svc.get("volumes"))
     vector_volumes = [
         (src, tgt, ro) for src, tgt, ro in volumes if "vector_db" in src or "vector_db" in tgt
     ]
-    assert vector_volumes, "worker phải mount volume vector_db"
+    assert vector_volumes, "evaluator phải mount volume vector_db"
     for src, tgt, ro in vector_volumes:
-        assert ro is True, f"Volume vector_db ({src}:{tgt}) của worker phải là :ro"
+        assert ro is True, f"Volume vector_db ({src}:{tgt}) của evaluator phải là :ro"
 
-    assert not worker_svc.get("ports"), "worker không được mở ports"
+    assert not worker_svc.get("ports"), "evaluator không được mở ports"
 
 
 def _load_dev_compose() -> dict[str, Any]:
@@ -467,7 +471,7 @@ def _load_dev_compose() -> dict[str, Any]:
 
 
 def test_compose_ports_bind_localhost_only_and_api_not_exposed() -> None:
-    """Mọi ports chỉ bind 127.0.0.1; `api` chỉ đi qua nginx, chỉ file dev mới mở 127.0.0.1:8000."""
+    """Ports chỉ bind 127.0.0.1; `interviewer` đi qua nginx, chỉ file dev mở 127.0.0.1:8000."""
     compose = _load_compose()
     services = compose["services"]
 
@@ -479,45 +483,47 @@ def test_compose_ports_bind_localhost_only_and_api_not_exposed() -> None:
                 f"Service '{svc_name}' mở cổng ngoài localhost: {port_entry}"
             )
 
-    assert not services["api"].get("ports"), "api không được mở cổng ra máy (đi qua frontend)"
+    assert not services["interviewer"].get("ports"), (
+        "interviewer không được mở cổng ra máy (đi qua frontend)"
+    )
     frontend_ports = services["frontend"].get("ports") or []
     assert frontend_ports, "frontend phải mở cổng giao diện trên 127.0.0.1"
 
     dev_services = _load_dev_compose()["services"]
-    dev_api_ports = dev_services["api"].get("ports") or []
+    dev_api_ports = dev_services["interviewer"].get("ports") or []
     assert any(_is_api_localhost_8000_port(p) for p in dev_api_ports), (
-        f"docker-compose.dev.yml phải mở api ở 127.0.0.1:8000, hiện có: {dev_api_ports}"
+        f"docker-compose.dev.yml phải mở interviewer ở 127.0.0.1:8000, hiện có: {dev_api_ports}"
     )
 
 
 def test_compose_database_roles_and_postgres_password_isolated() -> None:
-    """api dùng role api_app, worker dùng worker_app, không dịch vụ nào ngoài postgres có PG pw."""
+    """Mỗi dịch vụ dùng đúng role của mình; ngoài postgres không ai có PG pw."""
     compose = _load_compose()
     services = compose["services"]
 
-    api_env = _normalize_env(services["api"].get("environment"))
+    api_env = _normalize_env(services["interviewer"].get("environment"))
     api_url = api_env.get("SESSION_DATABASE_URL") or ""
     api_match = URL_CREDENTIAL_RE.search(api_url)
-    assert api_match is not None, "api phải cấu hình SESSION_DATABASE_URL có thông tin role"
-    assert api_match.group(1) == "api_app"
+    assert api_match is not None, "interviewer phải cấu hình SESSION_DATABASE_URL có thông tin role"
+    assert api_match.group(1) == "interviewer_app"
 
-    worker_env = _normalize_env(services["worker"].get("environment"))
+    worker_env = _normalize_env(services["evaluator"].get("environment"))
     for url_key in ("SESSION_DATABASE_URL", "SEALED_DATABASE_URL"):
         url_val = worker_env.get(url_key) or ""
         match = URL_CREDENTIAL_RE.search(url_val)
-        assert match is not None, f"worker.{url_key} thiếu thông tin role"
-        assert match.group(1) == "worker_app"
+        assert match is not None, f"evaluator.{url_key} thiếu thông tin role"
+        assert match.group(1) == "evaluator_app"
     assert worker_env["SEALED_DATABASE_URL"].rstrip("/").endswith("/sealed")  # type: ignore[union-attr]
 
     for svc_name, svc_cfg in services.items():
         if svc_name in {"postgres", "migrate"}:
             continue
         env_map = _normalize_env(svc_cfg.get("environment"))
-        assert "POSTGRES_PASSWORD" not in env_map
+        assert "DB_ADMIN_PASSWORD" not in env_map
         for key, val in env_map.items():
             if val is not None:
-                assert "POSTGRES_PASSWORD" not in val, (
-                    f"{svc_name}.environment[{key}] không được tham chiếu POSTGRES_PASSWORD"
+                assert "DB_ADMIN_PASSWORD" not in val, (
+                    f"{svc_name}.environment[{key}] không được tham chiếu DB_ADMIN_PASSWORD"
                 )
 
     if "migrate" in services:
@@ -525,13 +531,17 @@ def test_compose_database_roles_and_postgres_password_isolated() -> None:
         for key, val in migrate_env.items():
             if val is None:
                 continue
-            assert "api_app" not in val, f"migrate.environment[{key}] không được dùng api_app"
-            assert "worker_app" not in val, f"migrate.environment[{key}] không được dùng worker_app"
+            assert "interviewer_app" not in val, (
+                f"migrate.environment[{key}] không được dùng interviewer_app"
+            )
+            assert "evaluator_app" not in val, (
+                f"migrate.environment[{key}] không được dùng evaluator_app"
+            )
 
-    assert "API_APP_PASSWORD" not in worker_env
+    assert "DB_INTERVIEWER_PASSWORD" not in worker_env
     for val in worker_env.values():
         if val is not None:
-            assert "API_APP_PASSWORD" not in val
+            assert "DB_INTERVIEWER_PASSWORD" not in val
 
 
 def test_compose_has_no_hardcoded_secrets_or_passwords() -> None:
@@ -628,13 +638,13 @@ def test_env_example_secrets_empty_and_settings_fields_covered() -> None:
     active_vars, all_declared_vars = _parse_env_example(ENV_EXAMPLE_PATH)
 
     core_secrets = (
-        "POSTGRES_PASSWORD",
-        "API_APP_PASSWORD",
-        "WORKER_APP_PASSWORD",
+        "DB_ADMIN_PASSWORD",
+        "DB_INTERVIEWER_PASSWORD",
+        "DB_EVALUATOR_PASSWORD",
         "LLM_API_KEY",
         "STT_API_KEY",
         "EMBEDDING_API_KEY",
-        "IP_HASH_SALT",
+        "RATE_LIMIT_IP_SALT",
     )
     for key in core_secrets:
         assert key in active_vars, f".env.example thiếu khai báo biến '{key}'"
@@ -738,17 +748,17 @@ def _extract_copy_chown_and_paths(args: str) -> tuple[str | None, list[str]]:
 def test_compose_and_env_example_configure_trusted_proxy_hops() -> None:
     """Compose mặc định 1 hop (nginx của frontend); file dev đặt 0; .env.example khai báo 1."""
     compose = _load_compose()
-    api_env = _normalize_env(compose["services"]["api"].get("environment"))
+    api_env = _normalize_env(compose["services"]["interviewer"].get("environment"))
 
-    assert "TRUSTED_PROXY_HOPS" in api_env, "api.environment thiếu biến TRUSTED_PROXY_HOPS"
+    assert "TRUSTED_PROXY_HOPS" in api_env, "interviewer.environment thiếu biến TRUSTED_PROXY_HOPS"
     compose_val = (api_env["TRUSTED_PROXY_HOPS"] or "").strip()
     assert compose_val in {"1", "${TRUSTED_PROXY_HOPS:-1}"}, (
         f"TRUSTED_PROXY_HOPS trong compose phải mặc định 1, hiện tại: {compose_val!r}"
     )
 
-    dev_env = _normalize_env(_load_dev_compose()["services"]["api"].get("environment"))
+    dev_env = _normalize_env(_load_dev_compose()["services"]["interviewer"].get("environment"))
     assert (dev_env.get("TRUSTED_PROXY_HOPS") or "").strip() == "0", (
-        "docker-compose.dev.yml mở thẳng api nên phải đặt TRUSTED_PROXY_HOPS=0"
+        "docker-compose.dev.yml mở thẳng interviewer nên phải đặt TRUSTED_PROXY_HOPS=0"
     )
 
     assert ENV_EXAMPLE_PATH.is_file(), f"Thiếu file {ENV_EXAMPLE_PATH}"
@@ -871,7 +881,7 @@ def test_dockerignore_keeps_migrations_directory() -> None:
 
 
 def test_compose_migrate_service_and_service_completed_dependencies() -> None:
-    """Compose có service migrate một lần; api và worker đợi migrate hoàn tất thành công."""
+    """Có service migrate chạy một lần; interviewer và evaluator đợi migrate xong."""
     compose = _load_compose()
     services = compose["services"]
     assert "migrate" in services, "docker-compose.yml thiếu service migrate"
@@ -890,54 +900,54 @@ def test_compose_migrate_service_and_service_completed_dependencies() -> None:
     assert isinstance(mig_depends.get("postgres"), dict)
     assert mig_depends["postgres"].get("condition") == "service_healthy"
 
-    for svc_name in ("api", "worker"):
+    for svc_name in ("interviewer", "evaluator"):
         depends = services[svc_name].get("depends_on")
         assert isinstance(depends, dict), f"{svc_name}.depends_on phải là mapping"
         assert isinstance(depends.get("migrate"), dict), f"{svc_name} phải phụ thuộc migrate"
         assert depends["migrate"].get("condition") == "service_completed_successfully"
 
 
-def test_compose_requires_ip_hash_salt() -> None:
-    """Service api trong compose bắt buộc phải có IP_HASH_SALT qua toán tử :?."""
+def test_compose_requires_rate_limit_ip_salt() -> None:
+    """Service interviewer trong compose bắt buộc phải có RATE_LIMIT_IP_SALT qua toán tử :?."""
     compose = _load_compose()
-    api_env = _normalize_env(compose["services"]["api"].get("environment"))
-    val = (api_env.get("IP_HASH_SALT") or "").strip()
-    assert re.fullmatch(r"\$\{IP_HASH_SALT:\?[^}]*\}", val), (
-        f"IP_HASH_SALT trong compose phải bắt buộc với :?, hiện tại: {val!r}"
+    api_env = _normalize_env(compose["services"]["interviewer"].get("environment"))
+    val = (api_env.get("RATE_LIMIT_IP_SALT") or "").strip()
+    assert re.fullmatch(r"\$\{RATE_LIMIT_IP_SALT:\?[^}]*\}", val), (
+        f"RATE_LIMIT_IP_SALT trong compose phải bắt buộc với :?, hiện tại: {val!r}"
     )
 
 
 def test_compose_shared_interview_rules_anchor_named_fastembed_volume_and_worker_hardening() -> (
     None
 ):
-    """Compose dùng anchor chung cho luật phỏng vấn, named volume fastembed và worker hardened."""
+    """Anchor chung cho luật phỏng vấn, named volume fastembed và evaluator hardened."""
     raw_text = COMPOSE_PATH.read_text(encoding="utf-8")
     anchors = {
         name for name in re.findall(r"&([A-Za-z0-9_-]+)", raw_text) if name != "default-logging"
     }
     assert any(len(re.findall(rf"\*{re.escape(name)}\b", raw_text)) >= 2 for name in anchors), (
-        "docker-compose.yml phải có anchor YAML chung cho các biến dùng lại ở api và worker"
+        "docker-compose.yml phải có anchor YAML chung cho biến dùng ở interviewer và evaluator"
     )
 
     compose = _load_compose()
     services = compose["services"]
-    api_env = _normalize_env(services["api"].get("environment"))
-    worker_env = _normalize_env(services["worker"].get("environment"))
+    api_env = _normalize_env(services["interviewer"].get("environment"))
+    worker_env = _normalize_env(services["evaluator"].get("environment"))
 
     for key in INTERVIEW_RULE_ENV_KEYS:
-        assert key in api_env, f"api.environment thiếu biến luật phỏng vấn {key}"
-        assert key in worker_env, f"worker.environment thiếu biến luật phỏng vấn {key}"
-        assert api_env[key] == worker_env[key], f"Biến {key} lệch giữa api và worker"
+        assert key in api_env, f"interviewer.environment thiếu biến luật phỏng vấn {key}"
+        assert key in worker_env, f"evaluator.environment thiếu biến luật phỏng vấn {key}"
+        assert api_env[key] == worker_env[key], f"Biến {key} lệch giữa interviewer và evaluator"
 
     top_volumes = compose.get("volumes")
     assert isinstance(top_volumes, dict) and "fastembed_cache" in top_volumes
 
-    worker_svc = services["worker"]
+    worker_svc = services["evaluator"]
     worker_vols = _normalize_volumes(worker_svc.get("volumes"))
     fastembed_vols = [
         (src, tgt, ro) for src, tgt, ro in worker_vols if "fastembed" in src or "fastembed" in tgt
     ]
-    assert fastembed_vols, "worker phải gắn volume cache fastembed"
+    assert fastembed_vols, "evaluator phải gắn volume cache fastembed"
     for src, _tgt, ro in fastembed_vols:
         assert src == "fastembed_cache"
         assert not src.startswith(".") and not src.startswith("/")
@@ -948,7 +958,7 @@ def test_compose_shared_interview_rules_anchor_named_fastembed_volume_and_worker
         for src, tgt, ro in worker_vols
         if "project_probing_patterns" in src or "project_probing_patterns" in tgt
     ]
-    assert probing_vols, "worker phải mount chỉ đọc project_probing_patterns.json"
+    assert probing_vols, "evaluator phải mount chỉ đọc project_probing_patterns.json"
     assert all(ro is True for _, _, ro in probing_vols)
 
     worker_hc = worker_svc.get("healthcheck")
@@ -960,7 +970,7 @@ def test_compose_shared_interview_rules_anchor_named_fastembed_volume_and_worker
         else {}
     )
     has_mem_limit = bool(worker_svc.get("mem_limit") or deploy_limits.get("memory"))
-    assert has_mem_limit, "worker phải có giới hạn bộ nhớ (mem_limit hoặc deploy.limits.memory)"
+    assert has_mem_limit, "evaluator phải có giới hạn bộ nhớ (mem_limit hoặc deploy.limits.memory)"
 
 
 def test_ci_workflow_has_postgres_db_tests_and_docker_build() -> None:

@@ -19,6 +19,7 @@ function makeSession(overrides?: Partial<SessionView>): SessionView {
     session_id: "sess_1",
     status: "interviewing",
     technical_language: "vi",
+    hr_language: "en",
     stage: "intro_project",
     stage_index: 1,
     main_questions_asked: 1,

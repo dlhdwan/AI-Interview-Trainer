@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import tempfile
 from datetime import datetime, timedelta
 from typing import Any
@@ -26,22 +27,27 @@ from tests.test_store_contract import (  # noqa: E402
 from src.adapters.fake_llm import FakeLLM  # noqa: E402
 from src.adapters.memory_stores import InMemorySessionStore, InMemoryTaskQueue  # noqa: E402
 from src.agent2_interviewer.interviewer import Interviewer  # noqa: E402
+from src.agent2_interviewer.schemas import ForcedQuestion, InterviewerDecision  # noqa: E402
 from src.api.deps import ApiDeps  # noqa: E402
 from src.api.main import create_app  # noqa: E402
 from src.api.routes import sessions as sessions_route  # noqa: E402
 from src.api.security import SESSION_COOKIE  # noqa: E402
+from src.api.views import question_view  # noqa: E402
 from src.core.config import Settings  # noqa: E402
+from src.core.errors import ExternalProviderError, StorageError  # noqa: E402
 from src.intake.cv_extractor import CvExtraction  # noqa: E402
 from src.interview_flow import FlowLimits  # noqa: E402
 from src.ports.session_store import FeedbackRecord, RuntimeConfig  # noqa: E402
+from src.schemas.public import InterviewTurn, Language, Stage  # noqa: E402
 from src.schemas.report import EvaluationReport  # noqa: E402
 
 ALLOWED_ORIGIN = "http://localhost:8080"
 _VALID_JD = (
     "Tuyển dụng thực tập sinh AI/ML: nắm vững kiểm soát data leakage, PyTorch và pipeline RAG."
 )
-_VALID_PITCH = (
-    "Em xây dựng hệ thống phân loại đánh giá khách hàng bằng PyTorch và truy xuất tài liệu RAG."
+_SAMPLE_CV_TEXT = (
+    "Technical Projects: Built an internal document Q&A pipeline using PyTorch, FAISS, "
+    "BM25 and FastAPI with strict train/test separation and evaluation metrics."
 )
 
 
@@ -91,12 +97,40 @@ def _make_settings(**overrides: Any) -> Settings:
         "_env_file": None,
         "allowed_origins": [ALLOWED_ORIGIN],
         "cookie_secure": False,
-        "ip_hash_salt": SecretStr("x" * 16),
+        "rate_limit_ip_salt": SecretStr("x" * 16),
         "embedding_provider": "fake",
         "sessions_per_ip_per_hour": 20,
     }
     params.update(overrides)
     return Settings(**params)
+
+
+def _make_pdf_bytes(text: str) -> bytes:
+    """Tạo file PDF hợp lệ có lớp văn bản hoàn toàn trong bộ nhớ."""
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 72), text)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+_VALID_CV_PDF: bytes = _make_pdf_bytes(_SAMPLE_CV_TEXT)
+
+
+def _default_llm(count: int = 20) -> FakeLLM:
+    """FakeLLM sẵn danh sách CvExtraction hợp lệ để dùng lại qua nhiều lượt POST /sessions."""
+    return FakeLLM(
+        structured_responses={
+            CvExtraction: [
+                CvExtraction(
+                    projects=["Hệ thống phân loại đánh giá khách hàng bằng PyTorch và RAG."],
+                    skills=["PyTorch", "RAG"],
+                )
+            ]
+            * count
+        }
+    )
 
 
 def _build_api(
@@ -110,7 +144,7 @@ def _build_api(
     clk = _FakeClock()
     queue = InMemoryTaskQueue(max_attempts=cfg.worker_max_attempts)
     store = _SpySessionStore(queue, job_ttl=DEFAULT_TTL, runtime_config=runtime_config)
-    fake_llm = llm or FakeLLM()
+    fake_llm = llm or _default_llm()
     interviewer = Interviewer(fake_llm, limits=FlowLimits.from_settings(cfg), settings=cfg)
     deps = ApiDeps(
         settings=cfg,
@@ -123,35 +157,24 @@ def _build_api(
     return create_app(deps), store, queue, clk, cfg
 
 
-def _make_pdf_bytes(text: str) -> bytes:
-    """Tạo file PDF hợp lệ có lớp văn bản hoàn toàn trong bộ nhớ."""
-    doc = pymupdf.open()
-    page = doc.new_page()
-    page.insert_text((72, 72), text)
-    data = doc.tobytes()
-    doc.close()
-    return data
-
-
 def _create_via_http(client: TestClient, *, jd: str = _VALID_JD) -> str:
-    """Gọi POST /api/v1/sessions hợp lệ và trả về session_id."""
+    """Gọi POST /api/v1/sessions hợp lệ kèm JD và file CV PDF, trả về session_id."""
     res = client.post(
         "/api/v1/sessions",
         data={
             "jd": jd,
-            "project_pitch": _VALID_PITCH,
-            "skills": "PyTorch, RAG",
             "technical_language": "vi",
             "consent": "true",
         },
+        files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
         headers={"Origin": ALLOWED_ORIGIN},
     )
     assert res.status_code == 202
     return str(res.json()["session_id"])
 
 
-def test_create_session_without_cv_redacts_pii_and_enqueues_plan() -> None:
-    """Tạo phiên hợp lệ trả 202 planning, đặt cookie, ẩn PII và thêm job plan."""
+def test_create_session_redacts_pii_and_enqueues_plan() -> None:
+    """Tạo phiên hợp lệ kèm CV PDF trả 202 planning, đặt cookie, ẩn PII và thêm job plan."""
     app, store, queue, clk, _ = _build_api()
     canary_email = "jd.canary@example.com"
 
@@ -160,11 +183,10 @@ def test_create_session_without_cv_redacts_pii_and_enqueues_plan() -> None:
             "/api/v1/sessions",
             data={
                 "jd": f"{_VALID_JD} Liên hệ: {canary_email}.",
-                "project_pitch": _VALID_PITCH,
-                "skills": "PyTorch, RAG",
                 "technical_language": "vi",
                 "consent": "true",
             },
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
             headers={"Origin": ALLOWED_ORIGIN},
         )
 
@@ -183,6 +205,7 @@ def test_create_session_without_cv_redacts_pii_and_enqueues_plan() -> None:
     assert record is not None
     assert canary_email not in record.candidate.jd_text
     assert "[EMAIL]" in record.candidate.jd_text
+    assert len(record.candidate.cv_projects) == 1
     assert job is not None
     assert job.kind == "plan"
     assert job.session_id == sid
@@ -194,29 +217,33 @@ def test_create_session_requires_consent_true(consent_value: str | None) -> None
     app, _, _, _, _ = _build_api()
     form: dict[str, str] = {
         "jd": _VALID_JD,
-        "project_pitch": _VALID_PITCH,
         "technical_language": "vi",
     }
     if consent_value is not None:
         form["consent"] = consent_value
 
     with TestClient(app) as client:
-        res = client.post("/api/v1/sessions", data=form, headers={"Origin": ALLOWED_ORIGIN})
+        res = client.post(
+            "/api/v1/sessions",
+            data=form,
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers={"Origin": ALLOWED_ORIGIN},
+        )
     assert res.status_code == 422
     assert res.json()["error"]["code"] == "consent_required"
 
 
-def test_create_session_rejects_short_jd_and_non_pdf_cv() -> None:
-    """JD quá ngắn trả lỗi intake 400; CV không phải PDF trả lỗi cv_invalid 400."""
+def test_create_session_rejects_short_jd_and_unsupported_cv() -> None:
+    """JD quá ngắn trả lỗi intake 400; CV sai định dạng trả lỗi 422 cv_unsupported_format."""
     app, _, _, _, _ = _build_api()
     with TestClient(app) as client:
         res_short = client.post(
             "/api/v1/sessions",
             data={
                 "jd": "Quá ngắn",
-                "project_pitch": _VALID_PITCH,
                 "consent": "true",
             },
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
             headers={"Origin": ALLOWED_ORIGIN},
         )
         assert res_short.status_code == 400
@@ -226,14 +253,71 @@ def test_create_session_rejects_short_jd_and_non_pdf_cv() -> None:
             "/api/v1/sessions",
             data={
                 "jd": _VALID_JD,
-                "project_pitch": _VALID_PITCH,
                 "consent": "true",
             },
-            files={"cv": ("fake.pdf", b"NOT_A_PDF_HEADER" * 20, "application/pdf")},
+            files={"cv": ("fake.pdf", b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, "application/pdf")},
             headers={"Origin": ALLOWED_ORIGIN},
         )
-        assert res_bad_cv.status_code == 400
-        assert res_bad_cv.json()["error"]["code"] == "cv_invalid"
+        assert res_bad_cv.status_code == 422
+        assert res_bad_cv.json()["error"]["code"] == "cv_unsupported_format"
+
+
+def test_create_session_missing_cv_returns_422_cv_required() -> None:
+    """POST /api/v1/sessions không đính kèm file CV phải trả 422 mã cv_required."""
+    app, _, _, _, _ = _build_api()
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/v1/sessions",
+            data={
+                "jd": _VALID_JD,
+                "technical_language": "vi",
+                "consent": "true",
+            },
+            headers={"Origin": ALLOWED_ORIGIN},
+        )
+    assert res.status_code == 422
+    assert res.json()["error"]["code"] == "cv_required"
+
+
+@pytest.mark.parametrize("legacy_field", ["project_pitch", "skills"])
+def test_create_session_rejects_legacy_pitch_and_skills_fields(legacy_field: str) -> None:
+    """Gửi trường cũ project_pitch hoặc skills trong form multipart trả 400 multipart_invalid."""
+    app, _, _, _, _ = _build_api()
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/v1/sessions",
+            data={
+                "jd": _VALID_JD,
+                legacy_field: "Giá trị cũ không còn được phép",
+                "technical_language": "vi",
+                "consent": "true",
+            },
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers={"Origin": ALLOWED_ORIGIN},
+        )
+    assert res.status_code == 400
+    assert res.json()["error"]["code"] == "multipart_invalid"
+
+
+def test_create_session_cv_with_zero_projects_returns_422_cv_no_projects() -> None:
+    """CV hợp lệ nhưng LLM trích ra 0 dự án phải trả 422 mã cv_no_projects."""
+    llm = FakeLLM(
+        structured_responses={CvExtraction: [CvExtraction(projects=[], skills=["PyTorch", "RAG"])]}
+    )
+    app, _, _, _, _ = _build_api(llm=llm)
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/v1/sessions",
+            data={
+                "jd": _VALID_JD,
+                "technical_language": "vi",
+                "consent": "true",
+            },
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers={"Origin": ALLOWED_ORIGIN},
+        )
+    assert res.status_code == 422
+    assert res.json()["error"]["code"] == "cv_no_projects"
 
 
 def test_create_session_with_valid_cv_reads_bytes_in_ram_only(
@@ -269,8 +353,6 @@ def test_create_session_with_valid_cv_reads_bytes_in_ram_only(
             "/api/v1/sessions",
             data={
                 "jd": _VALID_JD,
-                "project_pitch": _VALID_PITCH,
-                "skills": "PyTorch",
                 "technical_language": "vi",
                 "consent": "true",
             },
@@ -637,8 +719,6 @@ def test_create_session_burst_never_exceeds_max_active_sessions(
         ):
             payload = {
                 "jd": _VALID_JD,
-                "project_pitch": _VALID_PITCH,
-                "skills": "PyTorch, RAG",
                 "technical_language": "vi",
                 "consent": "true",
             }
@@ -646,6 +726,7 @@ def test_create_session_burst_never_exceeds_max_active_sessions(
                 client.post(
                     "/api/v1/sessions",
                     data=payload,
+                    files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
                     headers={"Origin": ALLOWED_ORIGIN},
                 )
                 for _ in range(10)
@@ -665,3 +746,550 @@ def test_create_session_burst_never_exceeds_max_active_sessions(
     for resp in full:
         assert resp.json()["error"]["code"] == "waiting_room_full"
         assert resp.headers.get("retry-after") is not None
+
+
+def test_create_session_releases_rate_limit_on_input_validation_errors() -> None:
+    """Lỗi đầu vào trước LLM trả lại lượt rate limit; request hợp lệ sau đó vẫn tạo được phiên."""
+    app, _, _, _, _ = _build_api(
+        settings=_make_settings(sessions_per_ip_per_hour=2),
+        runtime_config=RuntimeConfig(
+            accept_new_sessions=True, max_active_sessions=10, llm_fallback_enabled=False
+        ),
+    )
+    headers = {"Origin": ALLOWED_ORIGIN}
+    invalid_requests = [
+        (
+            {"jd": _VALID_JD, "consent": "true"},
+            {"cv": ("broken.pdf", b"%PDF-1.7\n%corrupted-stream", "application/pdf")},
+            422,
+            "cv_unreadable",
+        ),
+        (
+            {"jd": _VALID_JD, "consent": "true"},
+            {"cv": ("fake.pdf", b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, "application/pdf")},
+            422,
+            "cv_unsupported_format",
+        ),
+        (
+            {"jd": _VALID_JD, "consent": "false"},
+            {"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            422,
+            "consent_required",
+        ),
+        (
+            {"jd": "Quá ngắn", "consent": "true"},
+            {"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            400,
+            "jd_too_short",
+        ),
+    ]
+
+    with TestClient(app) as client:
+        for data, files, expected_status, expected_code in invalid_requests:
+            res = client.post("/api/v1/sessions", data=data, files=files, headers=headers)
+            assert res.status_code == expected_status
+            assert res.json()["error"]["code"] == expected_code
+
+        # Cả 4 request sai đầu vào đã trả lại lượt nên 2 request hợp lệ tiếp theo vẫn qua.
+        for _ in range(2):
+            ok_res = client.post(
+                "/api/v1/sessions",
+                data={"jd": _VALID_JD, "technical_language": "vi", "consent": "true"},
+                files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+                headers=headers,
+            )
+            assert ok_res.status_code == 202
+
+        limited = client.post(
+            "/api/v1/sessions",
+            data={"jd": _VALID_JD, "technical_language": "vi", "consent": "true"},
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers=headers,
+        )
+        assert limited.status_code == 429
+        assert limited.json()["error"]["code"] == "rate_limit_exceeded"
+
+
+def test_create_session_consumes_rate_limit_on_cv_no_projects() -> None:
+    """Lỗi cv_no_projects phát sinh sau khi đã gọi LLM nên vẫn tính lượt vào rate limit."""
+    llm = FakeLLM(
+        structured_responses={
+            CvExtraction: [CvExtraction(projects=[], skills=["PyTorch"])] * 4,
+        }
+    )
+    app, _, _, _, _ = _build_api(
+        llm=llm,
+        settings=_make_settings(sessions_per_ip_per_hour=2),
+        runtime_config=RuntimeConfig(
+            accept_new_sessions=True, max_active_sessions=10, llm_fallback_enabled=False
+        ),
+    )
+    headers = {"Origin": ALLOWED_ORIGIN}
+    payload = {"jd": _VALID_JD, "technical_language": "vi", "consent": "true"}
+
+    with TestClient(app) as client:
+        for _ in range(2):
+            res = client.post(
+                "/api/v1/sessions",
+                data=payload,
+                files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+                headers=headers,
+            )
+            assert res.status_code == 422
+            assert res.json()["error"]["code"] == "cv_no_projects"
+
+        limited = client.post(
+            "/api/v1/sessions",
+            data=payload,
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers=headers,
+        )
+        assert limited.status_code == 429
+        assert limited.json()["error"]["code"] == "rate_limit_exceeded"
+
+
+def test_create_session_consumes_rate_limit_on_llm_error() -> None:
+    """Lỗi từ nhà cung cấp LLM khi trích CV không trả lại lượt rate limit."""
+    llm = FakeLLM(
+        structured_responses={
+            CvExtraction: [
+                ExternalProviderError("upstream timeout"),
+                ExternalProviderError("upstream timeout"),
+            ]
+        }
+    )
+    app, _, _, _, _ = _build_api(
+        llm=llm,
+        settings=_make_settings(sessions_per_ip_per_hour=2),
+        runtime_config=RuntimeConfig(
+            accept_new_sessions=True, max_active_sessions=10, llm_fallback_enabled=False
+        ),
+    )
+    headers = {"Origin": ALLOWED_ORIGIN}
+    payload = {"jd": _VALID_JD, "technical_language": "vi", "consent": "true"}
+
+    with TestClient(app) as client:
+        for _ in range(2):
+            res = client.post(
+                "/api/v1/sessions",
+                data=payload,
+                files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+                headers=headers,
+            )
+            assert res.status_code == 503
+            assert res.json()["error"]["code"] == "provider_unavailable"
+
+        limited = client.post(
+            "/api/v1/sessions",
+            data=payload,
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers=headers,
+        )
+        assert limited.status_code == 429
+        assert limited.json()["error"]["code"] == "rate_limit_exceeded"
+
+
+def test_create_session_consumes_rate_limit_on_payload_too_large() -> None:
+    """PayloadTooLargeError không phải InputValidationError nên vẫn tính lượt."""
+    app, _, _, _, _ = _build_api(
+        settings=_make_settings(sessions_per_ip_per_hour=2, request_body_max_bytes=1_024),
+        runtime_config=RuntimeConfig(
+            accept_new_sessions=True, max_active_sessions=10, llm_fallback_enabled=False
+        ),
+    )
+    headers = {"Origin": ALLOWED_ORIGIN}
+    oversized_jd = "a" * 2_048
+
+    with TestClient(app) as client:
+        for _ in range(2):
+            res = client.post(
+                "/api/v1/sessions",
+                data={"jd": oversized_jd, "technical_language": "vi", "consent": "true"},
+                files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+                headers=headers,
+            )
+            assert res.status_code == 413
+            assert res.json()["error"]["code"] == "payload_too_large"
+
+        limited = client.post(
+            "/api/v1/sessions",
+            data={"jd": _VALID_JD, "technical_language": "vi", "consent": "true"},
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers=headers,
+        )
+        assert limited.status_code == 429
+        assert limited.json()["error"]["code"] == "rate_limit_exceeded"
+
+
+def test_create_session_caps_input_error_refunds_per_ip() -> None:
+    """Chỉ trả lượt lỗi đầu vào tối đa `input_errors_per_ip_per_hour` lần; vượt ngưỡng vẫn tính."""
+    app, _, _, _, _ = _build_api(
+        settings=_make_settings(sessions_per_ip_per_hour=2, input_errors_per_ip_per_hour=3),
+        runtime_config=RuntimeConfig(
+            accept_new_sessions=True, max_active_sessions=10, llm_fallback_enabled=False
+        ),
+    )
+    headers = {"Origin": ALLOWED_ORIGIN}
+    form_data = {"jd": _VALID_JD, "technical_language": "vi", "consent": "true"}
+
+    with TestClient(app) as client:
+        for _ in range(5):
+            res = client.post(
+                "/api/v1/sessions",
+                data=form_data,
+                files={"cv": ("broken.pdf", b"%PDF-1.7\n%corrupted-stream", "application/pdf")},
+                headers=headers,
+            )
+            assert res.status_code == 422
+            assert res.json()["error"]["code"] == "cv_unreadable"
+
+        limited = client.post(
+            "/api/v1/sessions",
+            data=form_data,
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers=headers,
+        )
+        assert limited.status_code == 429
+        assert limited.json()["error"]["code"] == "rate_limit_exceeded"
+
+
+def test_create_session_zero_input_error_budget_always_consumes_rate_limit() -> None:
+    """Khi `input_errors_per_ip_per_hour=0`, mọi lỗi đầu vào đều tính lượt vào rate limit."""
+    app, _, _, _, _ = _build_api(
+        settings=_make_settings(sessions_per_ip_per_hour=2, input_errors_per_ip_per_hour=0),
+        runtime_config=RuntimeConfig(
+            accept_new_sessions=True, max_active_sessions=10, llm_fallback_enabled=False
+        ),
+    )
+    headers = {"Origin": ALLOWED_ORIGIN}
+    form_data = {"jd": _VALID_JD, "technical_language": "vi", "consent": "true"}
+
+    with TestClient(app) as client:
+        for _ in range(2):
+            res = client.post(
+                "/api/v1/sessions",
+                data=form_data,
+                files={"cv": ("broken.pdf", b"%PDF-1.7\n%corrupted-stream", "application/pdf")},
+                headers=headers,
+            )
+            assert res.status_code == 422
+            assert res.json()["error"]["code"] == "cv_unreadable"
+
+        limited = client.post(
+            "/api/v1/sessions",
+            data=form_data,
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers=headers,
+        )
+        assert limited.status_code == 429
+        assert limited.json()["error"]["code"] == "rate_limit_exceeded"
+
+
+def test_create_session_preserves_cv_error_when_rate_limit_refund_fails(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Lỗi StorageError lúc trả lượt chỉ ghi log warning, client vẫn nhận lỗi CV gốc (422)."""
+
+    class _FailingRefundStore(InMemorySessionStore):
+        async def release_rate_limit(self, bucket: str) -> None:
+            raise StorageError("db unavailable")
+
+    cfg = _make_settings(sessions_per_ip_per_hour=2, input_errors_per_ip_per_hour=3)
+    clk = _FakeClock()
+    queue = InMemoryTaskQueue(max_attempts=cfg.worker_max_attempts)
+    store = _FailingRefundStore(
+        queue,
+        job_ttl=DEFAULT_TTL,
+        runtime_config=RuntimeConfig(
+            accept_new_sessions=True, max_active_sessions=10, llm_fallback_enabled=False
+        ),
+    )
+    fake_llm = _default_llm()
+    interviewer = Interviewer(fake_llm, limits=FlowLimits.from_settings(cfg), settings=cfg)
+    deps = ApiDeps(
+        settings=cfg,
+        sessions=store,
+        llm=fake_llm,
+        stt=None,
+        interviewer=interviewer,
+        clock=clk,
+    )
+    app = create_app(deps)
+
+    with caplog.at_level(logging.WARNING), TestClient(app) as client:
+        res = client.post(
+            "/api/v1/sessions",
+            data={"jd": _VALID_JD, "technical_language": "vi", "consent": "true"},
+            files={"cv": ("broken.pdf", b"%PDF-1.7\n%corrupted-stream", "application/pdf")},
+            headers={"Origin": ALLOWED_ORIGIN},
+        )
+
+    assert res.status_code == 422
+    assert res.json()["error"]["code"] == "cv_unreadable"
+    assert any(getattr(rec, "event", None) == "rate_limit_refund_failed" for rec in caplog.records)
+
+
+def test_create_session_phone_only_jd_returns_jd_too_short_skips_llm_and_refunds() -> None:
+    """JD toàn số điện thoại trả 400 jd_too_short qua API, không gọi LLM và trả lại lượt."""
+    llm = _default_llm()
+    app, _, _, _, _ = _build_api(
+        llm=llm,
+        settings=_make_settings(sessions_per_ip_per_hour=1, input_errors_per_ip_per_hour=5),
+        runtime_config=RuntimeConfig(
+            accept_new_sessions=True, max_active_sessions=10, llm_fallback_enabled=False
+        ),
+    )
+    headers = {"Origin": ALLOWED_ORIGIN}
+
+    with TestClient(app) as client:
+        res = client.post(
+            "/api/v1/sessions",
+            data={"jd": "0912345678 " * 6, "technical_language": "vi", "consent": "true"},
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers=headers,
+        )
+        assert res.status_code == 400
+        assert res.json()["error"]["code"] == "jd_too_short"
+        assert llm.calls == []
+
+        ok_res = client.post(
+            "/api/v1/sessions",
+            data={"jd": _VALID_JD, "technical_language": "vi", "consent": "true"},
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers=headers,
+        )
+        assert ok_res.status_code == 202
+        assert len(llm.calls) == 1
+
+
+def test_create_session_hr_language_explicit_default_and_empty() -> None:
+    """POST /sessions nhận hr_language='vi', thiếu dùng default và chuỗi rỗng dùng default."""
+    app, store, _, clk, _ = _build_api()
+    headers = {"Origin": ALLOWED_ORIGIN}
+
+    with TestClient(app) as client:
+        res_vi = client.post(
+            "/api/v1/sessions",
+            data={
+                "jd": _VALID_JD,
+                "technical_language": "en",
+                "hr_language": "vi",
+                "consent": "true",
+            },
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers=headers,
+        )
+        assert res_vi.status_code == 202
+        sid_vi = str(res_vi.json()["session_id"])
+        view_vi = client.get(f"/api/v1/sessions/{sid_vi}")
+        assert view_vi.status_code == 200
+        assert view_vi.json()["hr_language"] == "vi"
+        assert view_vi.json()["technical_language"] == "en"
+
+        res_missing = client.post(
+            "/api/v1/sessions",
+            data={"jd": _VALID_JD, "technical_language": "vi", "consent": "true"},
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers=headers,
+        )
+        assert res_missing.status_code == 202
+        sid_missing = str(res_missing.json()["session_id"])
+        view_missing = client.get(f"/api/v1/sessions/{sid_missing}")
+        assert view_missing.status_code == 200
+        assert view_missing.json()["hr_language"] == "en"
+
+    rec_vi = asyncio.run(store.get(sid_vi, now=clk()))
+    rec_missing = asyncio.run(store.get(sid_missing, now=clk()))
+    assert rec_vi is not None and rec_vi.hr_language == "vi"
+    assert rec_vi.candidate.hr_language == "vi"
+    assert rec_missing is not None and rec_missing.hr_language == "en"
+
+    app_cfg_vi, store_cfg_vi, _, clk_cfg_vi, _ = _build_api(
+        settings=_make_settings(default_hr_language="vi")
+    )
+    with TestClient(app_cfg_vi) as client:
+        res_empty = client.post(
+            "/api/v1/sessions",
+            data={
+                "jd": _VALID_JD,
+                "technical_language": "en",
+                "hr_language": "",
+                "consent": "true",
+            },
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers=headers,
+        )
+        assert res_empty.status_code == 202
+        sid_empty = str(res_empty.json()["session_id"])
+        view_empty = client.get(f"/api/v1/sessions/{sid_empty}")
+        assert view_empty.status_code == 200
+        assert view_empty.json()["hr_language"] == "vi"
+
+    rec_empty = asyncio.run(store_cfg_vi.get(sid_empty, now=clk_cfg_vi()))
+    assert rec_empty is not None and rec_empty.hr_language == "vi"
+
+
+def test_create_session_invalid_hr_language_returns_400_and_refunds_rate_limit() -> None:
+    """hr_language='fr' trả 400 hr_language_invalid, không gọi LLM và hoàn lượt rate limit."""
+    llm = _default_llm()
+    app, _, _, _, _ = _build_api(
+        llm=llm,
+        settings=_make_settings(sessions_per_ip_per_hour=1, input_errors_per_ip_per_hour=5),
+        runtime_config=RuntimeConfig(
+            accept_new_sessions=True, max_active_sessions=10, llm_fallback_enabled=False
+        ),
+    )
+    headers = {"Origin": ALLOWED_ORIGIN}
+
+    with TestClient(app) as client:
+        bad_res = client.post(
+            "/api/v1/sessions",
+            data={
+                "jd": _VALID_JD,
+                "technical_language": "vi",
+                "hr_language": "fr",
+                "consent": "true",
+            },
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers=headers,
+        )
+        assert bad_res.status_code == 400
+        assert bad_res.json()["error"]["code"] == "hr_language_invalid"
+        assert llm.calls == []
+
+        ok_res = client.post(
+            "/api/v1/sessions",
+            data={
+                "jd": _VALID_JD,
+                "technical_language": "vi",
+                "hr_language": "vi",
+                "consent": "true",
+            },
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers=headers,
+        )
+        assert ok_res.status_code == 202
+
+
+def test_question_view_language_follows_hr_and_technical_stages() -> None:
+    """QuestionView.language đúng từng giai đoạn cả ở helper lẫn qua API /start và /answers."""
+    expected_hr_vi: dict[Stage, Language] = {
+        "intro_project": "vi",
+        "project_deep_dive": "en",
+        "skills": "en",
+        "technical": "en",
+        "jd_gap": "en",
+        "scenario": "vi",
+    }
+    for idx, (stage_name, expected_lang) in enumerate(expected_hr_vi.items(), start=1):
+        turn = InterviewTurn(
+            turn_id=f"t_{idx}",
+            stage=stage_name,
+            topic_id=None,
+            kind="main",
+            main_question_index=idx,
+            question="Sample interview question?",
+            asked_at=BASE_NOW,
+        )
+        view = question_view(turn, "en", "vi")
+        assert view.language == expected_lang
+        assert question_view(turn, "vi", "en").language == ("en" if expected_lang == "vi" else "vi")
+
+    def _end_decision(*, jd_ids: list[str] | None = None) -> InterviewerDecision:
+        return InterviewerDecision(
+            answer_assessment="Ứng viên trả lời đầy đủ.",
+            topic_status="solid",
+            jd_requirements_answered=jd_ids or [],
+            action="end_stage",
+            probe_type=None,
+            question="",
+        )
+
+    llm = FakeLLM(
+        structured_responses={
+            CvExtraction: [
+                CvExtraction(
+                    projects=["Hệ thống phân loại văn bản bằng PyTorch và RAG."],
+                    skills=["PyTorch", "RAG"],
+                )
+            ],
+            InterviewerDecision: [
+                _end_decision(),
+                _end_decision(),
+                _end_decision(),
+                _end_decision(jd_ids=["R1"]),
+            ],
+            ForcedQuestion: [
+                ForcedQuestion(question="How did you avoid data leakage in your pipeline?")
+            ],
+        }
+    )
+    app, store, queue, clk, _ = _build_api(
+        llm=llm,
+        settings=_make_settings(answer_min_interval_seconds=0),
+    )
+    plan = make_public_plan().model_copy(update={"technical_language": "en", "hr_language": "vi"})
+
+    with TestClient(app) as client:
+        r_create = client.post(
+            "/api/v1/sessions",
+            data={
+                "jd": _VALID_JD,
+                "technical_language": "en",
+                "hr_language": "vi",
+                "consent": "true",
+            },
+            files={"cv": ("cv.pdf", _VALID_CV_PDF, "application/pdf")},
+            headers={"Origin": ALLOWED_ORIGIN},
+        )
+        assert r_create.status_code == 202
+        sid = str(r_create.json()["session_id"])
+
+        async def _prep_ready() -> None:
+            rec = await store.get(sid, now=clk())
+            assert rec is not None
+            await store.update(
+                sid,
+                expected_version=rec.version,
+                now=clk(),
+                expires_at=clk() + DEFAULT_TTL,
+                status="ready",
+                plan=plan,
+            )
+            job = await queue.claim(worker_id="w1", now=clk())
+            if job is not None:
+                await queue.complete(job.job_id)
+
+        asyncio.run(_prep_ready())
+
+        r_start = client.post(f"/api/v1/sessions/{sid}/start", headers={"Origin": ALLOWED_ORIGIN})
+        assert r_start.status_code == 200
+        q_intro = r_start.json()
+        assert q_intro["stage"] == "intro_project"
+        assert q_intro["language"] == "vi"
+
+        r_session = client.get(f"/api/v1/sessions/{sid}")
+        assert r_session.status_code == 200
+        assert r_session.json()["hr_language"] == "vi"
+        assert r_session.json()["technical_language"] == "en"
+        assert r_session.json()["current_question"]["language"] == "vi"
+
+        current_turn_id = str(q_intro["turn_id"])
+        for expected_next_stage, expected_next_lang in (
+            ("project_deep_dive", "en"),
+            ("skills", "en"),
+            ("technical", "en"),
+            ("scenario", "vi"),
+        ):
+            clk.advance(seconds=3)
+            r_ans = client.post(
+                f"/api/v1/sessions/{sid}/answers",
+                json={"turn_id": current_turn_id, "text": "Câu trả lời mô phỏng đầy đủ."},
+                headers={"Origin": ALLOWED_ORIGIN},
+            )
+            assert r_ans.status_code == 200
+            next_q = r_ans.json()["next"]
+            assert next_q is not None
+            assert next_q["stage"] == expected_next_stage
+            assert next_q["language"] == expected_next_lang
+            current_turn_id = str(next_q["turn_id"])

@@ -50,6 +50,7 @@ from src.agent1_evaluator.retriever import RetrievalHit, RetrievalRequest
 from src.agent1_evaluator.rubric_builder import build_sealed_rubric
 from src.core.config import Settings
 from src.core.errors import LLMOutputError, RubricIsolationError
+from src.interview_flow import language_for_stage
 from src.ports.embedding import EmbeddingClient
 from src.ports.llm import LLMClient, LLMMessage, LLMUsage
 from src.schemas.public import (
@@ -279,7 +280,13 @@ async def _request_planning_draft(
     stage_limits = {stage: getattr(settings, f"stage_budget_{stage}") for stage in _TOPIC_STAGES}
     intents = [pattern.intent for pattern in probing_patterns.patterns] if probing_patterns else []
     system, messages = build_planning_prompt(
-        candidate, needs, views_by_need, stage_limits, intents, candidate.technical_language
+        candidate,
+        needs,
+        views_by_need,
+        stage_limits,
+        intents,
+        candidate.technical_language,
+        candidate.hr_language,
     )
     for attempt in range(settings.planner_semantic_retries + 1):
         result = await llm.generate_structured(
@@ -483,17 +490,22 @@ def _clean_hints(hints: Sequence[str]) -> list[str]:
 
 
 def _seed_question(
-    draft: TopicDraft, reuse_hit: RetrievalHit | None, technical_language: Language
+    draft: TopicDraft,
+    reuse_hit: RetrievalHit | None,
+    technical_language: Language,
+    hr_language: Language,
 ) -> str | None:
-    """Câu hỏi kho (đã duyệt) làm seed khi dùng lại và đúng ngôn ngữ phiên; ngược lại seed LLM.
+    """Câu hỏi kho (đã duyệt) làm seed khi dùng lại và đúng ngôn ngữ giai đoạn; ngược lại seed LLM.
 
-    Kho viết bằng tiếng Việt (concept không có trường ngôn ngữ nên coi là `vi`). Khác ngôn ngữ
-    kỹ thuật của phiên thì chỉ đổi câu hiển thị sang seed LLM, rubric của câu kho vẫn dùng.
+    Kho viết bằng tiếng Việt (concept không có trường ngôn ngữ nên coi là `vi`). Ngôn ngữ so sánh
+    là ngôn ngữ của GIAI ĐOẠN chủ đề (phần HR theo `hr_language`, còn lại theo
+    `technical_language`). Khác `vi` thì chỉ đổi câu hiển thị sang seed LLM, rubric kho vẫn dùng.
     """
+    stage_language = language_for_stage(draft.stage, technical_language, hr_language)
     if (
         reuse_hit is not None
         and reuse_hit.chunk.concept is not None
-        and technical_language == _BANK_LANGUAGE
+        and stage_language == _BANK_LANGUAGE
     ):
         question = reuse_hit.chunk.concept.question
         if len(question) >= _MIN_SEED_CHARS:
@@ -507,6 +519,7 @@ def _to_planned_topics(
     hits: Mapping[str, list[RetrievalHit]],
     settings: Settings,
     technical_language: Language,
+    hr_language: Language,
 ) -> tuple[list[PlannedTopic], int]:
     """Dựng `PlannedTopic` (gán `T1..Tn`); trả kèm số câu dùng lại bị từ chối."""
     source_by_id = {need.id: need.source for need in needs}
@@ -541,7 +554,7 @@ def _to_planned_topics(
             stage=draft.stage,
             difficulty_tier=draft.difficulty_tier,
             jd_requirement_ids=[nid for nid in need_ids if source_by_id.get(nid) == "jd"],
-            seed_question=_seed_question(draft, reuse_hit, technical_language),
+            seed_question=_seed_question(draft, reuse_hit, technical_language, hr_language),
             probe_hints=_clean_hints(draft.probe_hints),
         )
         planned.append(PlannedTopic(public, need_ids, reuse_hit, tuple(examples)))
@@ -581,7 +594,12 @@ async def _plan_topics(
         tally=tally,
     )
     topics, rejected = _to_planned_topics(
-        drafts, needs.needs, hits, settings, candidate.technical_language
+        drafts,
+        needs.needs,
+        hits,
+        settings,
+        candidate.technical_language,
+        candidate.hr_language,
     )
     return _TopicPlanning(
         stage_plan=_build_stage_plan(candidate, draft),
@@ -839,6 +857,7 @@ async def build_interview_plan(
 
     plan = PublicInterviewPlan(
         technical_language=candidate.technical_language,
+        hr_language=candidate.hr_language,
         jd_requirements=needs.jd_requirements,
         stage_plan=planning.stage_plan,
         topics=[topic.public for topic in planning.topics],

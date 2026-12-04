@@ -1,11 +1,11 @@
 """CLI chạy trọn một buổi phỏng vấn trong terminal: lập kế hoạch, phỏng vấn, chấm điểm, báo cáo.
 
-Chạy từ gốc repo: `uv run python -m scripts.run_interview --jd jd.txt --pitch pitch.txt` (dùng
+Chạy từ gốc repo: `uv run python -m scripts.run_interview --jd jd.txt --cv cv.pdf` (dùng
 Gemini thật theo `.env`), hoặc `uv run python -m scripts.run_interview --fake` (dữ liệu mẫu và
 LLM giả, không cần khóa API, không gọi mạng).
 
 Đây là công cụ dev chạy cả hai agent trong MỘT tiến trình (ngoại lệ có chủ đích so với kiến trúc
-`api` / `worker`; không dùng trong `api`). Cô lập rubric vẫn giữ nguyên:
+`interviewer` / `evaluator`; không dùng trong `interviewer`). Cô lập rubric vẫn giữ nguyên:
 - rubric chỉ nằm trong biến cục bộ của `run_session`, không in, không ghi đĩa, không log;
 - Agent 2 chỉ nhận `PublicInterviewPlan`;
 - mọi đầu vào và câu trả lời đi qua `src/intake/` (kiểm tra và ẩn PII) trước khi tới LLM.
@@ -16,7 +16,7 @@ sớm và chấm các lượt đã trả lời (chưa có lượt nào thì tho�
 
 Mã thoát: 0 thành công; 2 lỗi đầu vào hoặc cấu hình; 1 lỗi nhà cung cấp, lỗi cô lập rubric hoặc
 lỗi nghiệp vụ khác; 130 bị ngắt bằng Ctrl+C (không chấm). Lỗi chỉ in mã và thông điệp, không in
-traceback. Lưu ý: dùng `-` (stdin) cho JD hoặc Pitch thì stdin đã cạn nên không gõ tiếp được câu
+traceback. Lưu ý: dùng `-` (stdin) cho JD thì stdin đã cạn nên không gõ tiếp được câu
 trả lời; chỉ hợp với đầu vào giả lập hoặc kết hợp `:audio`.
 """
 
@@ -35,9 +35,8 @@ from pydantic import BaseModel, ValidationError
 
 from scripts._common import configure_utf8_output
 from scripts._fake_interview import (
+    SAMPLE_CV_TEX,
     SAMPLE_JD,
-    SAMPLE_PITCH,
-    SAMPLE_SKILLS,
     build_fake_llm,
     build_fake_stt,
     fake_settings,
@@ -109,10 +108,21 @@ class _Parser(argparse.ArgumentParser):
 def _build_parser() -> argparse.ArgumentParser:
     parser = _Parser(prog="run_interview", description=__doc__.split("\n\n")[0])
     parser.add_argument("--jd", help="File JD (UTF-8) hoặc '-' để đọc từ stdin.")
-    parser.add_argument("--pitch", help="File Project Pitch (UTF-8) hoặc '-' để đọc từ stdin.")
-    parser.add_argument("--skills", type=Path, help="File Skills (UTF-8), tùy chọn.")
-    parser.add_argument("--cv", type=Path, help="File CV dạng PDF có lớp chữ, tùy chọn.")
-    parser.add_argument("--language", choices=["vi", "en"], help="Ngôn ngữ phần kỹ thuật.")
+    parser.add_argument(
+        "--cv",
+        type=Path,
+        help="File CV: PDF có lớp chữ, Word .docx hoặc LaTeX .tex (không hỗ trợ \\input).",
+    )
+    parser.add_argument(
+        "--language",
+        choices=["vi", "en"],
+        help="Ngôn ngữ phần kỹ thuật (giai đoạn 2-5).",
+    )
+    parser.add_argument(
+        "--hr-language",
+        choices=["vi", "en"],
+        help="Ngôn ngữ phần HR (giai đoạn 1 giới thiệu và 6 tình huống).",
+    )
     parser.add_argument("--fake", action="store_true", help="Dữ liệu mẫu và LLM giả, không mạng.")
     parser.add_argument("--save-report", type=Path, help="Lưu báo cáo ra file .json (chưa có).")
     return parser
@@ -231,7 +241,8 @@ def _read_cv_bytes(path: Path) -> bytes:
         return path.read_bytes()
     except OSError:
         raise InputValidationError(
-            "Không đọc được file --cv (cần file PDF tồn tại).", code="input_unreadable"
+            "Không đọc được file --cv (cần file PDF, DOCX hoặc TEX tồn tại).",
+            code="input_unreadable",
         ) from None
 
 
@@ -240,22 +251,22 @@ async def _build_candidate(
     settings: Settings,
     llm: LLMClient,
     language: Language,
+    hr_language: Language,
     out: TextIO,
 ) -> CandidateInput:
     """Chạy intake (kiểm tra, ẩn PII, đọc CV) và in số lượng mục đã ẩn."""
     if args.fake:
-        jd_text, pitch, skills_text, cv_bytes = SAMPLE_JD, SAMPLE_PITCH, SAMPLE_SKILLS, None
+        jd_text, cv_bytes, cv_filename = SAMPLE_JD, SAMPLE_CV_TEX, "cv.tex"
     else:
         jd_text = _read_text_source(args.jd, "--jd")
-        pitch = _read_text_source(args.pitch, "--pitch")
-        skills_text = _read_text_file(args.skills, "--skills") if args.skills else None
-        cv_bytes = _read_cv_bytes(args.cv) if args.cv else None
+        cv_bytes = _read_cv_bytes(args.cv)
+        cv_filename = args.cv.name
     result = await build_candidate_input(
         jd_text=jd_text,
-        project_pitch=pitch,
-        skills_text=skills_text,
-        cv_pdf=cv_bytes,
+        cv_bytes=cv_bytes,
+        cv_filename=cv_filename,
         technical_language=language,
+        hr_language=hr_language,
         settings=settings,
         llm=llm,
     )
@@ -521,7 +532,10 @@ async def run_session(
     language: Language = (
         "vi" if args.fake else (args.language or settings.default_technical_language)
     )
-    candidate = await _build_candidate(args, settings, counting, language, out)
+    hr_language: Language = (
+        "en" if args.fake else (args.hr_language or settings.default_hr_language)
+    )
+    candidate = await _build_candidate(args, settings, counting, language, hr_language, out)
 
     session_id = uuid.uuid4().hex
     retriever = _build_retriever(settings, fake=args.fake)
@@ -564,10 +578,8 @@ async def run_session(
 
 def _check_args(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
     """Kiểm tra tổ hợp tham số trước khi tốn token; sai thì báo lỗi và thoát mã 2."""
-    if not args.fake and (args.jd is None or args.pitch is None):
-        parser.error("cần --jd và --pitch khi không dùng --fake.")
-    if args.jd == _STDIN_MARK and args.pitch == _STDIN_MARK:
-        parser.error("chỉ một trong --jd và --pitch được dùng '-' (stdin).")
+    if not args.fake and (args.jd is None or args.cv is None):
+        parser.error("cần --jd và --cv khi không dùng --fake.")
     path: Path | None = args.save_report
     if path is None:
         return
@@ -585,10 +597,9 @@ def _warn_ignored_fake_args(args: argparse.Namespace) -> None:
         name
         for name, value in (
             ("--jd", args.jd),
-            ("--pitch", args.pitch),
-            ("--skills", args.skills),
             ("--cv", args.cv),
             ("--language", args.language if args.language == "en" else None),
+            ("--hr-language", args.hr_language if args.hr_language == "vi" else None),
         )
         if value is not None
     ]

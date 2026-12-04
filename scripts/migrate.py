@@ -2,7 +2,8 @@
 
 Chạy từ gốc repo: `uv run python -m scripts.migrate --database interview|sealed`.
 URL lấy từ `MIGRATION_INTERVIEW_DATABASE_URL` / `MIGRATION_SEALED_DATABASE_URL` (role chủ sở
-hữu, không phải `api_app`/`worker_app`). Chỉ in các version đã áp, không in URL hay mật khẩu.
+hữu, không phải `interviewer_app`/`evaluator_app`). Chỉ in version đã áp,
+không in URL hay mật khẩu.
 Mã thoát: 0 = thành công, 1 = lỗi.
 """
 

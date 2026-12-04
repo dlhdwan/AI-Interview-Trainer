@@ -1,7 +1,7 @@
 """Model công khai của API: mọi model `extra="forbid"`, không chứa trường nào của rubric.
 
 Báo cáo cuối buổi dùng thẳng `EvaluationReport` (`src.schemas.report`). Các model ở đây chỉ dùng cho
-`api`, nên nằm trong `src/api/` thay vì `src/schemas/public.py`.
+`interviewer`, nên nằm trong `src/api/` thay vì `src/schemas/public.py`.
 """
 
 from datetime import datetime
@@ -40,6 +40,7 @@ class SessionView(_ApiModel):
     session_id: str
     status: SessionStatus
     technical_language: Language
+    hr_language: Language
     stage: Stage | None
     stage_index: int | None
     main_questions_asked: int

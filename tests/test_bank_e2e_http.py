@@ -17,9 +17,8 @@ from tests.test_audio_wav import make_wav_bytes  # noqa: E402
 from tests.test_store_contract import BASE_NOW, DEFAULT_TTL  # noqa: E402
 
 from scripts._fake_interview import (  # noqa: E402
+    SAMPLE_CV_TEX,
     SAMPLE_JD,
-    SAMPLE_PITCH,
-    SAMPLE_SKILLS,
     build_fake_llm,
     build_fake_stt,
     fake_settings,
@@ -42,7 +41,7 @@ ALLOWED_ORIGIN = "http://localhost:8080"
 
 
 class _FakeClock:
-    """Đồng hồ giả dùng chung giữa dịch vụ API và worker trong test e2e."""
+    """Đồng hồ giả dùng chung giữa interviewer và evaluator trong test e2e."""
 
     def __init__(self, current: datetime = BASE_NOW) -> None:
         self.current = current
@@ -69,7 +68,7 @@ def _build_stack() -> tuple[
             _env_file=None,
             allowed_origins=[ALLOWED_ORIGIN],
             cookie_secure=False,
-            ip_hash_salt=SecretStr("x" * 16),
+            rate_limit_ip_salt=SecretStr("x" * 16),
             sessions_per_ip_per_hour=20,
         )
     )
@@ -125,11 +124,10 @@ def test_e2e_http_full_lifecycle_and_zero_rubric_leakage() -> None:
             "/api/v1/sessions",
             data={
                 "jd": SAMPLE_JD,
-                "project_pitch": SAMPLE_PITCH,
-                "skills": SAMPLE_SKILLS,
                 "technical_language": "vi",
                 "consent": "true",
             },
+            files={"cv": ("cv.tex", SAMPLE_CV_TEX, "text/plain")},
             headers={"Origin": ALLOWED_ORIGIN},
         )
         assert r_create.status_code == 202
@@ -234,11 +232,10 @@ def test_e2e_http_early_finish_scores_and_purges() -> None:
             "/api/v1/sessions",
             data={
                 "jd": SAMPLE_JD,
-                "project_pitch": SAMPLE_PITCH,
-                "skills": SAMPLE_SKILLS,
                 "technical_language": "vi",
                 "consent": "true",
             },
+            files={"cv": ("cv.tex", SAMPLE_CV_TEX, "text/plain")},
             headers={"Origin": ALLOWED_ORIGIN},
         )
         assert r_create.status_code == 202

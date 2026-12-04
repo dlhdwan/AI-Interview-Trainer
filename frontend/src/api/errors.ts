@@ -38,10 +38,9 @@ export function parseRetryAfter(value: string | null): number | undefined {
 
 const LOC_FIELD_LABELS: Record<string, string> = {
   jd: "Mô tả công việc (JD)",
-  project_pitch: "Giới thiệu dự án (Project Pitch)",
-  skills: "Kỹ năng (Skills)",
   cv: "Tệp CV",
   technical_language: "Ngôn ngữ kỹ thuật",
+  hr_language: "Ngôn ngữ phần HR",
   consent: "Đồng ý xử lý dữ liệu",
   turn_id: "Mã lượt câu hỏi",
   "x-turn-id": "Mã lượt câu hỏi",
@@ -78,19 +77,24 @@ const VALIDATION_CODE_MESSAGES: Record<string, string> = {
   jd_empty: "Mô tả công việc (JD) không được để trống.",
   jd_too_short: "Mô tả công việc (JD) quá ngắn (cần ít nhất 50 ký tự).",
   jd_too_long: "Mô tả công việc (JD) vượt quá 10.000 ký tự.",
-  project_pitch_empty: "Giới thiệu dự án (Project Pitch) không được để trống.",
-  project_pitch_too_short: "Giới thiệu dự án (Project Pitch) quá ngắn (cần ít nhất 50 ký tự).",
-  project_pitch_too_long: "Giới thiệu dự án (Project Pitch) vượt quá 5.000 ký tự.",
-  skills_too_long: "Danh sách kỹ năng (Skills) vượt quá giới hạn độ dài.",
-  skills_too_many: "Danh sách kỹ năng (Skills) vượt quá 30 mục.",
-  skills_item_long: "Một mục trong Skills dài quá 60 ký tự.",
   technical_language_invalid: "Ngôn ngữ kỹ thuật chỉ hỗ trợ Tiếng Việt hoặc Tiếng Anh.",
+  hr_language_invalid: "Ngôn ngữ phần HR chỉ hỗ trợ Tiếng Việt hoặc Tiếng Anh.",
   consent_required: "Bạn cần tích đồng ý xử lý dữ liệu để bắt đầu.",
-  cv_invalid: "Tệp CV không hợp lệ (chỉ nhận PDF tối đa 5 MB).",
+  cv_required: "Bạn cần tải lên CV (PDF, Word .docx hoặc LaTeX .tex).",
+  cv_unsupported_format:
+    "Định dạng CV không được hỗ trợ. Hãy gửi PDF có lớp chữ, Word .docx hoặc LaTeX .tex.",
+  cv_legacy_doc:
+    "Tệp Word .doc đời cũ (hoặc tệp Word đặt mật khẩu) không đọc được. Hãy lưu lại thành .docx hoặc xuất ra PDF rồi gửi lại.",
+  cv_too_large: "Tệp CV quá lớn (tối đa 5 MB). Hãy giảm dung lượng rồi gửi lại.",
+  cv_too_many_pages: "CV vượt quá 10 trang cho phép. Hãy rút gọn CV rồi gửi lại.",
+  cv_unreadable:
+    "Không đọc được tệp CV (tệp hỏng, không đúng định dạng hoặc quá lớn khi giải nén). Hãy xuất lại tệp rồi gửi lại.",
   cv_encrypted: "Tệp CV đang đặt mật khẩu, vui lòng gỡ mật khẩu rồi tải lại.",
-  cv_too_many_pages: "Tệp CV vượt quá 10 trang cho phép.",
-  cv_unreadable: "Không đọc được tệp CV (PDF bị hỏng).",
-  cv_no_text_layer: "Tệp CV là bản scan hoặc không có chữ. Vui lòng nhập tay Skills và Project Pitch.",
+  cv_no_text_layer:
+    "Tệp PDF là bản scan, không có lớp chữ. Hãy xuất lại CV thành PDF có chữ chọn được, hoặc gửi Word .docx hoặc LaTeX .tex.",
+  cv_empty: "CV không có nội dung chữ để đọc. Hãy kiểm tra tệp rồi gửi lại.",
+  cv_no_projects:
+    "Không tìm thấy dự án kỹ thuật nào trong CV, hãy bổ sung mục Projects rồi gửi lại.",
   answer_empty: "Câu trả lời không được để trống.",
   answer_too_long: "Câu trả lời vượt quá 4.000 ký tự.",
   audio_invalid: "Bản ghi âm WAV bị hỏng hoặc không đầy đủ, vui lòng thu lại.",

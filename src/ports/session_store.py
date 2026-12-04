@@ -49,6 +49,7 @@ class SessionRecord(BaseModel):
     status: SessionStatus
     token_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
     technical_language: Language
+    hr_language: Language = "en"
     consent_at: datetime
     candidate: CandidateInput  # đã ẩn PII
     plan: PublicInterviewPlan | None = None
@@ -163,6 +164,14 @@ class SessionStore(Protocol):
 
     async def increment_rate_limit(self, bucket: str, *, expires_at: datetime) -> int:
         """Tăng bộ đếm của `bucket` và trả số đếm sau khi tăng."""
+        ...
+
+    async def release_rate_limit(self, bucket: str) -> None:
+        """Trả lại một lượt đã đếm của `bucket` (không xuống dưới 0, bucket không có thì bỏ qua).
+
+        Dùng khi yêu cầu tạo phiên bị từ chối vì đầu vào sai trước khi tốn lượt gọi LLM,
+        để ứng viên sửa CV rồi gửi lại mà không bị khóa.
+        """
         ...
 
     async def count_answer_attempt(self, session_id: str) -> int:

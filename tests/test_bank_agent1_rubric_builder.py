@@ -95,9 +95,9 @@ def _make_candidate() -> CandidateInput:
         jd_text=(
             "Tuyển thực tập sinh AI/ML có nền tảng về học máy, xử lý mất cân bằng lớp và RAG."
         ),
-        project_pitch=(
+        cv_projects=[
             "Em xây dựng pipeline phân loại đánh giá sản phẩm dùng PyTorch và tối ưu F1-score."
-        ),
+        ],
         skills=["PyTorch", "scikit-learn"],
         technical_language="vi",
     )

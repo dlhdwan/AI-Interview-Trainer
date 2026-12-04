@@ -3,11 +3,6 @@
 export const JD_MIN_CHARS = 50;
 export const JD_MAX_CHARS = 10_000;
 
-export const PITCH_MIN_CHARS = 50;
-export const PITCH_MAX_CHARS = 5_000;
-
-export const SKILLS_MAX_CHARS = 1_000;
-
 export const CV_MAX_BYTES = 5 * 1024 * 1024;
 export const CV_MAX_PAGES = 10;
 

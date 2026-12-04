@@ -1,4 +1,4 @@
-"""Chuẩn hóa và kiểm tra dữ liệu nhập từ ứng viên (độ dài, định dạng, danh sách skills).
+"""Chuẩn hóa và kiểm tra dữ liệu nhập từ ứng viên (độ dài JD và câu trả lời, file CV).
 
 Thông điệp lỗi chỉ nêu tên ô và giới hạn, không bao giờ trích nội dung đầu vào.
 """
@@ -8,14 +8,12 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Final, Literal
 
-from src.core.errors import InputValidationError
+from src.core.errors import CvInputError, InputValidationError
 
-TextField = Literal["jd", "project_pitch", "skills", "answer"]
+TextField = Literal["jd", "answer"]
 
 _FIELD_LABELS: Final[dict[str, str]] = {
     "jd": "JD",
-    "project_pitch": "Project Pitch",
-    "skills": "Skills",
     "answer": "Câu trả lời",
 }
 
@@ -37,7 +35,6 @@ _INVISIBLE_RANGES: Final = (
 # Các loại dấu gạch Unicode (U+2010-2015, U+2212) đưa về `-` để regex số điện thoại/ngày dò được.
 _DASH_CHARS: Final[frozenset[str]] = frozenset("‐‑‒–—―−")
 _SKILL_SEPARATORS_RE: Final = re.compile(r"[,;\n•|]")
-_PDF_MAGIC: Final = b"%PDF-"
 
 
 @dataclass(frozen=True)
@@ -192,13 +189,15 @@ def parse_skills(
 
 
 def check_cv_upload(data: bytes, *, max_bytes: int) -> None:
-    """Chặn file CV rỗng, quá dung lượng hoặc không phải PDF (kiểm header `%PDF-`)."""
+    """Chặn file CV rỗng hoặc quá dung lượng; định dạng do `cv_parser` nhận diện sau đó."""
     if not data:
-        raise InputValidationError("File CV rỗng.", code="cv_invalid")
+        raise CvInputError("File CV rỗng. Hãy chọn đúng file rồi gửi lại.", code="cv_empty")
     if len(data) > max_bytes:
-        raise InputValidationError(f"File CV quá lớn: tối đa {max_bytes} byte.", code="cv_invalid")
-    if not data.startswith(_PDF_MAGIC):
-        raise InputValidationError("File CV phải là PDF.", code="cv_invalid")
+        limit_mb = max(1, round(max_bytes / (1024 * 1024)))
+        raise CvInputError(
+            f"File CV quá lớn: tối đa {limit_mb} MB. Hãy giảm dung lượng rồi gửi lại.",
+            code="cv_too_large",
+        )
 
 
 def check_answer(text: str, *, max_chars: int) -> str:

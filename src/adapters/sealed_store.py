@@ -1,8 +1,8 @@
 """Cổng và adapter của database `sealed`: nơi duy nhất lưu rubric niêm phong.
 
 VÙNG NIÊM PHONG: chỉ `src/agent1_evaluator/`, `src/worker/` và các test `tests/test_bank_*.py`
-được import module này (luật ruff TID251). `api`, Agent 2 và `src/interview_flow.py` tuyệt đối
-không import. Cổng `SealedStore` nằm ở đây (không nằm ở `src/ports/`) vì nó dùng kiểu
+được import module này (luật ruff TID251). `interviewer`, Agent 2 và `src/interview_flow.py`
+tuyệt đối không import. Cổng `SealedStore` nằm ở đây (không nằm ở `src/ports/`) vì nó dùng kiểu
 `SealedRubric`, mà `src/ports/` không được import `src.schemas.sealed`.
 
 Không log nội dung rubric. Lỗi kho lưu trữ raise `StorageError` với thông báo chung.
@@ -74,7 +74,7 @@ class SealedStore(Protocol):
 
 
 class PostgresSealedStore(SealedStore):
-    """Rubric trên PostgreSQL, database `sealed` (chỉ role `worker_app` kết nối được)."""
+    """Rubric trên PostgreSQL, database `sealed` (chỉ role `evaluator_app` kết nối được)."""
 
     def __init__(self, pool: AsyncConnectionPool) -> None:
         self._pool = pool

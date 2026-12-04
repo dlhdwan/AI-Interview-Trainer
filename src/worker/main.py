@@ -1,4 +1,4 @@
-"""Vòng chạy của dịch vụ `worker`: lấy job, chạy song song, dọn dẹp định kỳ. Không mở cổng HTTP."""
+"""Vòng chạy của dịch vụ `evaluator`: lấy job, chạy song song, dọn định kỳ. Không mở cổng HTTP."""
 
 import asyncio
 import logging

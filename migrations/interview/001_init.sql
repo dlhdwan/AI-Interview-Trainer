@@ -1,6 +1,6 @@
 -- Database `interview`: bảng phiên, lượt, báo cáo, hàng đợi, phản hồi, giới hạn tốc độ, cấu hình.
 -- Chạy bằng role chủ sở hữu (docker/postgres/init/02_migrate.sh hoặc `scripts.migrate`).
--- Role api_app và worker_app đã được tạo ở 01_roles_and_databases.sh.
+-- Role interviewer_app và evaluator_app đã được tạo ở 01_roles_and_databases.sh.
 -- Dữ liệu người dùng ở đây luôn đã ẩn PII trước khi ghi. Không có rubric ở database này.
 
 CREATE TABLE schema_migrations (
@@ -99,11 +99,11 @@ INSERT INTO runtime_config (id, accept_new_sessions, max_active_sessions, llm_fa
 VALUES (1, true, 20, false);
 
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
-GRANT USAGE ON SCHEMA public TO api_app, worker_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON sessions, turns, reports, feedback, rate_limits TO api_app, worker_app;
-GRANT SELECT ON runtime_config TO api_app, worker_app;
-GRANT SELECT, INSERT ON jobs TO api_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON jobs TO worker_app;
-GRANT SELECT ON schema_migrations TO worker_app;
+GRANT USAGE ON SCHEMA public TO interviewer_app, evaluator_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON sessions, turns, reports, feedback, rate_limits TO interviewer_app, evaluator_app;
+GRANT SELECT ON runtime_config TO interviewer_app, evaluator_app;
+GRANT SELECT, INSERT ON jobs TO interviewer_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON jobs TO evaluator_app;
+GRANT SELECT ON schema_migrations TO evaluator_app;
 
 INSERT INTO schema_migrations (version) VALUES (1) ON CONFLICT (version) DO NOTHING;

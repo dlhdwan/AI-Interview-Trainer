@@ -5,7 +5,7 @@ Thư mục migration chứa các file `NNN_ten.sql` (NNN là 3 chữ số). Mỗ
 mỗi file một transaction. Dùng psycopg đồng bộ vì đây là công cụ chạy tay, không nằm trong
 đường xử lý request.
 
-Role `api_app`/`worker_app` không bao giờ được cấp URL của role chủ sở hữu.
+Role `interviewer_app`/`evaluator_app` không bao giờ được cấp URL của role chủ sở hữu.
 """
 
 import logging
