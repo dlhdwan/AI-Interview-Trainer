@@ -40,10 +40,10 @@ class ApiDeps:
 async def build_api_deps(settings: Settings) -> ApiDeps:
     """Dựng phụ thuộc thật: pool PostgreSQL phiên, LLM, STT (nếu có cấu hình) và Agent 2.
 
-    Chỉ dùng `SESSION_DATABASE_URL`; `api` không bao giờ nhận URL của database sealed.
+    Chỉ dùng `SESSION_DATABASE_URL`; `interviewer` không bao giờ nhận URL của database sealed.
     """
     if settings.session_database_url is None:
-        raise ConfigurationError("Thiếu SESSION_DATABASE_URL cho dịch vụ api.")
+        raise ConfigurationError("Thiếu SESSION_DATABASE_URL cho dịch vụ interviewer.")
     pool = await open_pool(
         settings.session_database_url,
         min_size=settings.db_pool_min_size,
@@ -74,7 +74,7 @@ def get_deps(request: Request) -> ApiDeps:
     """Lấy `ApiDeps` đã gắn vào ứng dụng (lúc tạo app hoặc trong lifespan)."""
     deps: ApiDeps | None = request.app.state.deps
     if deps is None:
-        raise ConfigurationError("Dịch vụ api chưa khởi tạo xong.")
+        raise ConfigurationError("Dịch vụ interviewer chưa khởi tạo xong.")
     return deps
 
 

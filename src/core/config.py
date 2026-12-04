@@ -109,6 +109,8 @@ class Settings(BaseSettings):
 
     # Luật bất biến của buổi phỏng vấn
     default_technical_language: Literal["vi", "en"] = "vi"
+    # Ngôn ngữ phần HR (giai đoạn 1 và 6) khi ứng viên không chọn.
+    default_hr_language: Literal["vi", "en"] = "en"
     max_probes_per_question: int = Field(default=2, ge=0, le=2)
     # Số lần thử lại khi đầu ra của Agent 2 vi phạm ràng buộc ngữ nghĩa (câu hỏi rỗng, quá dài...).
     interviewer_semantic_retries: int = Field(default=1, ge=0, le=2)
@@ -126,39 +128,43 @@ class Settings(BaseSettings):
     # Giới hạn đầu vào từ ứng viên
     jd_min_chars: int = Field(default=50, ge=1)
     jd_max_chars: int = Field(default=10_000, ge=100)
-    pitch_min_chars: int = Field(default=50, ge=1)
-    pitch_max_chars: int = Field(default=5_000, ge=100)
-    skills_max_chars: int = Field(default=1_000, ge=50)
     cv_max_bytes: int = Field(default=5 * 1024 * 1024, ge=1024)
     cv_max_pages: int = Field(default=10, ge=1, le=50)
     # Text CV bị cắt về ngưỡng này trước khi ẩn PII và gửi extractor.
     cv_text_max_chars: int = Field(default=20_000, ge=1_000, le=100_000)
-    # Dưới ngưỡng ký tự không trắng này thì coi PDF là bản scan (không có lớp văn bản).
+    # Dưới ngưỡng ký tự không trắng này thì coi CV là rỗng (PDF thì là bản scan, không có lớp chữ).
     cv_min_text_chars: int = Field(default=100, ge=1, le=5_000)
+    # Chặn zip bomb khi đọc DOCX: tổng dung lượng giải nén và số entry tối đa của file zip.
+    cv_docx_max_unpacked_bytes: int = Field(default=20 * 1024 * 1024, ge=1024 * 1024)
+    cv_docx_max_entries: int = Field(default=1_000, ge=10, le=10_000)
     # Khớp InterviewTurn.answer_raw (tối đa 4000 ký tự).
     answer_max_chars: int = Field(default=4_000, ge=100, le=4_000)
 
-    # PostgreSQL: hai database tách biệt. Dịch vụ `api` chỉ được cấp SESSION_DATABASE_URL;
-    # SEALED_DATABASE_URL (rubric niêm phong) chỉ cấp cho `worker`.
+    # PostgreSQL: hai database tách biệt. Dịch vụ `interviewer` chỉ được cấp SESSION_DATABASE_URL;
+    # SEALED_DATABASE_URL (rubric niêm phong) chỉ cấp cho `evaluator`.
     # URL chứa mật khẩu nên dùng SecretStr.
     session_database_url: SecretStr | None = None
     sealed_database_url: SecretStr | None = None
-    # URL của role chủ sở hữu, chỉ dùng cho `scripts.migrate`; không cấp cho `api`/`worker`.
+    # URL của role chủ sở hữu, chỉ cho `scripts.migrate`; không cấp cho `interviewer`/`evaluator`.
     migration_interview_database_url: SecretStr | None = None
     migration_sealed_database_url: SecretStr | None = None
     db_pool_min_size: int = Field(default=1, ge=1)
     db_pool_max_size: int = Field(default=5, ge=1, le=50)
     # Số lần tối đa một job được chạy (gồm cả lần đầu) trước khi đánh dấu thất bại.
-    worker_max_attempts: int = Field(default=3, ge=1, le=10)
+    worker_max_attempts: int = Field(default=4, ge=1, le=10)
 
     # API công khai: CORS, cookie, chống lạm dụng. Danh sách origin tách bằng dấu phẩy trong env.
     allowed_origins: Annotated[list[str], NoDecode] = Field(default_factory=list)
     cookie_secure: bool = True
-    ip_hash_salt: SecretStr | None = None
+    rate_limit_ip_salt: SecretStr | None = None
     # 0 = tin IP kết nối trực tiếp (api mở thẳng ra máy); đặt 1 khi có reverse proxy phía trước.
     trusted_proxy_hops: int = Field(default=0, ge=0, le=3)
-    bot_check_enabled: bool = False  # dịch vụ chống bot chưa chốt: bật thì `api` không khởi động
+    # Dịch vụ chống bot chưa chốt: bật thì `interviewer` không khởi động.
+    bot_check_enabled: bool = False
     sessions_per_ip_per_hour: int = Field(default=3, ge=1)
+    # Số lần mỗi giờ một IP được gửi lại sau lỗi đầu vào (CV hỏng, sai định dạng...) mà không
+    # bị tính vào `sessions_per_ip_per_hour`. Quá mức này thì lỗi đầu vào cũng tính lượt.
+    input_errors_per_ip_per_hour: int = Field(default=10, ge=0)
     answer_min_interval_seconds: float = Field(default=2.0, ge=0)
     answer_grace_seconds: int = Field(default=180, ge=0, le=900)
     default_max_active_sessions: int = Field(default=20, ge=1)
@@ -170,7 +176,7 @@ class Settings(BaseSettings):
     # Worker (Agent 1): song song, thử lại, dọn dẹp
     worker_concurrency: int = Field(default=2, ge=1, le=16)
     worker_poll_seconds: float = Field(default=1.5, gt=0)
-    worker_backoff_base_seconds: int = Field(default=10, ge=1)
+    worker_backoff_base_seconds: int = Field(default=20, ge=1)
     worker_job_stale_seconds: int = Field(default=600, ge=60)
     purge_interval_seconds: int = Field(default=3600, ge=60)
     # File worker chạm (cập nhật mtime) mỗi vài giây để healthcheck của container kiểm sống chết;
@@ -213,9 +219,9 @@ class Settings(BaseSettings):
         if self.app_env == "production":
             if not self.cookie_secure:
                 raise ValueError("cookie_secure phải bật ở môi trường production.")
-            # Compose truyền `IP_HASH_SALT=` rỗng khi người dùng chưa điền: coi như thiếu.
-            if self.ip_hash_salt is None or not self.ip_hash_salt.get_secret_value():
-                raise ValueError("ip_hash_salt là bắt buộc ở môi trường production.")
+            # Compose truyền `RATE_LIMIT_IP_SALT=` rỗng khi người dùng chưa điền: coi như thiếu.
+            if self.rate_limit_ip_salt is None or not self.rate_limit_ip_salt.get_secret_value():
+                raise ValueError("rate_limit_ip_salt là bắt buộc ở môi trường production.")
             if not self.allowed_origins:
                 raise ValueError("allowed_origins không được rỗng ở môi trường production.")
         if self.jd_min_chars > self.jd_max_chars:
@@ -224,8 +230,6 @@ class Settings(BaseSettings):
             raise ValueError("rag_section_min_chars không được lớn hơn rag_section_max_chars.")
         if self.rag_top_k > self.rag_candidate_pool:
             raise ValueError("rag_top_k không được lớn hơn rag_candidate_pool.")
-        if self.pitch_min_chars > self.pitch_max_chars:
-            raise ValueError("pitch_min_chars không được lớn hơn pitch_max_chars.")
         if self.stt_min_audio_bytes > self.stt_max_audio_bytes:
             raise ValueError("stt_min_audio_bytes không được lớn hơn stt_max_audio_bytes.")
         if self.db_pool_min_size > self.db_pool_max_size:

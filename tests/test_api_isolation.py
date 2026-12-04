@@ -53,7 +53,7 @@ def _build_dev_app() -> Any:
         app_env="development",
         allowed_origins=["http://localhost:8080"],
         cookie_secure=False,
-        ip_hash_salt=SecretStr("x" * 16),
+        rate_limit_ip_salt=SecretStr("x" * 16),
         embedding_provider="fake",
     )
     queue = InMemoryTaskQueue(max_attempts=3)

@@ -9,7 +9,12 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from src.adapters.fake_llm import FakeLLM
-from src.agent2_interviewer.interviewer import Interviewer, InterviewStep, pick_next_topic
+from src.agent2_interviewer.interviewer import (
+    Interviewer,
+    InterviewStep,
+    _seed_is_usable,
+    pick_next_topic,
+)
 from src.agent2_interviewer.schemas import ForcedQuestion, InterviewerDecision
 from src.core.config import Settings
 from src.core.errors import (
@@ -18,12 +23,20 @@ from src.core.errors import (
     InterviewFlowError,
     LLMOutputError,
 )
-from src.interview_flow import EndReason, FlowLimits, ProposedAction, language_for_stage
+from src.interview_flow import (
+    HR_STAGES,
+    EndReason,
+    FlowLimits,
+    ProposedAction,
+    language_for_stage,
+)
 from src.schemas.public import (
     IsolatedInterviewSessionState,
     JdRequirement,
+    Language,
     ProbeType,
     PublicInterviewPlan,
+    Stage,
     StageGoal,
     StagePlan,
     TopicPublic,
@@ -63,6 +76,8 @@ def _make_limits(
 
 def _make_plan(
     *,
+    technical_language: Language = "vi",
+    hr_language: Language = "en",
     t4_seed: str | None = None,
     t1_seed: str | None = None,
 ) -> PublicInterviewPlan:
@@ -72,7 +87,8 @@ def _make_plan(
     (lời gọi ForcedQuestion).
     """
     return PublicInterviewPlan(
-        technical_language="vi",
+        technical_language=technical_language,
+        hr_language=hr_language,
         jd_requirements=[
             JdRequirement(
                 id="R1",
@@ -1308,8 +1324,11 @@ def test_full_interview_simulation_all_six_stages() -> None:
 
     probes_per_main: dict[int, int] = {}
     for turn in step.state.turns:
-        expected_lang = "en" if turn.stage == "intro_project" else plan.technical_language
-        assert language_for_stage(turn.stage, plan.technical_language) == expected_lang
+        expected_lang = plan.hr_language if turn.stage in HR_STAGES else plan.technical_language
+        assert (
+            language_for_stage(turn.stage, plan.technical_language, plan.hr_language)
+            == expected_lang
+        )
         if turn.kind == "probe":
             probes_per_main[turn.main_question_index] = (
                 probes_per_main.get(turn.main_question_index, 0) + 1
@@ -1713,3 +1732,92 @@ def test_forced_stage_change_whitespace_stage_seed_falls_back_to_forced_question
     assert step_scen.question_turn.stage == "scenario"
     assert step_scen.question_turn.topic_id == "T5"
     assert step_scen.question_turn.question == forced_q
+
+
+@pytest.mark.parametrize(
+    ("seed_stage", "target_stage", "technical_language", "hr_language", "expected"),
+    [
+        ("scenario", "scenario", "vi", "en", True),
+        ("scenario", "scenario", "en", "vi", True),
+        ("intro_project", "scenario", "vi", "en", True),
+        ("technical", "scenario", "vi", "en", False),
+        ("technical", "scenario", "en", "vi", False),
+        ("technical", "scenario", "vi", "vi", True),
+        ("technical", "project_deep_dive", "vi", "en", True),
+        ("intro_project", "project_deep_dive", "vi", "en", False),
+    ],
+)
+def test_seed_is_usable_matches_stage_languages(
+    seed_stage: Stage,
+    target_stage: Stage,
+    technical_language: Language,
+    hr_language: Language,
+    expected: bool,
+) -> None:
+    """_seed_is_usable chỉ True khi ngôn ngữ giai đoạn của seed khớp giai đoạn đích."""
+    assert _seed_is_usable(seed_stage, target_stage, technical_language, hr_language) is expected
+
+
+def test_interviewer_languages_with_hr_vi_and_tech_en() -> None:
+    """hr_language='vi', technical_language='en' trả đúng ngôn ngữ và không rò rubric."""
+    plan = _make_plan(technical_language="en", hr_language="vi")
+    limits = _make_limits()
+    fake = FakeLLM(
+        structured_responses={
+            InterviewerDecision: [
+                _decision(action="end_stage", question=""),
+                _decision(action="end_stage", jd_ids=["R1"], question=""),
+                _decision(action="end_stage", question=""),
+                _decision(action="end_stage", jd_ids=["R2"], question=""),
+            ],
+            ForcedQuestion: [
+                ForcedQuestion(question="How did you split data to avoid leakage?"),
+            ],
+        }
+    )
+    interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
+    init_state = IsolatedInterviewSessionState.from_plan("sess_hr_vi_tech_en", plan)
+
+    s_intro = interviewer.start(init_state, plan, now=NOW0)
+    assert s_intro.language == "vi"
+    assert s_intro.question_turn is not None
+    assert s_intro.question_turn.stage == "intro_project"
+
+    answers_and_expected = [
+        ("Em đã xây dựng hệ thống chatbot RAG.", "project_deep_dive", "en"),
+        ("I fit the scaler on train split only.", "skills", "en"),
+        ("I use PyTorch profiler and gradient clipping.", "technical", "en"),
+        ("I measure Recall@K and faithfulness.", "scenario", "vi"),
+    ]
+    step = s_intro
+    t = NOW0
+    for answer, expected_stage, expected_lang in answers_and_expected:
+        t = t + timedelta(seconds=20)
+        assert step.question_turn is not None
+        step = asyncio.run(
+            interviewer.respond(
+                step.state,
+                plan,
+                turn_id=step.question_turn.turn_id,
+                answer=answer,
+                now=t,
+            )
+        )
+        assert step.question_turn is not None
+        assert step.question_turn.stage == expected_stage
+        assert step.language == expected_lang
+
+    forbidden_terms = (
+        "must_have_keys",
+        "common_misconceptions_traps",
+        "core_technical_truth",
+        "red_flags",
+        "rubric",
+    )
+    for call in fake.calls:
+        blob = "\n".join([call.system, *(msg.content for msg in call.messages)])
+        assert _EVIDENCE_R1 not in blob
+        assert _EVIDENCE_R2 not in blob
+        lowered = blob.casefold()
+        for term in forbidden_terms:
+            assert term not in lowered

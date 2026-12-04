@@ -44,7 +44,7 @@ export function HomePage() {
               Phòng luyện phỏng vấn kỹ thuật AI/ML bằng giọng nói
             </h1>
             <p className="max-w-[58ch] text-base leading-relaxed text-ink-muted text-pretty sm:text-lg">
-              Dán mô tả công việc (JD) và phần giới thiệu dự án của bạn. AI sẽ đặt câu hỏi bằng chữ
+              Dán mô tả công việc (JD) và tải CV của bạn. AI sẽ đặt câu hỏi bằng chữ
               qua 6 giai đoạn, lắng nghe câu trả lời bằng giọng nói và tổng hợp báo cáo chấm điểm
               theo từng chủ đề.
             </p>

@@ -70,27 +70,15 @@ async function requestJson<T>(path: string, init: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
-function normalizePdfFile(file: File): File {
-  if (file.type === "application/pdf") {
-    return file;
-  }
-  // Một số trình duyệt để rỗng File.type với .pdf; backend kiểm header content-type của part cv.
-  return new File([file], file.name, { type: "application/pdf" });
-}
-
 /** Tạo phiên phỏng vấn mới (`POST /api/v1/sessions`, multipart/form-data). */
 export async function createSession(input: CreateSessionInput): Promise<CreateSessionResponse> {
   const form = new FormData();
   form.append("jd", input.jd);
-  form.append("project_pitch", input.projectPitch);
-  if (input.skills && input.skills.trim().length > 0) {
-    form.append("skills", input.skills.trim());
-  }
   form.append("technical_language", input.technicalLanguage);
+  form.append("hr_language", input.hrLanguage);
   form.append("consent", input.consent ? "true" : "false");
-  if (input.cv) {
-    form.append("cv", normalizePdfFile(input.cv));
-  }
+  // Backend nhận diện PDF/DOCX/TEX theo nội dung file, không dựa vào content-type.
+  form.append("cv", input.cv);
   return requestJson<CreateSessionResponse>("/sessions", {
     method: "POST",
     body: form,

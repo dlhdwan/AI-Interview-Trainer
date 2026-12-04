@@ -44,7 +44,7 @@ _NOISY_THIRD_PARTY_LOGGERS: tuple[str, ...] = (
 
 # Logger của uvicorn: mặc định có handler riêng (không qua `SafeJsonFormatter`) và ghi traceback
 # thô lẫn access log kèm path/query. Cho đi qua handler JSON của root; access log tắt hẳn vì
-# middleware của `api` đã ghi một dòng JSON mỗi request (route mẫu, không có query).
+# middleware của `interviewer` đã ghi một dòng JSON mỗi request (route mẫu, không có query).
 _UVICORN_LOGGERS: tuple[str, ...] = ("uvicorn", "uvicorn.error")
 _UVICORN_ACCESS_LOGGER = "uvicorn.access"
 

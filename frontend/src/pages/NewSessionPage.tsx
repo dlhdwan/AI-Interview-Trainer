@@ -4,18 +4,11 @@ import { Link, useNavigate } from "react-router-dom";
 import { createSession } from "../api/client";
 import { errorMessageVi } from "../api/errors";
 import type { Language } from "../api/types";
-import {
-  CV_MAX_BYTES,
-  CV_MAX_PAGES,
-  JD_MAX_CHARS,
-  JD_MIN_CHARS,
-  PITCH_MAX_CHARS,
-  PITCH_MIN_CHARS,
-  SKILLS_MAX_CHARS,
-} from "../config/limits";
+import { CV_MAX_BYTES, JD_MAX_CHARS, JD_MIN_CHARS } from "../config/limits";
 import { SAMPLE_JDS } from "../data/sampleJds";
 import { useSessionStore } from "../store/sessionStore";
 import {
+  CV_ACCEPTED_EXTENSIONS,
   hasFormErrors,
   validateCvFile,
   validateSessionForm,
@@ -27,10 +20,9 @@ export function NewSessionPage() {
   const resetSession = useSessionStore((state) => state.resetSession);
 
   const [jd, setJd] = useState("");
-  const [projectPitch, setProjectPitch] = useState("");
-  const [skills, setSkills] = useState("");
   const [cvFile, setCvFile] = useState<File | null>(null);
   const [technicalLanguage, setTechnicalLanguage] = useState<Language>("vi");
+  const [hrLanguage, setHrLanguage] = useState<Language>("en");
   const [consent, setConsent] = useState(false);
   const [selectedSampleId, setSelectedSampleId] = useState("");
 
@@ -39,8 +31,6 @@ export function NewSessionPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const jdRef = useRef<HTMLTextAreaElement | null>(null);
-  const pitchRef = useRef<HTMLTextAreaElement | null>(null);
-  const skillsRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const consentRef = useRef<HTMLInputElement | null>(null);
   const submittingRef = useRef(false);
@@ -89,10 +79,6 @@ export function NewSessionPage() {
   function focusFirstError(validationErrors: SessionFormErrors) {
     if (validationErrors.jd) {
       jdRef.current?.focus();
-    } else if (validationErrors.projectPitch) {
-      pitchRef.current?.focus();
-    } else if (validationErrors.skills) {
-      skillsRef.current?.focus();
     } else if (validationErrors.cv) {
       fileInputRef.current?.focus();
     } else if (validationErrors.consent) {
@@ -109,10 +95,9 @@ export function NewSessionPage() {
 
     const validationErrors = validateSessionForm({
       jd,
-      projectPitch,
-      skills,
       cv: cvFile,
       technicalLanguage,
+      hrLanguage,
       consent,
     });
 
@@ -122,16 +107,19 @@ export function NewSessionPage() {
       return;
     }
 
+    if (!cvFile) {
+      return;
+    }
+
     setErrors({});
     submittingRef.current = true;
     setSubmitting(true);
     try {
       const response = await createSession({
         jd: jd.trim(),
-        projectPitch: projectPitch.trim(),
-        skills: skills.trim(),
         cv: cvFile,
         technicalLanguage,
+        hrLanguage,
         consent,
       });
       resetSession();
@@ -151,8 +139,8 @@ export function NewSessionPage() {
           Thiết lập buổi phỏng vấn
         </h1>
         <p className="text-sm leading-relaxed text-ink-muted sm:text-base">
-          Điền mô tả công việc và tóm tắt dự án để AI dựng bộ câu hỏi sát với vị trí bạn muốn
-          luyện.
+          Điền mô tả công việc và tải CV để AI dựng bộ câu hỏi sát với vị trí bạn muốn luyện.
+          Dự án và kỹ năng sẽ được lấy từ CV.
         </p>
       </header>
 
@@ -274,129 +262,16 @@ export function NewSessionPage() {
           ) : null}
         </div>
 
-        {/* Giới thiệu dự án (Project Pitch) */}
+        {/* CV (bắt buộc): dự án và kỹ năng được trích từ CV */}
         <div className="space-y-3 p-5 sm:p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <label htmlFor="pitch-input" className="text-base font-semibold text-ink">
-              Giới thiệu dự án tiêu biểu (Project Pitch) <span className="text-danger">*</span>
+            <label htmlFor="cv-input" className="text-base font-semibold text-ink">
+              CV của bạn <span className="text-danger">*</span>
             </label>
-            <span className="text-xs text-ink-muted">
-              Bắt buộc • tối thiểu {PITCH_MIN_CHARS} ký tự
-            </span>
-          </div>
-
-          <textarea
-            ref={pitchRef}
-            id="pitch-input"
-            name="project_pitch"
-            autoComplete="off"
-            rows={5}
-            value={projectPitch}
-            aria-invalid={Boolean(errors.projectPitch)}
-            aria-describedby={errors.projectPitch ? "pitch-hint pitch-error" : "pitch-hint"}
-            onChange={(e) => {
-              setProjectPitch(e.target.value);
-              if (errors.projectPitch) {
-                setErrors((prev) => ({ ...prev, projectPitch: undefined }));
-              }
-            }}
-            placeholder="Tóm tắt 1–2 dự án bạn tự tin nhất: bài toán, dữ liệu, mô hình/kiến trúc, cách đánh giá và kết quả…"
-            className={`w-full rounded-xl border bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
-              errors.projectPitch
-                ? "border-danger focus-visible:ring-danger"
-                : "border-border-strong focus-visible:ring-primary"
-            }`}
-          />
-
-          <div
-            id="pitch-hint"
-            className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted"
-          >
-            <span>
-              Tối thiểu {PITCH_MIN_CHARS} ký tự, tối đa {PITCH_MAX_CHARS.toLocaleString("vi-VN")} ký
-              tự
-            </span>
-            <span className="tabular-nums">
-              {projectPitch.trim().length.toLocaleString("vi-VN")} /{" "}
-              {PITCH_MAX_CHARS.toLocaleString("vi-VN")}
-            </span>
-          </div>
-
-          {errors.projectPitch ? (
-            <p
-              id="pitch-error"
-              role="alert"
-              className="flex items-start gap-1.5 text-xs font-medium text-danger"
-            >
-              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{errors.projectPitch}</span>
-            </p>
-          ) : null}
-        </div>
-
-        {/* Phần tùy chọn: Skills và CV PDF */}
-        <div className="space-y-5 p-5 sm:p-6">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 className="font-heading text-base font-semibold text-ink">Thông tin bổ sung</h2>
-            <span className="rounded-full bg-surface-subtle px-2.5 py-0.5 text-xs font-medium text-ink-muted">
-              Tùy chọn — có thể bỏ qua
-            </span>
+            <span className="text-xs text-ink-muted">Bắt buộc • PDF, DOCX hoặc TEX</span>
           </div>
 
           <div className="space-y-2">
-            <label htmlFor="skills-input" className="block text-sm font-semibold text-ink">
-              Kỹ năng (Skills — tùy chọn)
-            </label>
-            <input
-              ref={skillsRef}
-              id="skills-input"
-              name="skills"
-              type="text"
-              autoComplete="off"
-              value={skills}
-              aria-invalid={Boolean(errors.skills)}
-              aria-describedby={errors.skills ? "skills-hint skills-error" : "skills-hint"}
-              onChange={(e) => {
-                setSkills(e.target.value);
-                if (errors.skills) {
-                  setErrors((prev) => ({ ...prev, skills: undefined }));
-                }
-              }}
-              placeholder="Ví dụ: Python, PyTorch, Hugging Face, RAG, Docker, PostgreSQL…"
-              className={`min-h-[44px] w-full rounded-xl border bg-surface px-3.5 py-2 text-sm text-ink placeholder:text-ink-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
-                errors.skills
-                  ? "border-danger focus-visible:ring-danger"
-                  : "border-border-strong focus-visible:ring-primary"
-              }`}
-            />
-            <div
-              id="skills-hint"
-              className="flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted"
-            >
-              <span>
-                Ngăn cách bằng dấu phẩy; tối đa {SKILLS_MAX_CHARS.toLocaleString("vi-VN")} ký tự
-              </span>
-              <span className="tabular-nums">
-                {skills.trim().length.toLocaleString("vi-VN")} /{" "}
-                {SKILLS_MAX_CHARS.toLocaleString("vi-VN")}
-              </span>
-            </div>
-            {errors.skills ? (
-              <p
-                id="skills-error"
-                role="alert"
-                className="flex items-start gap-1.5 text-xs font-medium text-danger"
-              >
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>{errors.skills}</span>
-              </p>
-            ) : null}
-          </div>
-
-          <div className="space-y-2">
-            <label htmlFor="cv-input" className="block text-sm font-semibold text-ink">
-              Tải CV PDF (tùy chọn)
-            </label>
             <div className="rounded-xl border border-dashed border-border-strong bg-canvas/70 p-4 focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-1">
               <div className="flex flex-wrap items-center gap-3">
                 <Upload className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
@@ -405,7 +280,7 @@ export function NewSessionPage() {
                   id="cv-input"
                   name="cv"
                   type="file"
-                  accept=".pdf,application/pdf"
+                  accept={CV_ACCEPTED_EXTENSIONS.join(",")}
                   aria-invalid={Boolean(errors.cv)}
                   aria-describedby={errors.cv ? "cv-hint cv-error" : "cv-hint"}
                   onChange={handleCvChange}
@@ -434,8 +309,10 @@ export function NewSessionPage() {
             </div>
 
             <p id="cv-hint" className="text-xs leading-relaxed text-ink-muted">
-              Chỉ nhận PDF có lớp văn bản, tối đa {Math.round(CV_MAX_BYTES / (1024 * 1024))} MB và{" "}
-              {CV_MAX_PAGES} trang. Hệ thống chỉ trích dự án &amp; kỹ năng trong RAM rồi hủy tệp.
+              PDF có lớp chữ, Word .docx hoặc LaTeX .tex, tối đa{" "}
+              {Math.round(CV_MAX_BYTES / (1024 * 1024))} MB. CV cần có mục dự án (Projects). Hệ thống
+              chỉ trích dự án &amp; kỹ năng trong RAM rồi hủy tệp; LaTeX chỉ đọc một tệp, không hỗ
+              trợ \input.
             </p>
             {errors.cv ? (
               <p
@@ -450,52 +327,23 @@ export function NewSessionPage() {
           </div>
         </div>
 
-        {/* Ngôn ngữ phần kỹ thuật */}
-        <fieldset className="space-y-3 p-5 sm:p-6">
-          <legend className="text-base font-semibold text-ink">
-            Ngôn ngữ phần hỏi kỹ thuật (giai đoạn 3–6)
-          </legend>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label
-              className={`flex min-h-[48px] cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-sm transition-colors duration-150 focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-1 ${
-                technicalLanguage === "vi"
-                  ? "border-primary bg-primary-soft font-semibold text-ink"
-                  : "border-border-strong bg-surface text-ink hover:bg-surface-subtle"
-              }`}
-            >
-              <input
-                type="radio"
-                name="technical_language"
-                value="vi"
-                checked={technicalLanguage === "vi"}
-                onChange={() => setTechnicalLanguage("vi")}
-                className="h-4 w-4 accent-primary"
-              />
-              <span>Tiếng Việt</span>
-            </label>
-
-            <label
-              className={`flex min-h-[48px] cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-sm transition-colors duration-150 focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-1 ${
-                technicalLanguage === "en"
-                  ? "border-primary bg-primary-soft font-semibold text-ink"
-                  : "border-border-strong bg-surface text-ink hover:bg-surface-subtle"
-              }`}
-            >
-              <input
-                type="radio"
-                name="technical_language"
-                value="en"
-                checked={technicalLanguage === "en"}
-                onChange={() => setTechnicalLanguage("en")}
-                className="h-4 w-4 accent-primary"
-              />
-              <span>Tiếng Anh (English)</span>
-            </label>
-          </div>
-          <p className="text-xs text-ink-muted">
-            Lưu ý: Giai đoạn 1 (Giới thiệu &amp; Dự án) luôn hỏi bằng tiếng Anh; từ giai đoạn 2 theo lựa chọn này.
-          </p>
-        </fieldset>
+        {/* Ngôn ngữ từng phần */}
+        <div className="space-y-6 p-5 sm:p-6">
+          <LanguageFieldset
+            legend="Phần HR (Giới thiệu & Tình huống)"
+            hint="Giai đoạn 1 và 6. Mặc định Tiếng Anh."
+            name="hr_language"
+            value={hrLanguage}
+            onChange={setHrLanguage}
+          />
+          <LanguageFieldset
+            legend="Phần kỹ thuật (Đào sâu dự án, Skills, Technical, JD)"
+            hint="Giai đoạn 2 đến 5. Mặc định Tiếng Việt."
+            name="technical_language"
+            value={technicalLanguage}
+            onChange={setTechnicalLanguage}
+          />
+        </div>
 
         {/* Ô đồng ý & nút gửi */}
         <div className="space-y-5 p-5 sm:p-6">
@@ -566,5 +414,50 @@ export function NewSessionPage() {
         </div>
       </form>
     </div>
+  );
+}
+
+interface LanguageFieldsetProps {
+  legend: string;
+  hint: string;
+  name: string;
+  value: Language;
+  onChange: (language: Language) => void;
+}
+
+const LANGUAGE_OPTIONS: ReadonlyArray<{ value: Language; label: string }> = [
+  { value: "vi", label: "Tiếng Việt" },
+  { value: "en", label: "Tiếng Anh (English)" },
+];
+
+/** Nhóm radio chọn ngôn ngữ cho một phần của buổi phỏng vấn (HR hoặc kỹ thuật). */
+function LanguageFieldset({ legend, hint, name, value, onChange }: LanguageFieldsetProps) {
+  return (
+    <fieldset className="space-y-3">
+      <legend className="text-base font-semibold text-ink">{legend}</legend>
+      <div className="grid gap-3 sm:grid-cols-2">
+        {LANGUAGE_OPTIONS.map((option) => (
+          <label
+            key={option.value}
+            className={`flex min-h-[48px] cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-sm transition-colors duration-150 focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-1 ${
+              value === option.value
+                ? "border-primary bg-primary-soft font-semibold text-ink"
+                : "border-border-strong bg-surface text-ink hover:bg-surface-subtle"
+            }`}
+          >
+            <input
+              type="radio"
+              name={name}
+              value={option.value}
+              checked={value === option.value}
+              onChange={() => onChange(option.value)}
+              className="h-4 w-4 accent-primary"
+            />
+            <span>{option.label}</span>
+          </label>
+        ))}
+      </div>
+      <p className="text-xs text-ink-muted">{hint}</p>
+    </fieldset>
   );
 }

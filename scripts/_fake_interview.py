@@ -1,6 +1,6 @@
 """Kịch bản chạy thử không tốn API cho `scripts/run_interview.py --fake` và test của CLI.
 
-Dữ liệu mẫu (JD, Pitch, Skills) hoàn toàn là văn bản tự viết, không có thông tin cá nhân. Đầu ra
+Dữ liệu mẫu (JD, CV) hoàn toàn là văn bản tự viết, không có thông tin cá nhân. Đầu ra
 của `FakeLLM` được xếp sẵn theo thứ tự lời gọi nên bằng chứng (`evidence`) trong đó khớp mờ với
 chính văn bản mẫu này; nếu sửa mẫu thì phải sửa bằng chứng tương ứng.
 
@@ -35,6 +35,7 @@ from src.agent1_evaluator.planning_schemas import (
 )
 from src.agent2_interviewer.schemas import ForcedQuestion, InterviewerDecision
 from src.core.config import Settings
+from src.intake.cv_extractor import CvExtraction
 from src.schemas.public import StageGoal
 from src.schemas.sealed import ProductThinkingRubric
 
@@ -42,11 +43,23 @@ SAMPLE_JD: Final[str] = (
     "Tuyển thực tập sinh AI/ML: nắm vững kiểm soát data leakage khi tiền xử lý dữ liệu, "
     "biết xây dựng pipeline RAG và xử lý mất cân bằng lớp."
 )
-SAMPLE_PITCH: Final[str] = (
+# Dự án và kỹ năng mà extractor giả "trích" ra từ CV mẫu.
+SAMPLE_CV_PROJECT: Final[str] = (
     "Em xây dựng hệ thống phân loại đánh giá khách hàng bằng PyTorch "
     "và pipeline RAG tìm kiếm tài liệu kỹ thuật."
 )
-SAMPLE_SKILLS: Final[str] = "PyTorch, RAG"
+SAMPLE_CV_SKILLS: Final[list[str]] = ["PyTorch", "RAG"]
+# CV mẫu dạng LaTeX, đi qua đúng bộ đọc CV thật (đủ dài để vượt ngưỡng ký tự tối thiểu).
+SAMPLE_CV_TEX: Final[bytes] = (
+    "\\documentclass{article}\n"
+    "\\begin{document}\n"
+    "\\section*{Projects}\n"
+    f"{SAMPLE_CV_PROJECT} Mô hình đạt kết quả tốt trên tập đánh giá riêng, "
+    "có pipeline huấn luyện, đánh giá và triển khai thử nghiệm bằng API.\n"
+    "\\section*{Skills}\n"
+    f"{', '.join(SAMPLE_CV_SKILLS)}, Python, Docker\n"
+    "\\end{document}\n"
+).encode()
 
 # Email giả nằm trong câu trả lời bằng giọng nói để thấy bộ ẩn PII chạy (phải thành `[EMAIL]`).
 _STT_CANARY_ANSWER: Final = (
@@ -88,7 +101,7 @@ def _need(
 
 
 def _needs_extraction() -> NeedsExtraction:
-    """Nhu cầu giả khớp `SAMPLE_JD`, `SAMPLE_PITCH`, `SAMPLE_SKILLS`: R1-R3, P1, S1."""
+    """Nhu cầu giả khớp `SAMPLE_JD`, `SAMPLE_CV_PROJECT`, `SAMPLE_CV_SKILLS`: R1-R3, P1, S1."""
     return NeedsExtraction(
         needs=[
             _need(
@@ -301,6 +314,7 @@ def build_fake_llm() -> FakeLLM:
     Phần xếp dư (quyết định Agent 2, rubric, phán quyết) không được dùng hết thì không sao.
     """
     structured: dict[type[BaseModel], list[BaseModel | dict[str, object]]] = {
+        CvExtraction: [CvExtraction(projects=[SAMPLE_CV_PROJECT], skills=SAMPLE_CV_SKILLS)],
         NeedsExtraction: [_needs_extraction()],
         PlanningDraft: [_planning_draft()],
         TopicRubricDraft: [

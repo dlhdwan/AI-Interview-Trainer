@@ -34,7 +34,17 @@ class InputValidationError(AppError):
     default_http_status = 400
 
 
-class CvNoTextLayerError(InputValidationError):
+class CvInputError(InputValidationError):
+    """CV không dùng được (sai định dạng, hỏng, rỗng, không có dự án...). Ứng viên gửi lại được.
+
+    Mỗi ca có một `code` riêng; thông điệp tiếng Việt hướng dẫn cách sửa, không trích nội dung CV.
+    """
+
+    default_code = "cv_unreadable"
+    default_http_status = 422
+
+
+class CvNoTextLayerError(CvInputError):
     """PDF CV không có lớp văn bản (thường là bản scan), không trích được nội dung."""
 
     default_code = "cv_no_text_layer"
@@ -95,6 +105,8 @@ class ExternalProviderError(AppError):
 
     default_code = "external_provider_error"
     default_http_status = 502
+    # Mã HTTP nhà cung cấp trả về (vd 503), chỉ để ghi log; khác `http_status` trả cho client.
+    provider_status: int | None = None
 
 
 class LLMOutputError(ExternalProviderError):

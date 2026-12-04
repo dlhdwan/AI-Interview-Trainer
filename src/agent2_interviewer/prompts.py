@@ -36,7 +36,7 @@ from src.schemas.public import (
 )
 
 PROMPT_VERSIONS: Final[Mapping[str, str]] = {
-    "interviewer_turn": "interviewer_turn-v1",
+    "interviewer_turn": "interviewer_turn-v2",
     "interviewer_forced_question": "interviewer_forced_question-v1",
 }
 
@@ -54,6 +54,11 @@ project_deep_dive: đào sâu dự án; (3) skills: kiểm tra kỹ năng khai b
 thức kỹ thuật; (5) jd_gap: hỏi bù các yêu cầu JD chưa được trả lời; (6) scenario: tình huống \
 thực tế. Mục tiêu của giai đoạn hiện tại nằm trong khối bối cảnh ở cuối tin nhắn mới nhất; hãy \
 bám theo mục tiêu đó.
+
+Ngôn ngữ hỏi có thể khác nhau giữa các giai đoạn: phần HR (giai đoạn 1 và 6) theo ngôn ngữ ứng \
+viên chọn cho phần HR, phần kỹ thuật (giai đoạn 2 đến 5) theo ngôn ngữ ứng viên chọn cho phần kỹ \
+thuật. Luôn dùng ngôn ngữ ghi trong khối bối cảnh của lượt này, kể cả khi các lượt trước dùng \
+ngôn ngữ khác.
 
 Mỗi lượt bạn nhận câu trả lời mới nhất của ứng viên kèm bối cảnh lượt này. Hãy suy nghĩ theo \
 đúng thứ tự các trường đầu ra: nhận xét câu trả lời, trạng thái chủ đề, yêu cầu JD đã được trả \
@@ -191,7 +196,7 @@ def _context_block(
 ) -> str:
     """Bối cảnh lượt này: giai đoạn, ngôn ngữ, lượt đang chờ, số lượt đã dùng và gợi ý chủ đề."""
     stage = state.current_stage
-    language = language_for_stage(stage, state.technical_language)
+    language = language_for_stage(stage, state.technical_language, state.hr_language)
     pending = state.turns[-1]
     kind = "câu chính" if pending.kind == "main" else "câu hỏi vặn"
     topic_name = _topic_name(plan, pending.topic_id)

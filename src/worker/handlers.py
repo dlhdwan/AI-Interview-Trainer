@@ -69,7 +69,14 @@ class PermanentJobError(AppError):
 
 
 def is_transient(exc: BaseException) -> bool:
-    """Lỗi tạm thời đáng thử lại: nhà cung cấp AI, kho lưu trữ hoặc hết thời gian chờ."""
+    """Lỗi tạm thời đáng thử lại: nhà cung cấp AI, kho lưu trữ hoặc hết thời gian chờ.
+
+    Nhà cung cấp trả 4xx (trừ 429) là lỗi của request (schema, khóa, model sai): thử lại vô ích.
+    """
+    if isinstance(exc, ExternalProviderError):
+        status = exc.provider_status
+        if status is not None and 400 <= status < 500 and status != 429:
+            return False
     return isinstance(exc, ExternalProviderError | StorageError | TimeoutError)
 
 

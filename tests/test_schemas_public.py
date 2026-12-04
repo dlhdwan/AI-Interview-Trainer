@@ -1,5 +1,6 @@
 """Unit tests cho các schema công khai trong `src.schemas.public`."""
 
+import json
 import re
 from datetime import UTC, datetime, timedelta
 from typing import get_args
@@ -243,9 +244,9 @@ def _valid_candidate_input_payload(**overrides: object) -> dict[str, object]:
     """Tạo dữ liệu hợp lệ tối thiểu cho CandidateInput (dữ liệu giả, đã ẩn PII)."""
     payload: dict[str, object] = {
         "jd_text": "Tuyển thực tập sinh AI/ML có kiến thức học máy, PyTorch và xây dựng RAG.",
-        "project_pitch": (
+        "cv_projects": [
             "Dự án phân loại văn bản tiếng Việt dùng PyTorch và đánh giá bằng F1 trên tập test."
-        ),
+        ],
     }
     payload.update(overrides)
     return payload
@@ -428,7 +429,7 @@ def test_candidate_input_valid_defaults_and_boundaries() -> None:
     minimal = CandidateInput.model_validate(_valid_candidate_input_payload())
     assert minimal.technical_language == "vi"
     assert minimal.skills == []
-    assert minimal.cv_projects == []
+    assert len(minimal.cv_projects) == 1
 
     # 19 mục dài 50 + 1 mục dài 12 + 19 dấu ", " (38 ký tự) = đúng 1000 ký tự
     skills_1000 = [f"s{idx:02d}_" + ("x" * 46) for idx in range(19)] + ["k" * 12]
@@ -437,7 +438,6 @@ def test_candidate_input_valid_defaults_and_boundaries() -> None:
     at_min = CandidateInput.model_validate(
         {
             "jd_text": "a" * 50,
-            "project_pitch": "b" * 50,
             "skills": ["  PyTorch  "],
             "cv_projects": ["p" * 1000 for _ in range(5)],
             "technical_language": "en",
@@ -450,12 +450,12 @@ def test_candidate_input_valid_defaults_and_boundaries() -> None:
     at_max = CandidateInput.model_validate(
         {
             "jd_text": "a" * 10000,
-            "project_pitch": "b" * 5000,
+            "cv_projects": ["p"],
             "skills": skills_1000,
         }
     )
     assert len(at_max.jd_text) == 10000
-    assert len(at_max.project_pitch) == 5000
+    assert at_max.cv_projects == ["p"]
 
 
 @pytest.mark.parametrize(
@@ -463,14 +463,13 @@ def test_candidate_input_valid_defaults_and_boundaries() -> None:
     [
         {"jd_text": "a" * 49},
         {"jd_text": "a" * 10001},
-        {"project_pitch": "b" * 49},
-        {"project_pitch": "b" * 5001},
+        {"project_pitch": "b" * 50},
     ],
 )
-def test_candidate_input_rejects_out_of_bounds_jd_and_pitch(
+def test_candidate_input_rejects_out_of_bounds_jd_and_legacy_pitch(
     overrides: dict[str, object],
 ) -> None:
-    """CandidateInput từ chối jd_text hoặc project_pitch ngoài biên 50..10000 và 50..5000."""
+    """CandidateInput từ chối jd_text ngoài biên 50..10000 và từ chối trường cũ project_pitch."""
     with pytest.raises(ValidationError):
         CandidateInput.model_validate(_valid_candidate_input_payload(**overrides))
 
@@ -484,6 +483,8 @@ def test_candidate_input_rejects_out_of_bounds_jd_and_pitch(
         {"skills": [""]},
         {"skills": ["   "]},
         {"skills": ["a" * 61]},
+        {"cv_projects": []},
+        {"cv_projects": [""]},
         {"cv_projects": ["proj"] * 6},
         {"cv_projects": ["p" * 1001]},
         {"technical_language": "fr"},
@@ -1564,5 +1565,61 @@ def test_r3_probe_mismatched_stage_or_topic_rejected_in_transcript_and_state(
                 "technical_language": "vi",
                 "current_stage": main_stage,
                 "turns": turns,
+            }
+        )
+
+
+def test_hr_language_defaults_to_en_for_legacy_json_and_round_trips() -> None:
+    """JSON cũ thiếu hr_language mặc định là 'en'; giá trị mới bảo toàn khi round-trip."""
+    legacy_candidate = CandidateInput.model_validate_json(
+        json.dumps(_valid_candidate_input_payload())
+    )
+    assert legacy_candidate.hr_language == "en"
+
+    legacy_plan = PublicInterviewPlan.model_validate_json(json.dumps(_valid_public_plan_payload()))
+    assert legacy_plan.hr_language == "en"
+
+    legacy_state = IsolatedInterviewSessionState.model_validate_json(
+        json.dumps(
+            {
+                "session_id": "sess_legacy_state",
+                "technical_language": "vi",
+                "current_stage": "intro_project",
+            }
+        )
+    )
+    assert legacy_state.hr_language == "en"
+
+    cand_vi = CandidateInput.model_validate(_valid_candidate_input_payload(hr_language="vi"))
+    assert CandidateInput.model_validate_json(cand_vi.model_dump_json()).hr_language == "vi"
+
+    plan_vi = PublicInterviewPlan.model_validate(_valid_public_plan_payload(hr_language="vi"))
+    assert PublicInterviewPlan.model_validate_json(plan_vi.model_dump_json()).hr_language == "vi"
+
+    state_vi = IsolatedInterviewSessionState.from_plan("sess_hr_vi", plan_vi)
+    assert state_vi.hr_language == "vi"
+    assert (
+        IsolatedInterviewSessionState.model_validate_json(state_vi.model_dump_json()).hr_language
+        == "vi"
+    )
+    assert IsolatedInterviewSessionState.from_plan("sess_hr_en", legacy_plan).hr_language == "en"
+
+
+@pytest.mark.parametrize("bad_lang", ["fr", "", "VI", "english", 123])
+def test_hr_language_rejects_invalid_values(bad_lang: object) -> None:
+    """CandidateInput, PublicInterviewPlan và State từ chối hr_language ngoài 'vi'/'en'."""
+    with pytest.raises(ValidationError):
+        CandidateInput.model_validate(_valid_candidate_input_payload(hr_language=bad_lang))
+
+    with pytest.raises(ValidationError):
+        PublicInterviewPlan.model_validate(_valid_public_plan_payload(hr_language=bad_lang))
+
+    with pytest.raises(ValidationError):
+        IsolatedInterviewSessionState.model_validate(
+            {
+                "session_id": "sess_bad_hr",
+                "technical_language": "vi",
+                "hr_language": bad_lang,
+                "current_stage": "intro_project",
             }
         )

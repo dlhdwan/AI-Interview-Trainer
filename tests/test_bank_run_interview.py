@@ -13,8 +13,10 @@ import pymupdf
 import pytest
 
 from scripts._fake_interview import (
+    SAMPLE_CV_PROJECT,
+    SAMPLE_CV_SKILLS,
+    SAMPLE_CV_TEX,
     SAMPLE_JD,
-    SAMPLE_PITCH,
     build_fake_llm,
     build_fake_stt,
     fake_settings,
@@ -22,9 +24,10 @@ from scripts._fake_interview import (
 from scripts.run_interview import REPORT_SEPARATOR, main
 from src.adapters.fake_llm import FakeLLM, FakeLLMCall
 from src.adapters.fake_stt import FakeSpeechToText
-from src.agent1_evaluator.planning_schemas import NeedsExtraction
+from src.agent1_evaluator.planning_schemas import NeedsExtraction, PlanningDraft
 from src.core.config import PROJECT_ROOT, Settings
 from src.core.errors import ExternalProviderError, InputValidationError
+from src.intake.cv_extractor import CvExtraction
 from src.ports.llm import LLMClient, LLMMessage, LLMRole, LLMStructuredResult, LLMTextResult
 from src.schemas.report import EvaluationReport
 from src.schemas.sealed import ProductThinkingRubric, TopicRubricDraft
@@ -285,13 +288,19 @@ def _invoke_main_allow_arg_exit(
         return exc.code if isinstance(exc.code, int) else 2
 
 
-def _write_jd_and_pitch(tmp_path: Path, jd_text: str, pitch_text: str) -> tuple[Path, Path]:
-    """Ghi file JD và Pitch giả vào `tmp_path` bằng UTF-8."""
+def _write_jd_and_cv(
+    tmp_path: Path,
+    jd_text: str,
+    cv_bytes: bytes = SAMPLE_CV_TEX,
+    *,
+    cv_name: str = "cv.tex",
+) -> tuple[Path, Path]:
+    """Ghi file JD (UTF-8) và file CV (bytes) giả vào `tmp_path`."""
     jd_path = tmp_path / "jd.txt"
-    pitch_path = tmp_path / "pitch.txt"
+    cv_path = tmp_path / cv_name
     jd_path.write_text(jd_text, encoding="utf-8")
-    pitch_path.write_text(pitch_text, encoding="utf-8")
-    return jd_path, pitch_path
+    cv_path.write_bytes(cv_bytes)
+    return jd_path, cv_path
 
 
 def test_fake_mode_runs_full_interview_to_report(
@@ -511,15 +520,19 @@ def test_typed_answer_pii_redacted_before_llm_evaluation_and_output(
         assert label in judge_dump
 
 
-def test_jd_and_pitch_files_pii_redacted_before_llm_and_output(
+def test_jd_and_cv_files_pii_redacted_before_llm_and_output(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """JD và Pitch đọc từ file chứa PII bị ẩn trước khi tới Agent 1, Agent 2 và stdout/stderr."""
+    """JD và CV đọc từ file chứa PII bị ẩn trước khi tới Agent 1, Agent 2 và stdout/stderr."""
     monkeypatch.chdir(tmp_path)
-    jd_path, pitch_path = _write_jd_and_pitch(
+    cv_with_pii = SAMPLE_CV_TEX.decode("utf-8").replace(
+        "\\end{document}",
+        "Tôi tên là Nguyễn Văn Mẫu, email mau.dev@example.com.\n\\end{document}",
+    )
+    jd_path, cv_path = _write_jd_and_cv(
         tmp_path,
         f"{SAMPLE_JD}\nLiên hệ nhân sự: hr.canary@example.com, SĐT 0912345678.",
-        f"{SAMPLE_PITCH}\nTôi tên là Nguyễn Văn Mẫu, email mau.dev@example.com.",
+        cv_with_pii.encode("utf-8"),
     )
     out = io.StringIO()
     scripted = _ScriptedInput([], out=out)
@@ -527,7 +540,7 @@ def test_jd_and_pitch_files_pii_redacted_before_llm_and_output(
     settings = fake_settings(_base_settings())
 
     exit_code = main(
-        ["--jd", str(jd_path), "--pitch", str(pitch_path)],
+        ["--jd", str(jd_path), "--cv", str(cv_path)],
         input_fn=scripted,
         out=out,
         settings=settings,
@@ -543,7 +556,7 @@ def test_jd_and_pitch_files_pii_redacted_before_llm_and_output(
         assert raw_pii not in all_llm_dump
         assert raw_pii not in out.getvalue()
         assert raw_pii not in captured.err
-    assert sorted(tmp_path.iterdir()) == sorted([jd_path, pitch_path])
+    assert sorted(tmp_path.iterdir()) == sorted([jd_path, cv_path])
 
 
 def test_audio_command_transcribes_and_redacts_pii_before_llm(
@@ -648,7 +661,7 @@ def test_audio_command_without_stt_warns_and_reprompts(
 ) -> None:
     """`:audio` khi chưa cấu hình STT → thông báo 'chưa cấu hình STT' và hỏi lại lượt đó."""
     monkeypatch.chdir(tmp_path)
-    jd_path, pitch_path = _write_jd_and_pitch(tmp_path, SAMPLE_JD, SAMPLE_PITCH)
+    jd_path, cv_path = _write_jd_and_cv(tmp_path, SAMPLE_JD)
     audio_path = tmp_path / "voice.webm"
     audio_path.write_bytes(_make_fake_webm())
     out = io.StringIO()
@@ -656,7 +669,7 @@ def test_audio_command_without_stt_warns_and_reprompts(
     settings = fake_settings(_base_settings(stt_provider="unconfigured"))
 
     exit_code = main(
-        ["--jd", str(jd_path), "--pitch", str(pitch_path)],
+        ["--jd", str(jd_path), "--cv", str(cv_path)],
         input_fn=scripted,
         out=out,
         settings=settings,
@@ -758,13 +771,13 @@ def test_quit_on_first_turn_skips_evaluation_and_prints_notice(
 def test_missing_jd_without_fake_exits_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Thiếu `--jd` khi không bật `--fake` → thoát mã 2."""
     monkeypatch.chdir(tmp_path)
-    pitch_path = tmp_path / "pitch.txt"
-    pitch_path.write_text(SAMPLE_PITCH, encoding="utf-8")
+    cv_path = tmp_path / "cv.tex"
+    cv_path.write_bytes(SAMPLE_CV_TEX)
     out = io.StringIO()
     scripted = _ScriptedInput([], out=out, fallback_answer=None)
 
     exit_code = _invoke_main_allow_arg_exit(
-        ["--pitch", str(pitch_path)],
+        ["--cv", str(cv_path)],
         input_fn=scripted,
         out=out,
         settings=_base_settings(),
@@ -775,16 +788,16 @@ def test_missing_jd_without_fake_exits_2(tmp_path: Path, monkeypatch: pytest.Mon
     assert exit_code == 2
 
 
-def test_both_jd_and_pitch_from_stdin_exits_2(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Dùng `-` cho cả `--jd` lẫn `--pitch` → thoát mã 2."""
+def test_missing_cv_without_fake_exits_2(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Thiếu `--cv` khi không bật `--fake` → thoát mã 2."""
     monkeypatch.chdir(tmp_path)
+    jd_path = tmp_path / "jd.txt"
+    jd_path.write_text(SAMPLE_JD, encoding="utf-8")
     out = io.StringIO()
     scripted = _ScriptedInput([], out=out, fallback_answer=None)
 
     exit_code = _invoke_main_allow_arg_exit(
-        ["--jd", "-", "--pitch", "-"],
+        ["--jd", str(jd_path)],
         input_fn=scripted,
         out=out,
         settings=_base_settings(),
@@ -796,16 +809,16 @@ def test_both_jd_and_pitch_from_stdin_exits_2(
 
 
 def test_jd_from_stdin_runs_full_interview(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Đọc JD từ stdin (`--jd -`) kết hợp `--pitch` từ file chạy trọn buổi thành công."""
+    """Đọc JD từ stdin (`--jd -`) kết hợp `--cv` từ file chạy trọn buổi thành công."""
     monkeypatch.chdir(tmp_path)
-    pitch_path = tmp_path / "pitch.txt"
-    pitch_path.write_text(SAMPLE_PITCH, encoding="utf-8")
+    cv_path = tmp_path / "cv.tex"
+    cv_path.write_bytes(SAMPLE_CV_TEX)
     monkeypatch.setattr(sys, "stdin", io.StringIO(SAMPLE_JD))
     out = io.StringIO()
     scripted = _ScriptedInput([], out=out)
 
     exit_code = main(
-        ["--jd", "-", "--pitch", str(pitch_path)],
+        ["--jd", "-", "--cv", str(cv_path)],
         input_fn=scripted,
         out=out,
         settings=fake_settings(_base_settings()),
@@ -845,19 +858,19 @@ def test_fake_with_jd_flag_warns_and_uses_sample_data(
     assert "IGNORED_JD_MARKER_777" not in _all_llm_text(spy_llm.calls)
 
 
-def test_scan_cv_pdf_exits_2_with_manual_input_hint(
+def test_scan_cv_pdf_exits_2_with_no_text_layer_code(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """CV dạng PDF scan (không có lớp chữ) → thoát mã 2 kèm thông điệp gợi ý nhập tay."""
+    """CV dạng PDF scan (không có lớp chữ) → thoát mã 2 kèm mã lỗi cv_no_text_layer."""
     monkeypatch.chdir(tmp_path)
-    jd_path, pitch_path = _write_jd_and_pitch(tmp_path, SAMPLE_JD, SAMPLE_PITCH)
-    cv_path = tmp_path / "scan_cv.pdf"
-    cv_path.write_bytes(_make_scan_pdf())
+    jd_path, cv_path = _write_jd_and_cv(
+        tmp_path, SAMPLE_JD, _make_scan_pdf(), cv_name="scan_cv.pdf"
+    )
     out = io.StringIO()
     scripted = _ScriptedInput([], out=out, fallback_answer=None)
 
     exit_code = main(
-        ["--jd", str(jd_path), "--pitch", str(pitch_path), "--cv", str(cv_path)],
+        ["--jd", str(jd_path), "--cv", str(cv_path)],
         input_fn=scripted,
         out=out,
         settings=fake_settings(_base_settings()),
@@ -868,7 +881,7 @@ def test_scan_cv_pdf_exits_2_with_manual_input_hint(
 
     assert exit_code == 2
     combined_lower = (out.getvalue() + captured.err).casefold()
-    assert "cv_no_text_layer" in combined_lower or "nhập tay" in combined_lower
+    assert "cv_no_text_layer" in combined_lower
 
 
 def test_external_provider_error_exits_1_without_traceback(
@@ -880,7 +893,8 @@ def test_external_provider_error_exits_1_without_traceback(
     scripted = _ScriptedInput([], out=out, fallback_answer=None)
     failing_llm = FakeLLM(
         structured_responses={
-            NeedsExtraction: [ExternalProviderError("Hết thời gian chờ LLM.", code="llm_timeout")]
+            CvExtraction: [CvExtraction(projects=[SAMPLE_CV_PROJECT], skills=SAMPLE_CV_SKILLS)],
+            NeedsExtraction: [ExternalProviderError("Hết thời gian chờ LLM.", code="llm_timeout")],
         }
     )
 
@@ -905,12 +919,12 @@ def test_unconfigured_llm_provider_without_fake_exits_2_with_message(
 ) -> None:
     """`llm_provider='unconfigured'` mà không có `--fake` và không tiêm `llm` → thoát mã 2."""
     monkeypatch.chdir(tmp_path)
-    jd_path, pitch_path = _write_jd_and_pitch(tmp_path, SAMPLE_JD, SAMPLE_PITCH)
+    jd_path, cv_path = _write_jd_and_cv(tmp_path, SAMPLE_JD)
     out = io.StringIO()
     scripted = _ScriptedInput([], out=out, fallback_answer=None)
 
     exit_code = main(
-        ["--jd", str(jd_path), "--pitch", str(pitch_path)],
+        ["--jd", str(jd_path), "--cv", str(cv_path)],
         input_fn=scripted,
         out=out,
         settings=_base_settings(llm_provider="unconfigured"),
@@ -975,3 +989,63 @@ def test_ast_rubric_print_checker_detects_violations() -> None:
     )
     findings = _find_rubric_print_or_write_calls(unsafe_src, "unsafe.py")
     assert findings == ["unsafe.py:2", "unsafe.py:3", "unsafe.py:4"]
+
+
+def test_hr_language_flag_passed_to_planner_and_invalid_exits_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`--hr-language vi` truyền tới planner; giá trị ngoài vi/en thoát mã 2."""
+    monkeypatch.chdir(tmp_path)
+    jd_path, cv_path = _write_jd_and_cv(tmp_path, SAMPLE_JD)
+    out = io.StringIO()
+    scripted = _ScriptedInput([], out=out)
+    spy_llm = _SpyLLM(build_fake_llm())
+
+    exit_code = main(
+        ["--jd", str(jd_path), "--cv", str(cv_path), "--hr-language", "vi"],
+        input_fn=scripted,
+        out=out,
+        settings=fake_settings(_base_settings()),
+        llm=spy_llm,
+        stt=None,
+    )
+
+    assert exit_code == 0
+    assert REPORT_SEPARATOR in out.getvalue()
+    planning_calls = [call for call in spy_llm.calls if call.output_type is PlanningDraft]
+    assert len(planning_calls) >= 1
+    planning_prompt = "\n".join(msg.content for msg in planning_calls[0].messages)
+    assert "Ngôn ngữ phần HR (giai đoạn intro_project và scenario): tiếng Việt." in planning_prompt
+
+    bad_exit = _invoke_main_allow_arg_exit(
+        ["--jd", str(jd_path), "--cv", str(cv_path), "--hr-language", "fr"],
+        input_fn=_ScriptedInput([], out=io.StringIO(), fallback_answer=None),
+        out=io.StringIO(),
+        settings=fake_settings(_base_settings()),
+        llm=build_fake_llm(),
+        stt=None,
+    )
+    assert bad_exit == 2
+
+
+def test_fake_with_hr_language_vi_warns_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--fake` kèm `--hr-language vi` cảnh báo bỏ qua tham số và vẫn chạy bằng dữ liệu mẫu."""
+    monkeypatch.chdir(tmp_path)
+    out = io.StringIO()
+    scripted = _ScriptedInput([], out=out)
+
+    exit_code = main(
+        ["--fake", "--hr-language", "vi"],
+        input_fn=scripted,
+        out=out,
+        settings=_base_settings(),
+        llm=build_fake_llm(),
+        stt=build_fake_stt(),
+    )
+    captured = capsys.readouterr()
+
+    assert exit_code == 0
+    assert REPORT_SEPARATOR in out.getvalue()
+    assert "--hr-language" in captured.err

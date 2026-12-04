@@ -104,9 +104,10 @@ export function ReadyView({ session }: ReadyViewProps) {
           <li className="flex items-start gap-2.5">
             <Globe className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
             <span>
-              Giai đoạn 1 (Giới thiệu &amp; Dự án) luôn hỏi bằng tiếng Anh; giai đoạn 2–6
-              dùng <strong className="text-ink">{LANGUAGE_LABELS[session.technical_language]}</strong>
-              .
+              Phần HR (giai đoạn 1 và 6) hỏi bằng{" "}
+              <strong className="text-ink">{LANGUAGE_LABELS[session.hr_language]}</strong>; phần kỹ
+              thuật (giai đoạn 2–5) hỏi bằng{" "}
+              <strong className="text-ink">{LANGUAGE_LABELS[session.technical_language]}</strong>.
             </span>
           </li>
           <li className="flex items-start gap-2.5">

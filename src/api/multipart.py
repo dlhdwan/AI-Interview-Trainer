@@ -25,11 +25,15 @@ _FILE_TOO_LARGE_MESSAGE: Final = "Tệp đính kèm quá lớn."
 
 @dataclass(frozen=True)
 class ParsedForm:
-    """Kết quả tách form: các trường văn bản, bytes của file (nếu có) và content type của file."""
+    """Kết quả tách form: trường văn bản, bytes của file (nếu có), content type và tên file.
+
+    Tên file do client tự khai: chỉ dùng để gợi ý thông báo lỗi, không được log hay lưu.
+    """
 
     fields: dict[str, str]
     file: bytes | None
     file_content_type: str | None
+    file_name: str | None = None
 
 
 def _invalid() -> InputValidationError:
@@ -49,6 +53,7 @@ class _Collector:
     fields: dict[str, str] = field(default_factory=dict)
     file: bytes | None = None
     file_content_type: str | None = None
+    file_name: str | None = None
     ended: bool = False
     _parts: int = 0
     _header_name: bytearray = field(default_factory=bytearray)
@@ -106,6 +111,8 @@ class _Collector:
             self.file_content_type = (
                 parse_options_header(raw_type)[0].decode("latin-1").lower() if raw_type else None
             )
+            raw_name = params.get(b"filename")
+            self.file_name = raw_name.decode("utf-8", errors="replace") if raw_name else None
         elif name in self.text_fields and not has_filename:
             if name in self.fields:
                 raise _invalid()
@@ -189,6 +196,7 @@ def parse_multipart(
         fields=collector.fields,
         file=collector.file,
         file_content_type=collector.file_content_type,
+        file_name=collector.file_name,
     )
 
 

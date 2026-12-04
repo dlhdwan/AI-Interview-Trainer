@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     # PostgreSQL chỉ sống trong job này, không có khóa hay dữ liệu thật: dùng xác thực `trust`,
-    # mật khẩu của role api_app/worker_app được sinh ngẫu nhiên ở bước khởi tạo bên dưới.
+    # mật khẩu của role interviewer_app/evaluator_app được sinh ngẫu nhiên ở bước khởi tạo bên dưới.
     services:
       postgres:
         image: postgres:17.12
@@ -78,13 +78,13 @@ jobs:
           worker_pw="$(openssl rand -hex 16)"
           echo "::add-mask::${api_pw}"
           echo "::add-mask::${worker_pw}"
-          API_APP_PASSWORD="${api_pw}" WORKER_APP_PASSWORD="${worker_pw}" \
+          DB_INTERVIEWER_PASSWORD="${api_pw}" DB_EVALUATOR_PASSWORD="${worker_pw}" \
             bash docker/postgres/init/01_roles_and_databases.sh
           {
-            echo "TEST_DB_API_INTERVIEW_URL=postgresql://api_app:${api_pw}@127.0.0.1:5432/interview"
-            echo "TEST_DB_API_SEALED_URL=postgresql://api_app:${api_pw}@127.0.0.1:5432/sealed"
-            echo "TEST_DB_WORKER_INTERVIEW_URL=postgresql://worker_app:${worker_pw}@127.0.0.1:5432/interview"
-            echo "TEST_DB_WORKER_SEALED_URL=postgresql://worker_app:${worker_pw}@127.0.0.1:5432/sealed"
+            echo "TEST_DB_API_INTERVIEW_URL=postgresql://interviewer_app:${api_pw}@127.0.0.1:5432/interview"
+            echo "TEST_DB_API_SEALED_URL=postgresql://interviewer_app:${api_pw}@127.0.0.1:5432/sealed"
+            echo "TEST_DB_WORKER_INTERVIEW_URL=postgresql://evaluator_app:${worker_pw}@127.0.0.1:5432/interview"
+            echo "TEST_DB_WORKER_SEALED_URL=postgresql://evaluator_app:${worker_pw}@127.0.0.1:5432/sealed"
             echo "TEST_DB_OWNER_INTERVIEW_URL=postgresql://postgres@127.0.0.1:5432/interview"
           } >> "${GITHUB_ENV}"
 

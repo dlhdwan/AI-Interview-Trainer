@@ -245,7 +245,7 @@ class GeminiLLMClient:
                     return text, total
             raise LLMOutputError(self._invalid_output_message(output_type, model)) from None
         except (ExternalProviderError, LLMOutputError) as error:
-            self._log_error(call_name, model, error.code, started)
+            self._log_error(call_name, model, error.code, started, error.provider_status)
             raise
 
     @staticmethod
@@ -283,7 +283,7 @@ class GeminiLLMClient:
             kwargs["max_output_tokens"] = max_output_tokens
         if output_type is not None:
             kwargs["response_mime_type"] = "application/json"
-            kwargs["response_json_schema"] = output_type.model_json_schema()
+            kwargs["response_json_schema"] = _provider_schema(output_type.model_json_schema())
         return types.GenerateContentConfig(**kwargs)
 
     async def _call_with_retry(
@@ -314,7 +314,9 @@ class GeminiLLMClient:
                     continue
                 suffix = f", HTTP {status}" if status is not None else ""
                 message = f"{_ERROR_MESSAGES[code]} (model {model}{suffix})."
-                raise ExternalProviderError(message, code=code) from None
+                provider_error = ExternalProviderError(message, code=code)
+                provider_error.provider_status = status
+                raise provider_error from None
         raise AssertionError("Vòng retry kết thúc mà không trả về hay báo lỗi.")  # pragma: no cover
 
     @staticmethod
@@ -347,7 +349,9 @@ class GeminiLLMClient:
         )
 
     @staticmethod
-    def _log_error(call_name: str, model: str, error_code: str, started: float) -> None:
+    def _log_error(
+        call_name: str, model: str, error_code: str, started: float, status: int | None = None
+    ) -> None:
         logger.warning(
             "llm_error",
             extra={
@@ -355,9 +359,52 @@ class GeminiLLMClient:
                 "call": call_name,
                 "model": model,
                 "error_code": error_code,
+                "status": status,
                 "latency_ms": round((time.perf_counter() - started) * 1000),
             },
         )
+
+
+# Ràng buộc độ dài, pattern, số phần tử, khoảng số làm Gemini báo 400 "schema produces a constraint
+# that has too many states". Bỏ chúng khỏi schema gửi đi; pydantic vẫn kiểm đủ ở `_usable_text`.
+_PROVIDER_SCHEMA_DROP: frozenset[str] = frozenset(
+    {
+        "minLength",
+        "maxLength",
+        "pattern",
+        "format",
+        "minItems",
+        "maxItems",
+        "minimum",
+        "maximum",
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+    }
+)
+
+
+# Khóa mà giá trị là map tên -> schema: tên field (vd field tên `pattern`) không được bị bỏ.
+_SCHEMA_MAP_KEYS: frozenset[str] = frozenset({"properties", "$defs", "definitions"})
+
+
+def _schema_map(node: Any) -> Any:
+    """Giữ nguyên mọi tên trong map, chỉ rút gọn từng schema con."""
+    if isinstance(node, dict):
+        return {name: _provider_schema(sub) for name, sub in node.items()}
+    return _provider_schema(node)
+
+
+def _provider_schema(node: Any) -> Any:
+    """Schema gửi Gemini: giữ cấu trúc, enum, required; bỏ ràng buộc ở `_PROVIDER_SCHEMA_DROP`."""
+    if isinstance(node, dict):
+        return {
+            key: _schema_map(value) if key in _SCHEMA_MAP_KEYS else _provider_schema(value)
+            for key, value in node.items()
+            if key not in _PROVIDER_SCHEMA_DROP
+        }
+    if isinstance(node, list):
+        return [_provider_schema(item) for item in node]
+    return node
 
 
 def _usable_text(response: Any, output_type: type[BaseModel] | None) -> str | None:
