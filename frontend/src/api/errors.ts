@@ -102,6 +102,8 @@ const VALIDATION_CODE_MESSAGES: Record<string, string> = {
   audio_too_long: "Đoạn ghi âm vượt quá thời lượng cho phép, hãy trả lời ngắn gọn hơn.",
   multipart_invalid: "Dữ liệu biểu mẫu gửi lên không hợp lệ, vui lòng kiểm tra lại.",
   intake_invalid: "Dữ liệu đầu vào không hợp lệ, vui lòng kiểm tra lại các ô nhập.",
+  llm_api_key_required: "Vui lòng nhập khóa API Gemini của bạn để bắt đầu.",
+  api_key_invalid: "Khóa API không đúng định dạng (không chứa khoảng trắng hay ký tự lạ).",
 };
 
 function formatRetrySuffix(retryAfter?: number): string {
@@ -123,6 +125,12 @@ export function errorMessageVi(err: unknown): string {
   }
 
   if (err.status === 401) {
+    if (err.code === "llm_auth_error") {
+      return "Khóa API Gemini không hợp lệ hoặc đã bị từ chối. Vui lòng kiểm tra lại khóa API của bạn.";
+    }
+    if (err.code === "stt_auth_error") {
+      return "Khóa API Groq không hợp lệ hoặc đã bị từ chối. Vui lòng kiểm tra lại hoặc chuyển sang trả lời bằng văn bản.";
+    }
     return "Phiên làm việc không hợp lệ hoặc đã hết hạn. Vui lòng tạo phiên mới.";
   }
 
@@ -221,6 +229,11 @@ const FAILURE_CODE_MESSAGES: Record<string, string> = {
   rubric_missing: "Không tìm thấy bộ tiêu chí đánh giá của phiên này (có thể đã hết hạn).",
   rubric_mismatch: "Bộ tiêu chí đánh giá không khớp với kế hoạch buổi phỏng vấn.",
   llm_invalid_output: "Mô hình AI trả về dữ liệu không đúng cấu trúc sau nhiều lần thử lại.",
+  llm_auth_error: "Khóa API Gemini của bạn không hợp lệ hoặc đã bị từ chối trong lúc xử lý phiên.",
+  llm_api_key_missing: "Phiên thiếu khóa API Gemini để lập kế hoạch hoặc chấm điểm.",
+  byok_key_decrypt_failed: "Không giải mã được khóa API của phiên. Vui lòng tạo phiên mới.",
+  byok_key_invalid: "Dữ liệu khóa API của phiên bị hỏng. Vui lòng tạo phiên mới.",
+  byok_key_missing: "Máy chủ chưa cấu hình khóa mã hóa cho chế độ tự nhập khóa API. Vui lòng báo quản trị viên.",
   external_provider_error: "Nhà cung cấp AI gặp sự cố tạm thời trong lúc xử lý phiên.",
   storage_unavailable: "Không truy cập được kho lưu trữ khi xử lý phiên.",
 };

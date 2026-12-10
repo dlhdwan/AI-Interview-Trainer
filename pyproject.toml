@@ -5,6 +5,7 @@ description = "Hệ thống mô phỏng phỏng vấn AI/ML theo kiến trúc 2 
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "cryptography>=50.0.2",
     "fastapi>=0.165.0",
     "fastembed>=0.9.1",
     "google-genai>=3.6.1",

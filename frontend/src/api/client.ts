@@ -1,3 +1,4 @@
+import { useByokStore } from "../store/byokStore";
 import { ApiError, parseRetryAfter } from "./errors";
 import type {
   AnswerResponse,
@@ -7,6 +8,7 @@ import type {
   ErrorResponse,
   EvaluationReport,
   FeedbackRequest,
+  PublicAppConfig,
   QuestionView,
   SessionView,
   StatusResponse,
@@ -70,6 +72,36 @@ async function requestJson<T>(path: string, init: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+function byokHeaders(overrides?: {
+  llmApiKey?: string;
+  sttApiKey?: string;
+  includeStt?: boolean;
+}): Record<string, string> {
+  const store = useByokStore.getState();
+  // Đã biết server tắt BYOK thì không gửi khóa (server cũng bỏ qua). Chưa tải `/config` (null) vẫn gửi,
+  // để tải lại trang giữa buổi không làm mất khóa Groq.
+  if (store.appConfig?.byok_enabled === false) {
+    return {};
+  }
+  const llmKey = (overrides?.llmApiKey ?? store.llmApiKey).trim();
+  const sttKey = (overrides?.sttApiKey ?? store.sttApiKey).trim();
+  const headers: Record<string, string> = {};
+  if (llmKey) {
+    headers["X-LLM-Api-Key"] = llmKey;
+  }
+  if (overrides?.includeStt && sttKey) {
+    headers["X-STT-Api-Key"] = sttKey;
+  }
+  return headers;
+}
+
+/** Lấy cấu hình công khai (chế độ BYOK, STT mặc định, giới hạn thời gian). */
+export async function getPublicConfig(): Promise<PublicAppConfig> {
+  return requestJson<PublicAppConfig>("/config", {
+    method: "GET",
+  });
+}
+
 /** Tạo phiên phỏng vấn mới (`POST /api/v1/sessions`, multipart/form-data). */
 export async function createSession(input: CreateSessionInput): Promise<CreateSessionResponse> {
   const form = new FormData();
@@ -79,8 +111,10 @@ export async function createSession(input: CreateSessionInput): Promise<CreateSe
   form.append("consent", input.consent ? "true" : "false");
   // Backend nhận diện PDF/DOCX/TEX theo nội dung file, không dựa vào content-type.
   form.append("cv", input.cv);
+  const extraHeaders = byokHeaders({ llmApiKey: input.llmApiKey });
   return requestJson<CreateSessionResponse>("/sessions", {
     method: "POST",
+    ...(Object.keys(extraHeaders).length > 0 ? { headers: extraHeaders } : {}),
     body: form,
   });
 }
@@ -94,8 +128,10 @@ export async function getSession(sessionId: string): Promise<SessionView> {
 
 /** Bắt đầu buổi phỏng vấn và nhận câu hỏi đầu tiên (`POST /api/v1/sessions/{id}/start`). */
 export async function startSession(sessionId: string): Promise<QuestionView> {
+  const extraHeaders = byokHeaders();
   return requestJson<QuestionView>(`/sessions/${encodeURIComponent(sessionId)}/start`, {
     method: "POST",
+    ...(Object.keys(extraHeaders).length > 0 ? { headers: extraHeaders } : {}),
   });
 }
 
@@ -110,6 +146,7 @@ export async function answerText(
     method: "POST",
     headers: {
       "Content-Type": "application/json",
+      ...byokHeaders(),
     },
     body: JSON.stringify(payload),
   });
@@ -126,6 +163,7 @@ export async function answerAudio(
     headers: {
       "Content-Type": "audio/wav",
       "X-Turn-Id": turnId,
+      ...byokHeaders({ includeStt: true }),
     },
     body: wavBlob,
   });

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Final
 
+from src.adapters.llm_factory import build_llm_client
 from src.adapters.sealed_store import SealedStore
 from src.agent1_evaluator.evaluator import evaluate_session
 from src.agent1_evaluator.planner import BankSearcher, build_interview_plan
@@ -28,9 +29,10 @@ from src.core.errors import (
     SessionNotFoundError,
     StorageError,
 )
+from src.core.key_crypto import decrypt_user_secret
 from src.ports.embedding import EmbeddingClient
 from src.ports.llm import LLMClient
-from src.ports.session_store import SessionStatus, SessionStore
+from src.ports.session_store import SessionRecord, SessionStatus, SessionStore
 from src.ports.task_queue import Job, JobKind, TaskQueue
 from src.schemas.public import ProbingPatternBank, Transcript
 
@@ -51,7 +53,7 @@ class WorkerDeps:
     sessions: SessionStore
     queue: TaskQueue
     sealed: SealedStore
-    llm: LLMClient
+    llm: LLMClient | None
     retriever: BankSearcher
     embedder: EmbeddingClient | None
     clock: Callable[[], datetime]
@@ -87,6 +89,23 @@ def _failure_code(exc: BaseException) -> str:
     return _INTERNAL_ERROR
 
 
+def _resolve_worker_llm(record: SessionRecord, deps: WorkerDeps) -> LLMClient:
+    """Chọn `LLMClient` cho job: giải mã khóa BYOK của phiên nếu có, ngược lại dùng khóa server."""
+    if record.llm_api_key_enc is not None:
+        master = deps.settings.byok_encryption_key
+        if master is None:
+            raise PermanentJobError(
+                "Thiếu BYOK_ENCRYPTION_KEY để giải mã khóa API.", code="byok_key_missing"
+            )
+        user_key = decrypt_user_secret(
+            record.llm_api_key_enc, master_key=master, session_id=record.session_id
+        )
+        return build_llm_client(deps.settings, api_key=user_key)
+    if deps.llm is not None:
+        return deps.llm
+    raise PermanentJobError("Phiên thiếu khóa API LLM để xử lý.", code="llm_api_key_missing")
+
+
 async def handle_plan(session_id: str, deps: WorkerDeps) -> None:
     """Lập kế hoạch cho phiên `planning`: rubric vào sealed, kế hoạch công khai vào phiên.
 
@@ -97,10 +116,11 @@ async def handle_plan(session_id: str, deps: WorkerDeps) -> None:
     record = await deps.sessions.get(session_id, now=deps.clock())
     if record is None or record.status != "planning":
         return
+    llm = _resolve_worker_llm(record, deps)
     result = await build_interview_plan(
         session_id,
         record.candidate,
-        llm=deps.llm,
+        llm=llm,
         retriever=deps.retriever,
         settings=settings,
         embedder=deps.embedder,
@@ -118,9 +138,12 @@ async def handle_plan(session_id: str, deps: WorkerDeps) -> None:
     if latest.status != "planning":
         return
     ttl = timedelta(hours=settings.session_ttl_hours)
-    rubric_expiry = (
-        now + ttl + timedelta(minutes=settings.interview_time_limit_minutes) + _RUBRIC_GRACE
+    extra_time = (
+        timedelta(minutes=settings.interview_time_limit_minutes)
+        if settings.interview_time_limit_minutes is not None
+        else timedelta(0)
     )
+    rubric_expiry = now + ttl + extra_time + _RUBRIC_GRACE
     await deps.sealed.put_rubric(rubric, expires_at=rubric_expiry)
     try:
         fresh = await deps.sessions.get(session_id, now=now)
@@ -180,11 +203,12 @@ async def handle_score(session_id: str, deps: WorkerDeps) -> None:
     transcript = Transcript(
         session_id=session_id, technical_language=record.state.technical_language, turns=answered
     )
+    llm = _resolve_worker_llm(record, deps)
     result = await evaluate_session(
         rubric,
         transcript,
         record.plan,
-        deps.llm,
+        llm,
         settings=settings,
         bank_version=deps.bank_version,
     )

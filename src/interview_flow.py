@@ -53,14 +53,14 @@ class FlowLimits(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     max_main_questions: int = Field(ge=1)
-    time_limit: timedelta
+    time_limit: timedelta | None = None
     max_probes_per_main: int = Field(ge=0, le=MAX_PROBES_PER_MAIN_QUESTION)
     stage_main_budgets: dict[Stage, int]
 
     @model_validator(mode="after")
     def _check_time_and_budgets(self) -> Self:
-        """Thời gian dương; ngân sách đủ 6 giai đoạn, mỗi giai đoạn ít nhất 1 câu chính."""
-        if self.time_limit <= timedelta(0):
+        """Thời gian (nếu đặt) phải dương; ngân sách đủ 6 giai đoạn, mỗi giai đoạn ít nhất 1 câu."""
+        if self.time_limit is not None and self.time_limit <= timedelta(0):
             raise ValueError("time_limit phải lớn hơn 0.")
         if set(self.stage_main_budgets) != set(STAGE_ORDER):
             raise ValueError("stage_main_budgets phải có đủ 6 giai đoạn.")
@@ -74,7 +74,11 @@ class FlowLimits(BaseModel):
         cfg = settings if settings is not None else get_settings()
         return cls(
             max_main_questions=cfg.max_main_questions,
-            time_limit=timedelta(minutes=cfg.interview_time_limit_minutes),
+            time_limit=(
+                None
+                if cfg.interview_time_limit_minutes is None
+                else timedelta(minutes=cfg.interview_time_limit_minutes)
+            ),
             max_probes_per_main=cfg.max_probes_per_question,
             stage_main_budgets={
                 stage: getattr(cfg, f"stage_budget_{stage}") for stage in STAGE_ORDER
@@ -417,7 +421,11 @@ def _check_end_conditions(
     probe_allowed: bool,
 ) -> EndDecision | None:
     """Kiểm trần thời gian, trần tổng câu chính và đủ tín hiệu theo thứ tự ưu tiên."""
-    if state.started_at is not None and now - state.started_at >= limits.time_limit:
+    if (
+        limits.time_limit is not None
+        and state.started_at is not None
+        and now - state.started_at >= limits.time_limit
+    ):
         return EndDecision(reason="time_limit")
     if state.main_questions_asked >= limits.max_main_questions and not probe_allowed:
         return EndDecision(reason="main_question_limit")

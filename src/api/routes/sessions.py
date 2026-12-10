@@ -6,7 +6,15 @@ from typing import Final, get_args
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from src.api.deps import ApiDeps, DepsDep, RuntimeConfigCache
+from src.api.deps import (
+    LLM_KEY_HEADER,
+    ApiDeps,
+    DepsDep,
+    RuntimeConfigCache,
+    read_api_key_header,
+    resolve_interviewer,
+    resolve_llm,
+)
 from src.api.multipart import parse_form
 from src.api.routes.common import (
     move_to_scoring,
@@ -26,6 +34,7 @@ from src.api.security import (
 )
 from src.api.views import pending_turn, question_view, session_view
 from src.core.errors import (
+    ConfigurationError,
     InputValidationError,
     RateLimitExceededError,
     ServiceUnavailableError,
@@ -33,6 +42,7 @@ from src.core.errors import (
     StorageError,
     WaitingRoomFullError,
 )
+from src.core.key_crypto import encrypt_user_secret
 from src.intake.pipeline import build_candidate_input
 from src.ports.session_store import RuntimeConfig, SessionRecord
 from src.ports.task_queue import JobRequest
@@ -66,6 +76,8 @@ _REFUNDABLE_INPUT_CODES: Final = frozenset(
         "cv_too_many_pages",
         "cv_no_text_layer",
         "cv_empty",
+        "llm_api_key_required",
+        "api_key_invalid",
     }
 )
 _LANGUAGES: Final = frozenset(get_args(Language))
@@ -154,6 +166,10 @@ async def _build_record(
 ) -> tuple[SessionRecord, str]:
     """Đọc form, ẩn PII và dựng bản ghi phiên `planning`. Bytes CV bị bỏ ngay sau khi intake."""
     settings = deps.settings
+    user_llm_key = read_api_key_header(request, LLM_KEY_HEADER, enabled=deps.settings.byok_enabled)
+    llm = resolve_llm(deps, user_key=user_llm_key)
+    if user_llm_key is not None and settings.byok_encryption_key is None:
+        raise ConfigurationError("Thiếu BYOK_ENCRYPTION_KEY để bảo vệ khóa API người dùng.")
     parsed = parse_form(
         await read_body(request),
         request.headers.get("content-type", ""),
@@ -177,10 +193,18 @@ async def _build_record(
         technical_language=language,
         hr_language=hr_language,
         settings=settings,
-        llm=deps.llm,
+        llm=llm,
     )
     del cv_bytes, parsed  # bytes CV không còn được giữ sau intake
     session_id, token = new_session_credentials()
+    llm_api_key_enc: str | None = None
+    if user_llm_key is not None:
+        assert settings.byok_encryption_key is not None  # đã kiểm ở đầu hàm
+        llm_api_key_enc = encrypt_user_secret(
+            user_llm_key.get_secret_value(),
+            master_key=settings.byok_encryption_key,
+            session_id=session_id,
+        )
     record = SessionRecord(
         session_id=session_id,
         status="planning",
@@ -189,6 +213,7 @@ async def _build_record(
         hr_language=hr_language,
         consent_at=now,
         candidate=intake.candidate,
+        llm_api_key_enc=llm_api_key_enc,
         created_at=now,
         last_activity_at=now,
         expires_at=session_expiry(settings, now),
@@ -229,11 +254,13 @@ async def create_session(
 
 
 def _overdue(record: SessionRecord, deps: ApiDeps, now: datetime) -> bool:
-    """Phiên đang phỏng vấn đã quá trần thời gian cộng thời gian ân hạn."""
+    """Phiên đang phỏng vấn đã quá trần thời gian cộng thời gian ân hạn (tắt khi không đặt trần)."""
+    settings = deps.settings
+    if settings.interview_time_limit_minutes is None:
+        return False
     state = record.state
     if record.status != "interviewing" or state is None or state.started_at is None:
         return False
-    settings = deps.settings
     limit = timedelta(
         minutes=settings.interview_time_limit_minutes, seconds=settings.answer_grace_seconds
     )
@@ -268,7 +295,12 @@ async def start_session(session_id: str, request: Request, deps: DepsDep) -> Que
     if record.status != "ready" or record.plan is None:
         raise SessionConflictError(_NOT_READY_MESSAGE)
     initial = IsolatedInterviewSessionState.from_plan(session_id, record.plan)
-    step = deps.interviewer.start(initial, record.plan, now=now)
+    interviewer = resolve_interviewer(
+        deps,
+        user_key=read_api_key_header(request, LLM_KEY_HEADER, enabled=deps.settings.byok_enabled),
+        record=record,
+    )
+    step = interviewer.start(initial, record.plan, now=now)
     if step.question_turn is None:
         raise SessionConflictError(_NOT_READY_MESSAGE)
     try:

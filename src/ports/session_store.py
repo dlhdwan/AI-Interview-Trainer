@@ -60,6 +60,8 @@ class SessionRecord(BaseModel):
     # Bộ đếm chi phí theo phiên (xem `SessionStore.count_answer_attempt`/`reserve_stt_seconds`).
     answer_attempts: int = Field(default=0, ge=0)
     stt_seconds_used: float = Field(default=0, ge=0)
+    # Khóa API LLM của người dùng (BYOK) ở dạng bản mã AES-256-GCM; xóa ngay khi phiên kết thúc.
+    llm_api_key_enc: str | None = None
     created_at: datetime
     last_activity_at: datetime
     expires_at: datetime

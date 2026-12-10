@@ -9,9 +9,17 @@ from typing import Final
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.exceptions import RequestValidationError
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 
-from src.api.deps import ApiDeps, DepsDep
+from src.api.deps import (
+    LLM_KEY_HEADER,
+    STT_KEY_HEADER,
+    ApiDeps,
+    DepsDep,
+    read_api_key_header,
+    resolve_interviewer,
+    resolve_stt,
+)
 from src.api.routes.common import read_body, require_origin, session_expiry
 from src.api.schemas import AnswerResponse, AnswerTextRequest
 from src.api.security import authorize_session
@@ -131,7 +139,13 @@ async def _reserve_audio_budget(deps: ApiDeps, session_id: str, audio: bytes) ->
     return duration
 
 
-async def _answer_text(deps: ApiDeps, record: SessionRecord, answer: _AnswerInput) -> str:
+async def _answer_text(
+    deps: ApiDeps,
+    record: SessionRecord,
+    answer: _AnswerInput,
+    *,
+    user_stt_key: SecretStr | None = None,
+) -> str:
     """Văn bản câu trả lời đã ẩn PII: từ STT (rồi bỏ audio) hoặc từ text gõ."""
     assert record.plan is not None and record.state is not None  # nơi gọi đã kiểm
     plan = record.plan
@@ -139,12 +153,13 @@ async def _answer_text(deps: ApiDeps, record: SessionRecord, answer: _AnswerInpu
         return await asyncio.to_thread(
             _redact_typed_answer, answer.text or "", plan=plan, settings=deps.settings
         )
-    if deps.stt is None:
+    stt = resolve_stt(deps, user_stt_key=user_stt_key)
+    if stt is None:
         raise ServiceUnavailableError("Chưa cấu hình nhận dạng giọng nói.", code="stt_unconfigured")
     await _reserve_audio_budget(deps, record.session_id, answer.audio)
     stage = record.state.turns[-1].stage
     transcription = await transcribe_answer(
-        deps.stt,
+        stt,
         answer.audio,
         language=language_for_stage(stage, plan.technical_language, plan.hr_language),
         glossary=trim_glossary(
@@ -186,12 +201,13 @@ async def submit_answer(session_id: str, request: Request, deps: DepsDep) -> Ans
     if elapsed < deps.settings.answer_min_interval_seconds:
         raise RateLimitExceededError("Bạn gửi câu trả lời quá nhanh, vui lòng chờ một chút.")
 
-    text = await _answer_text(deps, record, answer)
+    user_llm_key = read_api_key_header(request, LLM_KEY_HEADER, enabled=deps.settings.byok_enabled)
+    user_stt_key = read_api_key_header(request, STT_KEY_HEADER, enabled=deps.settings.byok_enabled)
+    interviewer = resolve_interviewer(deps, user_key=user_llm_key, record=record)
+    text = await _answer_text(deps, record, answer, user_stt_key=user_stt_key)
     answer = _AnswerInput(turn_id=answer.turn_id, text=None, audio=None)  # bỏ audio khỏi bộ nhớ
     # `respond` gọi `decide_next` ngay trước `apply_decision` trong cùng lời gọi này.
-    step = await deps.interviewer.respond(
-        state, plan, turn_id=waiting.turn_id, answer=text, now=now
-    )
+    step = await interviewer.respond(state, plan, turn_id=waiting.turn_id, answer=text, now=now)
     expires_at = session_expiry(deps.settings, now)
     if step.end_reason is not None:
         updated = await deps.sessions.update(
