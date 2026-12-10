@@ -32,6 +32,9 @@ dev = [
     "pyyaml>=6.0.3",
     "ruff>=0.17.6",
 ]
+eval = [
+    "locust>=2.48.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -51,7 +54,7 @@ src = ["src", "scripts", "tests", "eval"]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "TID"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["src", "scripts"]
+known-first-party = ["src", "scripts", "eval"]
 
 [tool.ruff.lint.flake8-tidy-imports]
 ban-relative-imports = "all"
@@ -75,6 +78,11 @@ ban-relative-imports = "all"
 "scripts/_fake_interview.py" = ["TID251"]
 "tests/test_bank_*.py" = ["TID251"]
 "tests/test_schemas_sealed.py" = ["TID251"]
+# Bộ eval cần rubric niêm phong làm "đáp án" để so với lời Agent 2 và để chấm điểm; chạy offline,
+# không nằm trong ảnh Docker hay đường đi của API.
+"eval/_fixtures.py" = ["TID251"]
+"eval/leakage_test.py" = ["TID251"]
+"eval/prompt_injection_test.py" = ["TID251"]
 
 [tool.ruff.format]
 exclude = ["*.md"]
