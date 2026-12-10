@@ -3,11 +3,12 @@
 from pydantic import SecretStr
 
 from src.adapters.groq_stt import GroqSpeechToText
+from src.adapters.latency_fake_stt import LatencyFakeSTT
 from src.core.config import Settings
 from src.core.errors import ConfigurationError
 from src.ports.stt import SpeechToText
 
-_SUPPORTED_PROVIDERS = ("groq",)
+_SUPPORTED_PROVIDERS = ("groq", "fake")
 
 
 def build_stt_client(settings: Settings, *, api_key: SecretStr | None = None) -> SpeechToText:
@@ -20,6 +21,11 @@ def build_stt_client(settings: Settings, *, api_key: SecretStr | None = None) ->
         provider = "groq"
     if provider == "groq":
         return GroqSpeechToText(effective)
+    if provider == "fake":
+        # Lớp phòng thủ thứ hai: `model_copy` (BYOK) bỏ qua validator của Settings.
+        if effective.app_env == "production":
+            raise ConfigurationError("stt_provider='fake' không được dùng ở môi trường production.")
+        return LatencyFakeSTT(latency_ms=effective.fake_stt_latency_ms)
     if provider == "unconfigured":
         raise ConfigurationError("stt_provider chưa được cấu hình (đang là 'unconfigured').")
     raise ConfigurationError(

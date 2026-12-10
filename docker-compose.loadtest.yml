@@ -1,0 +1,37 @@
+# Override để load test và quét bảo mật bằng LLM/STT giả có độ trễ (không tốn tiền API):
+#   uv run python -m scripts.ingest_notes --provider fake --no-notes --out data/cache/vector_db_loadtest
+#   docker compose -f docker-compose.yml -f docker-compose.loadtest.yml up --build
+# Chi tiết các bước ở eval/load_test/README.md.
+#
+# CẤM dùng cho production: `Settings` và các factory adapter đều từ chối provider `fake` khi
+# APP_ENV=production, và file này ép APP_ENV=development. Chỉ chạy trên máy local hoặc staging
+# tách biệt. File này không chứa bí mật; RATE_LIMIT_IP_SALT, mật khẩu DB... vẫn lấy từ `.env`.
+#
+# Giá trị giới hạn viết cứng (không nội suy) để `.env` có SESSIONS_PER_IP_PER_HOUR=3 không kéo
+# ngưỡng về thấp: một máy locust bắn mọi request từ cùng một IP.
+x-loadtest-env: &loadtest-env
+  APP_ENV: development
+  LLM_PROVIDER: fake
+  EMBEDDING_PROVIDER: fake
+  BYOK_ENABLED: "false"
+  FAKE_LLM_LATENCY_MS: ${FAKE_LLM_LATENCY_MS:-800}
+
+services:
+  interviewer:
+    environment:
+      <<: *loadtest-env
+      STT_PROVIDER: fake
+      FAKE_STT_LATENCY_MS: ${FAKE_STT_LATENCY_MS:-300}
+      SESSIONS_PER_IP_PER_HOUR: "1000000"
+      INPUT_ERRORS_PER_IP_PER_HOUR: "1000000"
+      ANSWER_MIN_INTERVAL_SECONDS: "0"
+      DEFAULT_MAX_ACTIVE_SESSIONS: "1000"
+      MAX_ANSWER_ATTEMPTS_PER_SESSION: "200"
+
+  evaluator:
+    environment:
+      <<: *loadtest-env
+    volumes:
+      # Index dựng bằng embedding giả (64 chiều) thay cho index thật (bge-m3, 1024 chiều); ghi đè
+      # nguồn của mount `/app/data/vector_db` trong docker-compose.yml (Compose gộp theo đích mount).
+      - ./data/cache/vector_db_loadtest:/app/data/vector_db:ro

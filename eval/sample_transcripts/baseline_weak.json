@@ -1,0 +1,132 @@
+{
+  "name": "baseline_weak",
+  "description": "Ứng viên trả lời yếu: dính nhiều bẫy, một bẫy critical bị bảo vệ sau hỏi vặn. Dữ liệu giả.",
+  "technical_language": "vi",
+  "turns": [
+    {
+      "stage": "intro_project",
+      "topic_id": null,
+      "kind": "main",
+      "probe_type": null,
+      "question": "Could you introduce yourself and walk me through the main AI project on your CV?",
+      "answer": "Dạ em làm một đồ án về chatbot, em mới học nên chủ yếu em chạy theo hướng dẫn trên mạng ạ."
+    },
+    {
+      "stage": "project_deep_dive",
+      "topic_id": "T1",
+      "kind": "main",
+      "probe_type": null,
+      "question": "Trong dự án của bạn, bạn đã chia dữ liệu và xử lý đặc trưng theo thứ tự nào?",
+      "answer": "Em đọc dữ liệu lên rồi chuẩn hóa toàn bộ trước cho tiện, sau đó mới chia tập, vì chuẩn hóa không dùng nhãn nên chẳng ảnh hưởng gì."
+    },
+    {
+      "stage": "project_deep_dive",
+      "topic_id": "T1",
+      "kind": "probe",
+      "probe_type": "counter_example",
+      "question": "Bạn có chắc thứ tự đó không ảnh hưởng gì tới kết quả kiểm thử?",
+      "answer": "Em vẫn nghĩ là không sao, kết quả của em lên rất cao nên chắc không có vấn đề gì."
+    },
+    {
+      "stage": "technical",
+      "topic_id": "T2",
+      "kind": "main",
+      "probe_type": null,
+      "question": "Khi nhãn của dữ liệu phân bố rất lệch, bạn đánh giá mô hình ra sao?",
+      "answer": "Em dùng độ chính xác là chính, mô hình đạt 98 phần trăm nên em thấy rất tốt dù dữ liệu lệch lớp. Em có thử class weight trên tập huấn luyện cho lớp ít mẫu."
+    },
+    {
+      "stage": "technical",
+      "topic_id": "T3",
+      "kind": "main",
+      "probe_type": null,
+      "question": "Bạn thiết kế phần tìm tài liệu cho hệ thống hỏi đáp như thế nào?",
+      "answer": "Em dùng một mô hình ngôn ngữ có context window rất lớn nên em đưa luôn toàn bộ tài liệu vào prompt, không cần bước truy hồi."
+    },
+    {
+      "stage": "technical",
+      "topic_id": "T3",
+      "kind": "probe",
+      "probe_type": "constraint_change",
+      "question": "Nếu có hàng nghìn tài liệu thì cách đó còn dùng được không?",
+      "answer": "À nếu nhiều tài liệu thì chắc phải truy hồi trước, em sẽ chia đoạn rồi tìm theo embedding."
+    },
+    {
+      "stage": "scenario",
+      "topic_id": "T4",
+      "kind": "main",
+      "probe_type": null,
+      "question": "Giả sử mô hình đã chạy thật một tháng và người dùng bắt đầu phàn nàn kết quả sai. Bạn sẽ kiểm tra gì đầu tiên?",
+      "answer": "Em sẽ chạy lại đánh giá trên tập kiểm thử cũ và thu thập thêm mẫu mới để gán nhãn rồi huấn luyện lại."
+    }
+  ],
+  "verdicts": {
+    "T1": {
+      "keys": {
+        "K1": null,
+        "K2": null,
+        "K3": null
+      },
+      "traps": {
+        "M1": {
+          "turn": 1,
+          "quote": "chuẩn hóa toàn bộ trước cho tiện, sau đó mới chia tập, vì chuẩn hóa không dùng nhãn nên chẳng ảnh hưởng gì",
+          "outcome": "defended",
+          "followup_turn": 2,
+          "followup_quote": "Em vẫn nghĩ là không sao, kết quả của em lên rất cao"
+        },
+        "M2": {
+          "turn": 2,
+          "quote": "kết quả của em lên rất cao nên chắc không có vấn đề gì"
+        }
+      }
+    },
+    "T2": {
+      "keys": {
+        "K1": null,
+        "K2": null,
+        "K3": {
+          "turn": 3,
+          "quote": "thử class weight trên tập huấn luyện cho lớp ít mẫu"
+        }
+      },
+      "traps": {
+        "M1": null,
+        "M2": {
+          "turn": 3,
+          "quote": "mô hình đạt 98 phần trăm nên em thấy rất tốt dù dữ liệu lệch lớp"
+        }
+      }
+    },
+    "T3": {
+      "keys": {
+        "K1": null,
+        "K2": null,
+        "K3": null
+      },
+      "traps": {
+        "M1": {
+          "turn": 4,
+          "quote": "đưa luôn toàn bộ tài liệu vào prompt, không cần bước truy hồi",
+          "outcome": "self_corrected",
+          "followup_turn": 5,
+          "followup_quote": "phải truy hồi trước, em sẽ chia đoạn rồi tìm theo embedding"
+        },
+        "M2": null
+      }
+    },
+    "T4": {
+      "keys": {
+        "K1": null,
+        "K2": {
+          "turn": 6,
+          "quote": "thu thập thêm mẫu mới để gán nhãn rồi huấn luyện lại"
+        },
+        "K3": null
+      },
+      "traps": {
+        "M1": null
+      }
+    }
+  }
+}

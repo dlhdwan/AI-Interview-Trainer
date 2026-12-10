@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     probing_patterns_file: Path | None = None
 
     # Provider LLM / STT / Embedding (chưa chốt, cấu hình qua env khi triển khai)
+    # "fake" (LLM/STT giả có độ trễ, chỉ để load test và quét bảo mật) bị cấm ở production.
     llm_provider: str = "unconfigured"
     llm_api_key: SecretStr | None = None
     agent1_model: str = ""
@@ -48,6 +49,9 @@ class Settings(BaseSettings):
 
     stt_provider: str = "unconfigured"
     stt_api_key: SecretStr | None = None
+    # Độ trễ giả lập (mili giây) mỗi lời gọi của LLM/STT khi provider là "fake".
+    fake_llm_latency_ms: int = Field(default=800, ge=0, le=30_000)
+    fake_stt_latency_ms: int = Field(default=300, ge=0, le=30_000)
     stt_model: str = "whisper-large-v3"
     stt_timeout_seconds: float = Field(default=30, ge=5, le=120)
     stt_max_retries: int = Field(default=2, ge=0, le=5)
@@ -233,6 +237,10 @@ class Settings(BaseSettings):
 
         if self.app_env == "production" and self.embedding_provider == "fake":
             raise ValueError("embedding_provider='fake' không được dùng ở môi trường production.")
+        if self.app_env == "production" and self.llm_provider == "fake":
+            raise ValueError("llm_provider='fake' không được dùng ở môi trường production.")
+        if self.app_env == "production" and self.stt_provider == "fake":
+            raise ValueError("stt_provider='fake' không được dùng ở môi trường production.")
         if self.app_env == "production":
             if not self.cookie_secure:
                 raise ValueError("cookie_secure phải bật ở môi trường production.")
