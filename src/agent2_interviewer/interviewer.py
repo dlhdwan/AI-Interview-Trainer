@@ -131,15 +131,21 @@ def _retry_messages(parsed: BaseModel, violations: Sequence[str]) -> list[LLMMes
     ]
 
 
-def _seed_is_usable(stage: Stage, technical_language: Language) -> bool:
-    """Seed dùng được khi viết đúng ngôn ngữ của giai đoạn đích.
+def _seed_is_usable(
+    seed_stage: Stage,
+    target_stage: Stage,
+    technical_language: Language,
+    hr_language: Language,
+) -> bool:
+    """Seed dùng được khi ngôn ngữ nó được viết khớp ngôn ngữ của giai đoạn đích.
 
-    Seed giai đoạn 1 luôn tiếng Anh. Seed chủ đề do Agent 1 viết theo ngôn ngữ kỹ thuật, nên chỉ
-    dùng được khi giai đoạn đích cũng hỏi bằng ngôn ngữ đó (với luật hiện tại, mọi giai đoạn từ 2
-    trở đi đều theo công tắc nên seed chủ đề luôn dùng được; giữ phép kiểm phòng khi luật đổi).
+    Agent 1 viết mọi seed theo `language_for_stage` của giai đoạn mà seed thuộc về (phần HR theo
+    `hr_language`, còn lại theo `technical_language`). Seed của một chủ đề hay của một giai đoạn
+    chỉ dùng cho đúng giai đoạn đó nên thường luôn khớp; phép kiểm giữ lại để không hỏi nhầm ngôn
+    ngữ nếu có seed của giai đoạn khác lọt vào.
     """
-    return stage == "intro_project" or language_for_stage(stage, technical_language) == (
-        technical_language
+    return language_for_stage(seed_stage, technical_language, hr_language) == language_for_stage(
+        target_stage, technical_language, hr_language
     )
 
 
@@ -326,7 +332,12 @@ class Interviewer:
                 next_topic is not None
                 and seed is not None
                 and seed.strip()
-                and _seed_is_usable(flow.stage, recorded.technical_language)
+                and _seed_is_usable(
+                    next_topic.stage,
+                    flow.stage,
+                    recorded.technical_language,
+                    recorded.hr_language,
+                )
             ):
                 return _Chosen(seed, next_topic.topic_id, forced=True)
             return _Chosen(decision.question, next_topic.topic_id if next_topic else None, False)
@@ -337,10 +348,20 @@ class Interviewer:
         else:
             stage, from_stage, topic = flow.stage, None, next_topic
         topic_id = topic.topic_id if topic else None
-        if _seed_is_usable(stage, recorded.technical_language):
-            for seed in (flow.seed_question, topic.seed_question if topic else None):
-                if seed and seed.strip():
-                    return _Chosen(seed, topic_id, forced=True)
+        # `flow.seed_question` là seed của giai đoạn đích; seed chủ đề thuộc giai đoạn của chủ đề.
+        candidates = (
+            (flow.seed_question, stage),
+            (topic.seed_question if topic else None, topic.stage if topic else stage),
+        )
+        for seed, seed_stage in candidates:
+            if (
+                seed
+                and seed.strip()
+                and _seed_is_usable(
+                    seed_stage, stage, recorded.technical_language, recorded.hr_language
+                )
+            ):
+                return _Chosen(seed, topic_id, forced=True)
         spec = ForcedQuestionSpec(
             stage=stage,
             language=flow.language,

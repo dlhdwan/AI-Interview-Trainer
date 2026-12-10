@@ -45,6 +45,7 @@ from src.core.errors import (  # noqa: E402
     OriginForbiddenError,
 )
 from src.core.logging import configure_logging  # noqa: E402
+from src.intake.cv_extractor import CvExtraction  # noqa: E402
 from src.interview_flow import FlowLimits  # noqa: E402
 from src.ports.session_store import RuntimeConfig  # noqa: E402
 
@@ -52,9 +53,23 @@ ALLOWED_ORIGIN = "http://localhost:8080"
 _VALID_JD = (
     "Tuyển thực tập sinh AI/ML nắm vững kiểm soát data leakage, PyTorch và pipeline RAG cơ bản."
 )
-_VALID_PITCH = (
-    "Em xây dựng hệ thống phân loại đánh giá sản phẩm bằng PyTorch và truy xuất tài liệu kỹ thuật."
-)
+
+
+def _make_tex_cv(extra_body: str = "") -> bytes:
+    """Dựng CV LaTeX hợp lệ trong bộ nhớ với nội dung đủ dài."""
+    return (
+        "\\documentclass{article}\n"
+        "\\begin{document}\n"
+        "\\section*{Projects}\n"
+        "Em xây dựng hệ thống phân loại đánh giá sản phẩm bằng PyTorch và truy xuất tài liệu "
+        f"kỹ thuật với RAG, đánh giá trên tập kiểm thử độc lập. {extra_body}\n"
+        "\\section*{Skills}\n"
+        "PyTorch, RAG, FastAPI\n"
+        "\\end{document}\n"
+    ).encode()
+
+
+_VALID_CV_TEX: bytes = _make_tex_cv()
 
 
 class _FakeClock:
@@ -78,7 +93,7 @@ def _make_settings(**overrides: Any) -> Settings:
         "_env_file": None,
         "allowed_origins": [ALLOWED_ORIGIN],
         "cookie_secure": False,
-        "ip_hash_salt": SecretStr("x" * 16),
+        "rate_limit_ip_salt": SecretStr("x" * 16),
         "embedding_provider": "fake",
     }
     params.update(overrides)
@@ -96,7 +111,17 @@ def _build_api(
     clk = clock or _FakeClock()
     queue = InMemoryTaskQueue(max_attempts=cfg.worker_max_attempts)
     store = InMemorySessionStore(queue, job_ttl=DEFAULT_TTL, runtime_config=runtime_config)
-    llm = FakeLLM()
+    llm = FakeLLM(
+        structured_responses={
+            CvExtraction: [
+                CvExtraction(
+                    projects=["Hệ thống phân loại đánh giá sản phẩm bằng PyTorch và RAG."],
+                    skills=["PyTorch", "RAG"],
+                )
+            ]
+            * 20
+        }
+    )
     interviewer = Interviewer(llm, limits=FlowLimits.from_settings(cfg), settings=cfg)
     deps = ApiDeps(
         settings=cfg,
@@ -112,17 +137,21 @@ def _build_api(
 def _create_session_payload(
     *,
     jd: str = _VALID_JD,
-    pitch: str = _VALID_PITCH,
     consent: str = "true",
 ) -> dict[str, str]:
     """Tạo form dữ liệu hợp lệ cho POST /api/v1/sessions."""
     return {
         "jd": jd,
-        "project_pitch": pitch,
-        "skills": "PyTorch, RAG",
         "technical_language": "vi",
         "consent": consent,
     }
+
+
+def _create_session_files(
+    cv_bytes: bytes = _VALID_CV_TEX,
+) -> dict[str, tuple[str, bytes, str]]:
+    """Tạo multipart file `cv` hợp lệ cho POST /api/v1/sessions."""
+    return {"cv": ("cv.tex", cv_bytes, "text/plain")}
 
 
 def test_hash_token_and_verify_token() -> None:
@@ -203,13 +232,18 @@ def test_post_and_delete_require_allowed_origin() -> None:
     """POST và DELETE thiếu Origin hoặc sai Origin phải bị chặn 403 origin_forbidden."""
     app, _, _, _, _ = _build_api()
     with TestClient(app) as client:
-        res_no_origin = client.post("/api/v1/sessions", data=_create_session_payload())
+        res_no_origin = client.post(
+            "/api/v1/sessions",
+            data=_create_session_payload(),
+            files=_create_session_files(),
+        )
         assert res_no_origin.status_code == 403
         assert res_no_origin.json()["error"]["code"] == "origin_forbidden"
 
         res_bad_origin = client.post(
             "/api/v1/sessions",
             data=_create_session_payload(),
+            files=_create_session_files(),
             headers={"Origin": "http://bad.example.com"},
         )
         assert res_bad_origin.status_code == 403
@@ -259,7 +293,11 @@ def test_security_headers_present_on_healthz_and_errors() -> None:
         err_401 = client.get("/api/v1/sessions/sess_missing")
         assert err_401.status_code == 401
 
-        err_403 = client.post("/api/v1/sessions", data=_create_session_payload())
+        err_403 = client.post(
+            "/api/v1/sessions",
+            data=_create_session_payload(),
+            files=_create_session_files(),
+        )
         assert err_403.status_code == 403
 
         for resp in (ok_res, err_401, err_403):
@@ -330,6 +368,7 @@ def test_session_cookie_flags_respect_cookie_secure() -> None:
         res_dev = client.post(
             "/api/v1/sessions",
             data=_create_session_payload(),
+            files=_create_session_files(),
             headers={"Origin": ALLOWED_ORIGIN},
         )
         assert res_dev.status_code == 202
@@ -346,6 +385,7 @@ def test_session_cookie_flags_respect_cookie_secure() -> None:
         res_prod = client.post(
             "/api/v1/sessions",
             data=_create_session_payload(),
+            files=_create_session_files(),
             headers={"Origin": ALLOWED_ORIGIN},
         )
         assert res_prod.status_code == 202
@@ -423,7 +463,7 @@ def test_docs_disabled_and_settings_validated_in_production() -> None:
     prod_settings = _make_settings(
         app_env="production",
         cookie_secure=True,
-        ip_hash_salt=SecretStr("x" * 16),
+        rate_limit_ip_salt=SecretStr("x" * 16),
         allowed_origins=["https://app.example.com"],
         embedding_provider="fastembed",
     )
@@ -436,7 +476,7 @@ def test_docs_disabled_and_settings_validated_in_production() -> None:
         _make_settings(
             app_env="production",
             cookie_secure=False,
-            ip_hash_salt=SecretStr("x" * 16),
+            rate_limit_ip_salt=SecretStr("x" * 16),
             allowed_origins=["https://app.example.com"],
             embedding_provider="fastembed",
         )
@@ -444,7 +484,7 @@ def test_docs_disabled_and_settings_validated_in_production() -> None:
         _make_settings(
             app_env="production",
             cookie_secure=True,
-            ip_hash_salt=None,
+            rate_limit_ip_salt=None,
             allowed_origins=["https://app.example.com"],
             embedding_provider="fastembed",
         )
@@ -452,7 +492,7 @@ def test_docs_disabled_and_settings_validated_in_production() -> None:
         _make_settings(
             app_env="production",
             cookie_secure=True,
-            ip_hash_salt=SecretStr("x" * 16),
+            rate_limit_ip_salt=SecretStr("x" * 16),
             allowed_origins=[],
             embedding_provider="fastembed",
         )
@@ -470,16 +510,29 @@ def test_rate_limit_circuit_breaker_and_waiting_room() -> None:
     with TestClient(app) as client:
         for _ in range(3):
             ok_res = client.post(
-                "/api/v1/sessions", data=_create_session_payload(), headers=headers
+                "/api/v1/sessions",
+                data=_create_session_payload(),
+                files=_create_session_files(),
+                headers=headers,
             )
             assert ok_res.status_code == 202
 
-        limited = client.post("/api/v1/sessions", data=_create_session_payload(), headers=headers)
+        limited = client.post(
+            "/api/v1/sessions",
+            data=_create_session_payload(),
+            files=_create_session_files(),
+            headers=headers,
+        )
         assert limited.status_code == 429
         assert limited.json()["error"]["code"] == "rate_limit_exceeded"
 
         clk.advance(hours=1, minutes=1)
-        next_hour = client.post("/api/v1/sessions", data=_create_session_payload(), headers=headers)
+        next_hour = client.post(
+            "/api/v1/sessions",
+            data=_create_session_payload(),
+            files=_create_session_files(),
+            headers=headers,
+        )
         assert next_hour.status_code == 202
 
     app_closed, _, _, _, _ = _build_api(
@@ -489,7 +542,10 @@ def test_rate_limit_circuit_breaker_and_waiting_room() -> None:
     )
     with TestClient(app_closed) as client:
         closed_res = client.post(
-            "/api/v1/sessions", data=_create_session_payload(), headers=headers
+            "/api/v1/sessions",
+            data=_create_session_payload(),
+            files=_create_session_files(),
+            headers=headers,
         )
         assert closed_res.status_code == 503
         assert closed_res.json()["error"]["code"] == "service_unavailable"
@@ -500,11 +556,17 @@ def test_rate_limit_circuit_breaker_and_waiting_room() -> None:
         )
     )
     with TestClient(app_full) as client:
-        first = client.post("/api/v1/sessions", data=_create_session_payload(), headers=headers)
+        first = client.post(
+            "/api/v1/sessions",
+            data=_create_session_payload(),
+            files=_create_session_files(),
+            headers=headers,
+        )
         assert first.status_code == 202
         full = client.post(
             "/api/v1/sessions",
             data=_create_session_payload(),
+            files=_create_session_files(),
             headers={"Origin": ALLOWED_ORIGIN, "X-Forwarded-For": "198.51.100.20"},
         )
         assert full.status_code == 503
@@ -513,19 +575,20 @@ def test_rate_limit_circuit_breaker_and_waiting_room() -> None:
 
 
 def test_api_logs_exclude_candidate_content_and_ip() -> None:
-    """Log JSON của API chỉ chứa metadata kỹ thuật, không chứa JD, Pitch, câu trả lời hay IP."""
+    """Log JSON của API chỉ chứa metadata kỹ thuật, không chứa JD, CV, câu trả lời hay IP."""
     stream = StringIO()
     configure_logging(level="INFO", stream=stream)
     app, store, _, clk, _ = _build_api()
 
     jd_canary = "JD_CANARY_LOG_LEAK_CHECK " + _VALID_JD
-    pitch_canary = "PITCH_CANARY_LOG_LEAK_CHECK " + _VALID_PITCH
+    cv_canary_bytes = _make_tex_cv("CV_CANARY_LOG_LEAK_CHECK")
     ip_canary = "198.51.100.88"
 
     with TestClient(app) as client:
         created = client.post(
             "/api/v1/sessions",
-            data=_create_session_payload(jd=jd_canary, pitch=pitch_canary),
+            data=_create_session_payload(jd=jd_canary),
+            files=_create_session_files(cv_canary_bytes),
             headers={"Origin": ALLOWED_ORIGIN, "X-Forwarded-For": ip_canary},
         )
         assert created.status_code == 202
@@ -553,7 +616,7 @@ def test_api_logs_exclude_candidate_content_and_ip() -> None:
     logs = stream.getvalue()
     assert logs.strip() != ""
     assert "JD_CANARY_LOG_LEAK_CHECK" not in logs
-    assert "PITCH_CANARY_LOG_LEAK_CHECK" not in logs
+    assert "CV_CANARY_LOG_LEAK_CHECK" not in logs
     assert ip_canary not in logs
 
 
@@ -573,6 +636,7 @@ def test_default_trusted_proxy_hops_ignores_spoofed_xff_for_rate_limit() -> None
             res = client.post(
                 "/api/v1/sessions",
                 data=_create_session_payload(),
+                files=_create_session_files(),
                 headers={"Origin": ALLOWED_ORIGIN, "X-Forwarded-For": ip},
             )
             assert res.status_code == 202
@@ -580,6 +644,7 @@ def test_default_trusted_proxy_hops_ignores_spoofed_xff_for_rate_limit() -> None
         blocked = client.post(
             "/api/v1/sessions",
             data=_create_session_payload(),
+            files=_create_session_files(),
             headers={"Origin": ALLOWED_ORIGIN, "X-Forwarded-For": spoofed_ips[2]},
         )
         assert blocked.status_code == 429
@@ -599,6 +664,7 @@ def test_trusted_proxy_hops_one_uses_xff_for_rate_limit() -> None:
             res = client.post(
                 "/api/v1/sessions",
                 data=_create_session_payload(),
+                files=_create_session_files(),
                 headers={"Origin": ALLOWED_ORIGIN, "X-Forwarded-For": ip},
             )
             assert res.status_code == 202
@@ -606,6 +672,7 @@ def test_trusted_proxy_hops_one_uses_xff_for_rate_limit() -> None:
         second_for_first_ip = client.post(
             "/api/v1/sessions",
             data=_create_session_payload(),
+            files=_create_session_files(),
             headers={"Origin": ALLOWED_ORIGIN, "X-Forwarded-For": "203.0.113.11"},
         )
         assert second_for_first_ip.status_code == 202
@@ -613,6 +680,7 @@ def test_trusted_proxy_hops_one_uses_xff_for_rate_limit() -> None:
         third_for_first_ip = client.post(
             "/api/v1/sessions",
             data=_create_session_payload(),
+            files=_create_session_files(),
             headers={
                 "Origin": ALLOWED_ORIGIN,
                 "X-Forwarded-For": "198.51.100.99, 203.0.113.11",

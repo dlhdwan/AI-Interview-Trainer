@@ -14,9 +14,10 @@ def test_settings_load_defaults_without_env_file() -> None:
 
     assert settings.app_env == "development"
     assert settings.default_technical_language == "vi"
+    assert settings.default_hr_language == "en"
     assert settings.max_probes_per_question == 2
     assert settings.max_main_questions == 10
-    assert settings.interview_time_limit_minutes == 30
+    assert settings.interview_time_limit_minutes is None
     assert settings.session_ttl_hours == 24
     assert settings.llm_provider == "unconfigured"
     assert settings.llm_api_key is None
@@ -51,10 +52,28 @@ def test_settings_rejects_inverted_jd_char_bounds() -> None:
         Settings(_env_file=None, jd_min_chars=2000, jd_max_chars=500)
 
 
-def test_settings_rejects_inverted_pitch_char_bounds() -> None:
-    """Báo lỗi ValidationError khi pitch_min_chars lớn hơn pitch_max_chars."""
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None, pitch_min_chars=1000, pitch_max_chars=500)
+def test_settings_cv_docx_defaults_bounds_and_removed_pitch_fields() -> None:
+    """Kiểm mặc định/biên cho cấu hình giới hạn DOCX và xác nhận đã bỏ các trường pitch/skills."""
+    defaults = Settings(_env_file=None)
+    assert defaults.cv_docx_max_unpacked_bytes == 20 * 1024 * 1024
+    assert defaults.cv_docx_max_entries == 1_000
+
+    for removed in ("pitch_min_chars", "pitch_max_chars", "skills_max_chars"):
+        assert removed not in Settings.model_fields
+
+    low = Settings(_env_file=None, cv_docx_max_unpacked_bytes=1024 * 1024, cv_docx_max_entries=10)
+    high = Settings(_env_file=None, cv_docx_max_entries=10_000)
+    assert low.cv_docx_max_unpacked_bytes == 1024 * 1024
+    assert low.cv_docx_max_entries == 10
+    assert high.cv_docx_max_entries == 10_000
+
+    for bad_kwargs in (
+        {"cv_docx_max_unpacked_bytes": 512 * 1024},
+        {"cv_docx_max_entries": 9},
+        {"cv_docx_max_entries": 10_001},
+    ):
+        with pytest.raises(ValidationError):
+            Settings(_env_file=None, **bad_kwargs)
 
 
 def test_settings_default_paths_are_under_project_root() -> None:
@@ -95,7 +114,7 @@ def test_settings_embedding_and_rag_defaults() -> None:
     settings = Settings(_env_file=None)
 
     assert settings.embedding_provider == "fastembed"
-    assert settings.embedding_model == "BAAI/bge-m3"
+    assert settings.embedding_model == "Xenova/bge-m3"
     assert settings.embedding_cache_dir is None
     assert settings.embedding_batch_size == 32
     assert settings.rag_section_min_chars == 80
@@ -436,3 +455,51 @@ def test_settings_interviewer_semantic_retries_override_via_env(
     settings = Settings(_env_file=None)
 
     assert settings.interviewer_semantic_retries == 2
+
+
+def test_settings_input_errors_per_ip_per_hour_default_and_bounds() -> None:
+    """Cấu hình `input_errors_per_ip_per_hour` mặc định là 10, nhận 0 và từ chối số âm."""
+    default_settings = Settings(_env_file=None)
+    assert default_settings.input_errors_per_ip_per_hour == 10
+
+    zero = Settings(_env_file=None, input_errors_per_ip_per_hour=0)
+    assert zero.input_errors_per_ip_per_hour == 0
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, input_errors_per_ip_per_hour=-1)
+
+
+def test_settings_input_errors_per_ip_per_hour_override_via_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Biến môi trường INPUT_ERRORS_PER_IP_PER_HOUR ghi đè được giá trị mặc định."""
+    monkeypatch.setenv("INPUT_ERRORS_PER_IP_PER_HOUR", "4")
+    settings = Settings(_env_file=None)
+
+    assert settings.input_errors_per_ip_per_hour == 4
+
+
+def test_settings_default_hr_language_default_and_override_via_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """default_hr_language mặc định 'en' và ghi đè được qua biến môi trường."""
+    monkeypatch.delenv("DEFAULT_HR_LANGUAGE", raising=False)
+    assert Settings(_env_file=None).default_hr_language == "en"
+
+    monkeypatch.setenv("DEFAULT_HR_LANGUAGE", "vi")
+    assert Settings(_env_file=None).default_hr_language == "vi"
+
+    monkeypatch.setenv("DEFAULT_HR_LANGUAGE", "en")
+    assert Settings(_env_file=None).default_hr_language == "en"
+
+
+def test_settings_default_hr_language_rejects_invalid_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Settings từ chối giá trị default_hr_language ngoài 'vi'/'en' cả trực tiếp lẫn qua env."""
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, default_hr_language="fr")  # type: ignore[arg-type]
+
+    monkeypatch.setenv("DEFAULT_HR_LANGUAGE", "ja")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)

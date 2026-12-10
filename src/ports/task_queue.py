@@ -1,4 +1,4 @@
-"""Port TaskQueue: hàng đợi việc nền giữa `api` và `worker`.
+"""Port TaskQueue: hàng đợi việc nền giữa `interviewer` và `evaluator`.
 
 Hợp đồng cho mọi adapter:
 - Job không mang nội dung, chỉ có loại việc và ID phiên (không JD, CV, transcript, rubric).

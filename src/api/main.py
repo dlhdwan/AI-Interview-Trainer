@@ -1,4 +1,4 @@
-"""Ứng dụng FastAPI của dịch vụ `api`: dựng middleware, xử lý lỗi và gắn các router.
+"""Ứng dụng FastAPI của dịch vụ `interviewer`: dựng middleware, xử lý lỗi và gắn các router.
 
 `app = create_app()` không mở kết nối nào lúc import; lifespan mới dựng kết nối khi chạy thật.
 """
@@ -39,6 +39,12 @@ _ANSWER_BODY_SLACK: Final = 4096
 _WAITING_ROOM_RETRY_SECONDS: Final = 30
 
 _PROVIDER_MESSAGE: Final = "Dịch vụ AI tạm thời không phản hồi, vui lòng thử lại sau."
+_LLM_AUTH_MESSAGE: Final = (
+    "Khóa API Gemini không hợp lệ hoặc đã bị từ chối. Vui lòng kiểm tra lại khóa API của bạn."
+)
+_STT_AUTH_MESSAGE: Final = (
+    "Khóa API Groq không hợp lệ hoặc đã bị từ chối. Vui lòng kiểm tra lại hoặc gõ văn bản."
+)
 _GENERIC_SERVER_MESSAGE: Final = "Hệ thống đang gặp sự cố, vui lòng thử lại sau."
 _VALIDATION_MESSAGE: Final = "Dữ liệu gửi lên không hợp lệ."
 # Thông báo cố định cho từng mã lỗi 5xx: không bao giờ lấy `exc.message` của lỗi hệ thống.
@@ -82,6 +88,10 @@ async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)
     if isinstance(exc, ExternalProviderError):
         logger.error("provider_error", extra={"event": "provider_error", "error_code": exc.code})
+        if exc.code == "llm_auth_error":
+            return _error_response(401, "llm_auth_error", _LLM_AUTH_MESSAGE)
+        if exc.code == "stt_auth_error":
+            return _error_response(401, "stt_auth_error", _STT_AUTH_MESSAGE)
         return _error_response(503, "provider_unavailable", _PROVIDER_MESSAGE)
     headers = None
     if isinstance(exc, WaitingRoomFullError):
@@ -125,7 +135,7 @@ def _check_startup(settings: Settings) -> None:
     """Từ chối khởi động khi cấu hình phá cô lập hoặc bật tính năng chưa có."""
     if settings.sealed_database_url is not None:
         raise ConfigurationError(
-            "Dịch vụ api không được nhận SEALED_DATABASE_URL (rubric chỉ dành cho worker)."
+            "interviewer không được nhận SEALED_DATABASE_URL (rubric chỉ dành cho evaluator)."
         )
     if settings.bot_check_enabled:
         raise ConfigurationError("BOT_CHECK_ENABLED chưa được hỗ trợ: dịch vụ chống bot chưa chốt.")
@@ -135,12 +145,13 @@ def _ip_salt(settings: Settings) -> SecretStr:
     """Muối băm IP: lấy từ cấu hình; thiếu (chỉ được phép ngoài production) thì sinh ngẫu nhiên.
 
     Muối ngẫu nhiên mất khi khởi động lại và không chia sẻ giữa các tiến trình, nên giới hạn tần
-    suất theo IP yếu đi; docker compose bắt buộc `IP_HASH_SALT`. Chỉ cảnh báo một lần lúc dựng app.
+    suất theo IP yếu đi; compose bắt buộc `RATE_LIMIT_IP_SALT`. Chỉ cảnh báo một lần lúc dựng app.
     """
-    if settings.ip_hash_salt is not None and settings.ip_hash_salt.get_secret_value():
-        return settings.ip_hash_salt
+    if settings.rate_limit_ip_salt is not None and settings.rate_limit_ip_salt.get_secret_value():
+        return settings.rate_limit_ip_salt
     logger.warning(
-        "ip_hash_salt_random", extra={"event": "ip_hash_salt_random", "error_code": "salt_missing"}
+        "rate_limit_ip_salt_random",
+        extra={"event": "rate_limit_ip_salt_random", "error_code": "salt_missing"},
     )
     return SecretStr(secrets.token_hex(16))
 
@@ -199,7 +210,13 @@ def create_app(deps: ApiDeps | None = None) -> FastAPI:
         allow_origins=settings.allowed_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Content-Type", "X-Turn-Id", "X-Bot-Check-Token"],
+        allow_headers=[
+            "Content-Type",
+            "X-Turn-Id",
+            "X-Bot-Check-Token",
+            "X-LLM-Api-Key",
+            "X-STT-Api-Key",
+        ],
     )
     app.add_middleware(RequestContextMiddleware)
 

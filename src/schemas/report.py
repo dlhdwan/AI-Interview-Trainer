@@ -1,6 +1,6 @@
 """Schema báo cáo đánh giá cuối buổi phỏng vấn (`EvaluationReport`), do Agent 1 tạo.
 
-Báo cáo được lưu ở database `interview` và `api` đọc được để trả cho ứng viên, nên module này
+Báo cáo lưu ở database `interview` và `interviewer` đọc được để trả cho ứng viên, nên module này
 KHÔNG import `src.schemas.sealed` hay `src.agent1_evaluator`, và không có trường nào mang
 nội dung rubric chưa được phép lộ: không có `core_technical_truth`, `must_have_keys`,
 `common_misconceptions_traps` hay `red_flags`. Chỉ có văn bản các key ĐÃ ĐẠT và các bẫy ĐÃ DÍNH;

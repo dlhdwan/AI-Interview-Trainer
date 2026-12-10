@@ -20,7 +20,9 @@ def pending_turn(state: IsolatedInterviewSessionState | None) -> InterviewTurn |
     return last if last.answer_raw is None else None
 
 
-def question_view(turn: InterviewTurn, technical_language: Language) -> QuestionView:
+def question_view(
+    turn: InterviewTurn, technical_language: Language, hr_language: Language
+) -> QuestionView:
     """View câu hỏi của một lượt; ngôn ngữ theo luật của giai đoạn."""
     return QuestionView(
         turn_id=turn.turn_id,
@@ -29,7 +31,7 @@ def question_view(turn: InterviewTurn, technical_language: Language) -> Question
         kind=turn.kind,
         main_question_index=turn.main_question_index,
         question=turn.question,
-        language=language_for_stage(turn.stage, technical_language),
+        language=language_for_stage(turn.stage, technical_language, hr_language),
     )
 
 
@@ -41,12 +43,21 @@ def session_view(record: SessionRecord, settings: Settings) -> SessionView:
         session_id=record.session_id,
         status=record.status,
         technical_language=record.technical_language,
+        hr_language=record.hr_language,
         stage=state.current_stage if state is not None else None,
         stage_index=stage_index(state.current_stage) if state is not None else None,
         main_questions_asked=state.main_questions_asked if state is not None else 0,
         max_main_questions=settings.max_main_questions,
         started_at=state.started_at if state is not None else None,
-        time_limit_seconds=settings.interview_time_limit_minutes * 60,
-        current_question=question_view(waiting, record.technical_language) if waiting else None,
+        time_limit_seconds=(
+            None
+            if settings.interview_time_limit_minutes is None
+            else settings.interview_time_limit_minutes * 60
+        ),
+        current_question=(
+            question_view(waiting, record.technical_language, record.hr_language)
+            if waiting
+            else None
+        ),
         failure_code=record.failure_code,
     )

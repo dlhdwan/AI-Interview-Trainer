@@ -223,9 +223,9 @@ def _valid_candidate() -> CandidateInput:
     """Tạo CandidateInput giả phục vụ test state Agent 1."""
     return CandidateInput(
         jd_text="Tuyển thực tập sinh AI/ML có nền tảng học máy, PyTorch và xây dựng hệ thống RAG.",
-        project_pitch=(
+        cv_projects=[
             "Dự án phân loại văn bản sử dụng PyTorch, chia tập chuẩn trước bước tiền xử lý dữ liệu."
-        ),
+        ],
         skills=["PyTorch", "scikit-learn"],
         technical_language="vi",
     )

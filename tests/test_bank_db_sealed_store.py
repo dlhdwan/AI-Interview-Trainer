@@ -26,7 +26,7 @@ pytestmark = pytest.mark.db
 
 
 def _require_worker_sealed_url() -> SecretStr:
-    """Đọc URL kết nối database sealed của worker_app hoặc bỏ qua nếu chưa đặt."""
+    """Đọc URL kết nối database sealed của evaluator_app hoặc bỏ qua nếu chưa đặt."""
     raw = os.environ.get("TEST_DB_WORKER_SEALED_URL", "").strip()
     if not raw:
         pytest.skip("Chưa đặt biến môi trường TEST_DB_WORKER_SEALED_URL.")

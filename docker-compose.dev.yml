@@ -1,10 +1,10 @@
 # Dùng khi phát triển giao diện bằng `npm run dev` (Vite 5173 proxy `/api` sang 127.0.0.1:8000)
-# hoặc khi cần gọi `api` thẳng bằng curl:
+# hoặc khi cần gọi `interviewer` thẳng bằng curl:
 #   docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
-# Mở cổng `api` ra 127.0.0.1 nên không còn proxy tin cậy đứng trước: X-Forwarded-For do client tự
+# Mở cổng `interviewer` ra 127.0.0.1 nên không còn proxy tin cậy đứng trước: X-Forwarded-For do client tự
 # điền, vì vậy đặt lại TRUSTED_PROXY_HOPS=0.
 services:
-  api:
+  interviewer:
     ports:
       - "127.0.0.1:${API_HOST_PORT:-8000}:8000"
     environment:

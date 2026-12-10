@@ -1,7 +1,7 @@
 """Dựng và nạp index RAG (embedding `.npy` + token BM25 JSON + manifest) cho kho tri thức.
 
 Thuộc vùng Agent 1: chunk của câu hỏi khái niệm chứa nguyên bản ghi (keys/traps/truth) nên
-chỉ `worker` được nạp index. `embed_text` và `bm25_text` không chứa trap hay truth.
+chỉ `evaluator` được nạp index. `embed_text` và `bm25_text` không chứa trap hay truth.
 Không dùng pickle; log chỉ ghi số lượng và thời gian.
 """
 

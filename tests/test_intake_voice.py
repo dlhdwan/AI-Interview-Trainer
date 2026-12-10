@@ -44,9 +44,8 @@ def _make_candidate(**overrides: Any) -> CandidateInput:
     """Tạo CandidateInput giả đủ độ dài hợp lệ cho bài test glossary."""
     defaults: dict[str, Any] = {
         "jd_text": "Tuyển kỹ sư AI làm việc với hệ thống thực tế có quy mô lớn tại sản phẩm.",
-        "project_pitch": "Em xây dựng hệ thống tìm kiếm tài liệu thông minh hỗ trợ hỏi đáp.",
         "skills": [],
-        "cv_projects": [],
+        "cv_projects": ["Em xây dựng hệ thống tìm kiếm tài liệu thông minh hỗ trợ hỏi đáp."],
         "technical_language": "vi",
     }
     defaults.update(overrides)
@@ -54,13 +53,13 @@ def _make_candidate(**overrides: Any) -> CandidateInput:
 
 
 def test_build_stt_glossary_priority_order_and_dedup() -> None:
-    """Glossary ưu tiên skills -> Pitch -> cv_projects -> JD và khử trùng không phân biệt hoa."""
+    """Glossary ưu tiên skills -> cv_projects -> JD và khử trùng không phân biệt hoa."""
     candidate = _make_candidate(
         skills=["PyTorch", "LoRA"],
-        project_pitch=(
-            "Em xây dựng hệ thống chatbot dùng RAG và FAISS với độ trễ thấp trong thực tế."
-        ),
-        cv_projects=["API phục vụ mô hình viết bằng FastAPI cùng thư viện pytorch."],
+        cv_projects=[
+            "Em xây dựng hệ thống chatbot dùng RAG và FAISS với độ trễ thấp trong thực tế.",
+            "API phục vụ mô hình viết bằng FastAPI cùng thư viện pytorch.",
+        ],
         jd_text=("Ứng viên cần thành thạo Docker, Kubernetes, PyTorch và triển khai hệ thống ML."),
     )
 
@@ -77,9 +76,8 @@ def test_build_stt_glossary_skips_redacted_placeholders_and_empty_candidate() ->
 
     empty_candidate = _make_candidate(
         jd_text="Tuyển thực tập sinh nghiên cứu dữ liệu văn bản tiếng Việt trong bốn tháng.",
-        project_pitch="Em đã hoàn thành đề tài tốt nghiệp về phân tích dữ liệu bán hàng tuần.",
         skills=[],
-        cv_projects=[],
+        cv_projects=["Em đã hoàn thành đề tài tốt nghiệp về phân tích dữ liệu bán hàng tuần."],
     )
     assert build_stt_glossary(empty_candidate, max_tokens=224) == ""
 

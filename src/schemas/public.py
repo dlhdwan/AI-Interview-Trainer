@@ -171,12 +171,14 @@ class CandidateInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     jd_text: str = Field(min_length=50, max_length=10000)
-    project_pitch: str = Field(min_length=50, max_length=5000)
+    # Dự án và kỹ năng đều lấy từ CV (bắt buộc ít nhất một dự án).
     skills: list[ShortTerm] = Field(default_factory=list, max_length=30)
-    cv_projects: list[Annotated[str, Field(max_length=1000)]] = Field(
-        default_factory=list, max_length=5
+    cv_projects: list[Annotated[str, Field(min_length=1, max_length=1000)]] = Field(
+        min_length=1, max_length=5
     )
     technical_language: Language = "vi"
+    # Ngôn ngữ phần HR (giới thiệu + dự án, tình huống); mặc định "en".
+    hr_language: Language = "en"
 
     @model_validator(mode="after")
     def _limit_skills_total_length(self) -> Self:
@@ -272,6 +274,8 @@ class PublicInterviewPlan(BaseModel):
     # Mã gắn kế hoạch với rubric niêm phong cùng lần lập (chỉ là id, không có nội dung rubric).
     plan_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     technical_language: Language
+    # Mặc định "en" để kế hoạch cũ trong database (chưa có trường này) vẫn đọc được.
+    hr_language: Language = "en"
     jd_requirements: list[JdRequirement] = Field(min_length=1)
     stage_plan: StagePlan
     topics: list[TopicPublic] = Field(min_length=1)
@@ -446,6 +450,8 @@ class IsolatedInterviewSessionState(BaseModel):
     schema_version: Literal[1] = 1
     session_id: str = Field(pattern=SESSION_ID_PATTERN)
     technical_language: Language
+    # Mặc định "en" để state cũ trong database vẫn đọc được.
+    hr_language: Language = "en"
     current_stage: Stage
     started_at: datetime | None = None
     turns: list[InterviewTurn] = Field(default_factory=list)
@@ -497,6 +503,7 @@ class IsolatedInterviewSessionState(BaseModel):
         return cls(
             session_id=session_id,
             technical_language=plan.technical_language,
+            hr_language=plan.hr_language,
             current_stage=_ALL_STAGES[0],
             topic_progress=[TopicProgress(topic_id=topic.topic_id) for topic in plan.topics],
             jd_coverage=[JdCoverageEntry(jd_requirement_id=req.id) for req in plan.jd_requirements],

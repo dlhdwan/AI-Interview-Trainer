@@ -1,4 +1,4 @@
-"""Test tích hợp trên PostgreSQL thật xác minh cô lập quyền giữa api_app và worker_app."""
+"""Test tích hợp trên PostgreSQL thật kiểm cô lập quyền giữa interviewer_app và evaluator_app."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ def _require_env_url(env_name: str) -> str:
     return raw
 
 
-def test_api_app_cannot_connect_to_sealed_database() -> None:
-    """Role api_app bị từ chối kết nối vào database sealed ở mức PostgreSQL."""
+def test_interviewer_app_cannot_connect_to_sealed_database() -> None:
+    """Role interviewer_app bị từ chối kết nối vào database sealed ở mức PostgreSQL."""
     url = _require_env_url("TEST_DB_API_SEALED_URL")
 
     with pytest.raises(psycopg.OperationalError) as exc_info:
@@ -29,8 +29,8 @@ def test_api_app_cannot_connect_to_sealed_database() -> None:
     assert "permission denied for database" in str(exc_info.value).lower()
 
 
-def test_api_app_cannot_update_or_delete_jobs() -> None:
-    """Role api_app không có quyền UPDATE hoặc DELETE trên bảng jobs."""
+def test_interviewer_app_cannot_update_or_delete_jobs() -> None:
+    """Role interviewer_app không có quyền UPDATE hoặc DELETE trên bảng jobs."""
     url = _require_env_url("TEST_DB_API_INTERVIEW_URL")
 
     with psycopg.connect(url) as conn:
@@ -43,8 +43,8 @@ def test_api_app_cannot_update_or_delete_jobs() -> None:
         conn.rollback()
 
 
-def test_api_app_cannot_update_runtime_config_or_create_table() -> None:
-    """Role api_app không được sửa runtime_config và không được tạo bảng mới."""
+def test_interviewer_app_cannot_update_runtime_config_or_create_table() -> None:
+    """Role interviewer_app không được sửa runtime_config và không được tạo bảng mới."""
     url = _require_env_url("TEST_DB_API_INTERVIEW_URL")
 
     with psycopg.connect(url) as conn:
@@ -57,8 +57,8 @@ def test_api_app_cannot_update_runtime_config_or_create_table() -> None:
         conn.rollback()
 
 
-def test_api_app_can_insert_jobs_and_select_runtime_config() -> None:
-    """Role api_app đọc được runtime_config và thêm được dòng mới vào jobs."""
+def test_interviewer_app_can_insert_jobs_and_select_runtime_config() -> None:
+    """Role interviewer_app đọc được runtime_config và thêm được dòng mới vào jobs."""
     url = _require_env_url("TEST_DB_API_INTERVIEW_URL")
     probe_sid = f"role_probe_{uuid4().hex[:10]}"
 
@@ -84,8 +84,8 @@ def test_api_app_can_insert_jobs_and_select_runtime_config() -> None:
             conn.rollback()
 
 
-def test_worker_app_connects_both_databases_and_sees_schema_migrations_v1() -> None:
-    """Role worker_app kết nối được cả interview và sealed, thấy schema_migrations version 1."""
+def test_evaluator_app_connects_both_databases_and_sees_schema_migrations_v1() -> None:
+    """Role evaluator_app kết nối được cả interview và sealed, thấy schema_migrations version 1."""
     interview_url = _require_env_url("TEST_DB_WORKER_INTERVIEW_URL")
     sealed_url = _require_env_url("TEST_DB_WORKER_SEALED_URL")
 
