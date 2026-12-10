@@ -65,7 +65,7 @@ flowchart TD
 | SDK | `anthropic` (Python), `client.messages.parse()` với model Pydantic | API tự ép đầu ra đúng schema, SDK tự kiểm tra | LangChain (để sau, khi đã hiểu lớp dưới) |
 | Điều phối luồng | State machine Python thuần + Pydantic | Luồng 6 giai đoạn gần như tuyến tính, tự viết giúp thấy rõ mọi quyết định | LangGraph (Blueprint cho phép cả hai) |
 | OCR 45 trang ảnh + nguồn thứ 4 có lớp văn bản | **Quyết định 2026-11-21 (cách A):** Claude Code đọc ảnh và chép ra markdown (không dùng Batches API). Nguồn thứ 4 (`RAG-Architectures-for-AI-Engineers.pdf`, 41 trang) có lớp văn bản nên trích bằng PyMuPDF (`scripts/ocr_ingest.py extract-pdf`) | Đọc được tiếng Việt lẫn thuật ngữ; một lần, không cần dựng pipeline API | Message Batches API (rẻ hơn 50%) nếu phải OCR lại nhiều; Tesseract làm mốc so sánh |
-| Embedding | `fastembed` (ONNX Runtime, chạy local, không PyTorch), mặc định `BAAI/bge-m3` 1024 chiều (vector dense, đăng ký thêm vào fastembed từ bản ONNX chính thức, khoảng 2,3 GB) | Không gọi API, không gửi dữ liệu ra ngoài, kho nhỏ, đa ngôn ngữ tốt cho Việt/Anh | `paraphrase-multilingual-mpnet-base-v2` (768 chiều, nhẹ hơn) nếu RAM của `evaluator` không đủ; `intfloat/multilingual-e5-large` (adapter tự thêm tiền tố `passage: `/`query: `); API embedding (Voyage AI hoặc Vertex AI) |
+| Embedding | `fastembed` (ONNX Runtime, chạy local, không PyTorch), mặc định `Xenova/bge-m3` 1024 chiều (bản lượng tử hóa INT8, ~570 MB; vẫn giữ `BAAI/bge-m3` FP32 ~2,3 GB để tương thích) | Không gọi API, không gửi dữ liệu ra ngoài, kho nhỏ, đa ngôn ngữ tốt cho Việt/Anh (giữ 100% R@5 như FP32, nhẹ 4× và nhanh 2×) | `paraphrase-multilingual-MiniLM-L12-v2` (384 chiều, ~220 MB, rất nhanh) nếu muốn giảm RAM xuống ~1 GiB; `BAAI/bge-m3` (FP32 gốc); API embedding (Vertex AI / Gemini) |
 | Lưu và tìm vector | numpy (file `.npy`) + `rank_bm25`, gộp bằng RRF | Kho dưới 500 mẩu, tìm vét cạn mất vài mili giây. **Đề xuất thay đổi** so với FAISS / ChromaDB | FAISS hoặc ChromaDB khi kho lên hàng chục nghìn mẩu |
 | STT | Whisper large-v3 qua Groq API | Như Blueprint, chốt bằng benchmark | Gemini audio, Whisper local |
 | Cắt khoảng lặng (VAD) | Silero VAD chạy trên trình duyệt (ONNX) | Giảm việc Whisper bịa chữ trên đoạn im lặng; server không phải kèm ONNX/ffmpeg | Silero VAD trên server |
@@ -302,7 +302,7 @@ Agent 2 chạy theo nhịp từng lượt. Code giữ luật (giai đoạn, số
 flowchart TD
     A["Câu trả lời mới<br/>transcript từ STT, đã ẩn PII"] --> B["Agent 2: một lời gọi LLM<br/>nhận xét, cập nhật chủ đề, đề xuất hành động + câu hỏi"]
     B --> C["Code ghi state<br/>lượt mới, bảng phủ JD, chủ đề, lưu PostgreSQL"]
-    C --> R1{"Chạm trần thời gian?<br/>khoảng 30 phút hoặc 10 câu chính"}
+    C --> R1{"Chạm trần?<br/>10 câu chính (trần thời gian: tùy chọn)"}
     R1 -->|có| Stop(["Kết thúc buổi<br/>gửi transcript sang Agent 1 (Pha 3)"])
     R1 -->|không| R2{"Đủ tín hiệu để dừng?<br/>xong 6 giai đoạn, phủ đủ JD, hết chủ đề chưa rõ"}
     R2 -->|có| Stop
@@ -335,7 +335,7 @@ Hai luật dừng được kiểm tra trước, nên LLM không thể kéo dài 
 **Luật do code ép, không giao cho LLM.**
 
 - Đã hỏi vặn 2 lượt thì đổi `action` thành câu chính mới, dù LLM muốn hỏi tiếp.
-- Chạm khoảng 30 phút hoặc 10 câu chính thì kết thúc.
+- Chạm 10 câu chính (`MAX_MAIN_QUESTIONS`) thì kết thúc. Trần thời gian tắt mặc định; đặt `INTERVIEW_TIME_LIMIT_MINUTES` (5–180 phút) thì code ép thêm trần đó.
 - Trước giai đoạn 5, code tính danh sách yêu cầu JD chưa phủ. Danh sách rỗng thì bỏ qua giai đoạn 5.
 - Kết thúc sớm chỉ khi xong mọi giai đoạn, phủ đủ JD và không còn chủ đề "chưa rõ".
 - Hai công tắc EN/VI độc lập (chốt 2026-12-04): phần HR (giai đoạn 1 giới thiệu + dự án và 6 tình huống, `hr_language`, mặc định `en`) và phần kỹ thuật (giai đoạn 2 đến 5, `technical_language`, mặc định `vi`). Hàm `language_for_stage` trong `src/interview_flow.py` quyết định.
@@ -479,8 +479,9 @@ Các bảng phiên có cột `expires_at` (24 giờ sau khi kết thúc). Một 
 
 **Chạy và triển khai.**
 
-- Ảnh Docker từ `python:3.12-slim`, cài bằng `uv`, chạy bằng user không phải root. Chạy local bằng `docker compose up` (bốn dịch vụ `frontend`, `interviewer`, `evaluator`, `postgres`). Index RAG ở `data/vector_db/` và cache model embedding ở `data/cache/fastembed` được mount vào `evaluator` (model `BAAI/bge-m3` khoảng 2,3 GB, `evaluator` cần từ 4 GiB RAM); chỉ `evaluator` nạp index.
+- Ảnh Docker từ `python:3.12-slim`, cài bằng `uv`, chạy bằng user không phải root. Chạy local bằng `docker compose up` (bốn dịch vụ `frontend`, `interviewer`, `evaluator`, `postgres`). Index RAG ở `data/vector_db/` và cache model embedding ở `data/cache/fastembed` được mount vào `evaluator` (model `Xenova/bge-m3` INT8 ~570 MB, `evaluator` cần ~2–3 GiB RAM); chỉ `evaluator` nạp index.
 - Khóa API (LLM, STT) nằm trong `.env` khi chạy local (không commit). Trên cloud dùng dịch vụ quản lý secret của cloud được chọn (Secret Manager của GCP hoặc AWS Secrets Manager).
+- **Chế độ BYOK (tùy chọn, `BYOK_ENABLED=true`):** người dùng tự nhập khóa Gemini (bắt buộc) và Groq (tùy chọn) trên giao diện. Trình duyệt giữ khóa trong `sessionStorage` và gửi qua header `X-LLM-Api-Key` / `X-STT-Api-Key`; `GET /api/v1/config` cho giao diện biết chế độ này có bật không. Adapter LLM/STT được dựng theo từng phiên bằng khóa đó (`build_llm_client(settings, api_key=...)`), nên agent không đổi gì. Để `evaluator` lập kế hoạch và chấm được, khóa Gemini lưu tạm dạng bản mã AES-256-GCM (`BYOK_ENCRYPTION_KEY`, AAD = `session_id`) ở `sessions.llm_api_key_enc` và bị đặt về `NULL` ngay khi phiên `done` hoặc `failed`. Khóa Groq không lưu. Chi tiết ở mục 8.5 của `docs/deployment.md`.
 - Cloud chưa chốt (AWS hoặc GCP): xem phần "Deploy lên cloud" của `docs/deployment.md`. Số bản sao tối đa sẽ đặt theo ngân sách, vì state đã nằm hết ở PostgreSQL.
 - Mỗi dịch vụ một role database tối thiểu quyền (`interviewer_app`, `evaluator_app`).
 

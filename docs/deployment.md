@@ -46,7 +46,7 @@
 
 ## 1. Tóm tắt
 
-Ứng viên mở web, nhập JD và tải CV (PDF, Word .docx hoặc LaTeX .tex), rồi phỏng vấn với AI khoảng 30 phút: đọc câu hỏi trên màn hình, trả lời bằng giọng nói. Cuối buổi, ứng viên nhận báo cáo chấm điểm theo từng chủ đề.
+Ứng viên mở web, nhập JD và tải CV (PDF, Word .docx hoặc LaTeX .tex), rồi phỏng vấn với AI (tối đa 10 câu chính, không giới hạn thời gian theo mặc định): đọc câu hỏi trên màn hình, trả lời bằng giọng nói. Cuối buổi, ứng viên nhận báo cáo chấm điểm theo từng chủ đề.
 
 Phía sau có hai agent cô lập ngữ cảnh:
 - **Agent 1** (dịch vụ `evaluator`) lập kế hoạch, sinh rubric niêm phong và chấm điểm.
@@ -73,7 +73,7 @@ Khi bản local chạy ổn mới deploy lên cloud. Cloud chưa chốt (AWS ho�
 | STT | **Whisper large-v3 qua Groq** (khóa riêng trong `.env`) | Đã chốt, kiểm lại bằng benchmark | Gọi qua port `SpeechToText`. Benchmark (Blueprint mục 8) vẫn chạy để xác nhận |
 | Cắt khoảng lặng (VAD) | Silero VAD chạy trên trình duyệt (ONNX) | Đề xuất, **Thay đổi** | Giảm tải server, ảnh Docker không phải kèm ONNX/ffmpeg. Server chỉ kiểm tra lại thời lượng tối thiểu |
 | Ẩn PII | Regex + Microsoft Presidio (EN) + `underthesea` (VI), chạy local | Đề xuất (TECHNICAL_DESIGN) | Dùng model spaCy cỡ nhỏ/vừa để giảm thời gian khởi động lạnh |
-| RAG | numpy + `rank_bm25`, gộp bằng RRF; index ở `data/vector_db/` (mount vào `evaluator`) | Đề xuất (TECHNICAL_DESIGN) | Embedding chạy local bằng `fastembed` (ONNX) trong `evaluator`; model `BAAI/bge-m3` (khoảng 2,3 GB) cache ở `data/cache/fastembed` (mount volume vào `evaluator`, xem mục 10.4 và 14). Index lưu bằng `.npy` + JSON, không dùng pickle |
+| RAG | numpy + `rank_bm25`, gộp bằng RRF; index ở `data/vector_db/` (mount vào `evaluator`) | Đề xuất (TECHNICAL_DESIGN) | Embedding chạy local bằng `fastembed` (ONNX) trong `evaluator`; mặc định `Xenova/bge-m3` (INT8 quantized, ~570 MB; giảm 4× dung lượng và ~2× RAM so với `BAAI/bge-m3` FP32) cache ở `data/cache/fastembed` (mount volume vào `evaluator`, xem mục 10.4 và 14). Index lưu bằng `.npy` + JSON, không dùng pickle |
 | Đọc CV | PyMuPDF (PDF), python-docx (DOCX), pylatexenc (TEX), mở thẳng từ bytes trong bộ nhớ | Đề xuất | Giới hạn số trang (PDF), chặn zip bomb (DOCX) và thời gian xử lý |
 | Frontend (phục vụ và proxy) | Container `frontend`: nginx phục vụ bản build của Vite, chuyển tiếp `/api/**` sang `interviewer`, gắn header bảo mật | Đề xuất | Khi dev dùng `npm run dev` (Vite proxy). Header bảo mật khai trong `nginx.conf`. Khi lên cloud: mục 13 |
 | Chạy backend | Container `interviewer` (FastAPI, Agent 2) và `evaluator` (Agent 1), chạy bằng `docker compose` | Đã chốt | Cùng một Dockerfile, khác lệnh khởi động. Không dùng VM |
@@ -284,6 +284,7 @@ Trình duyệt không bao giờ kết nối PostgreSQL. Chỉ `interviewer` và 
 | `GET` | `/api/v1/sessions/{id}/report` | Lấy báo cáo khi `status = done` | Cookie phiên |
 | `POST` | `/api/v1/sessions/{id}/feedback` | Gửi CSAT (1–5 sao + góp ý ngắn); lưu ẩn danh vào bảng `feedback`, không lưu `session_id` | Cookie phiên, Origin, mỗi phiên một lần |
 | `DELETE` | `/api/v1/sessions/{id}` | Xóa toàn bộ dữ liệu phiên ngay | Cookie phiên, Origin |
+| `GET` | `/api/v1/config` | Cấu hình công khai cho giao diện: `byok_enabled`, `server_llm_configured`, `server_stt_configured`, `time_limit_seconds` (`null` khi không đặt trần). Không chứa khóa hay bí mật nào | Công khai |
 | `GET` | `/healthz` | Cho kiểm tra sức khỏe (compose, uptime check), không chạm database hay LLM | Công khai |
 
 Mọi response của `/api/**` có header `Cache-Control: no-store`, để proxy hay CDN nằm phía trước (nginx của `frontend` khi chạy local, CDN của cloud khi deploy) không bao giờ cache báo cáo hay câu hỏi của người này rồi trả cho người khác.
@@ -529,7 +530,7 @@ sequenceDiagram
 
 1. **Xác thực và giới hạn:** cookie như 7.6, kiểm tra `Origin`, rate limit theo phiên (đề xuất tối thiểu 2 giây giữa hai lần gửi), giới hạn audio (tối đa 2 phút, 6 MB) và text (tối đa 3.000 ký tự).
 2. **Kiểm tra lượt:** đọc phiên. `status` phải là `interviewing`. `turn_id` phải đúng `current_turn_id`. Nếu lượt này đã có câu trả lời (An bấm gửi hai lần, hoặc mạng chập chờn nên trình duyệt gửi lại) thì trả lại kết quả đã lưu, không xử lý lần hai.
-3. **Kiểm tra trần thời gian:** nếu đã quá khoảng 30 phút kể từ `started_at`, vẫn nhận câu trả lời này rồi chuyển sang kết thúc (bước 10).
+3. **Kiểm tra trần thời gian (chỉ khi bật):** mặc định `INTERVIEW_TIME_LIMIT_MINUTES` để trống nên bỏ qua bước này. Nếu người vận hành đặt trần (5–180 phút) và đã quá trần kể từ `started_at`, vẫn nhận câu trả lời này rồi chuyển sang kết thúc (bước 10).
 4. **STT** qua port `SpeechToText`: audio đọc bằng `await request.body()` nên chỉ nằm trong RAM; ngôn ngữ theo giai đoạn: giai đoạn 1 và 6 theo `hr_language`, giai đoạn 2 đến 5 theo `technical_language`; kèm glossary từ plan. Kết quả là transcript. **MVP không có bước LLM dọn lỗi riêng** (TECHNICAL_DESIGN, Bước 5).
 5. **Ẩn PII và thuộc tính nhạy cảm** trên transcript, vì An có thể tự nói tên mình hoặc tên trường. Biến chứa audio ra khỏi phạm vi và bị thu hồi; audio không được ghi đi đâu.
 6. **Agent 2 ra quyết định:** dựng prompt *chỉ* từ `PublicInterviewPlan`, mục tiêu giai đoạn hiện tại, lịch sử các lượt (đã ẩn PII) và câu trả lời mới bọc trong thẻ `<candidate_answer>`. Một lời gọi LLM vai model nhanh, trả về `InterviewerDecision` theo schema (TECHNICAL_DESIGN, Bước 4):
@@ -539,7 +540,7 @@ sequenceDiagram
    | Luật | Code làm gì |
    | --- | --- |
    | Tối đa 2 lượt hỏi vặn mỗi câu chính | LLM muốn hỏi vặn lần 3 thì đổi thành câu chính mới |
-   | Trần cứng khoảng 30 phút hoặc 10 câu chính | Chạm trần thì kết thúc |
+   | Trần cứng 10 câu chính (`MAX_MAIN_QUESTIONS`), cộng trần thời gian nếu bật `INTERVIEW_TIME_LIMIT_MINUTES` | Chạm trần thì kết thúc |
    | Giai đoạn 5 (độ phủ JD) | Trước giai đoạn 5, code tính các yêu cầu JD chưa phủ; danh sách rỗng thì bỏ qua giai đoạn 5 |
    | Một yêu cầu JD chỉ tính là đã phủ khi ứng viên đã trả lời về nó | Chỉ cập nhật bảng phủ JD từ `jd_requirements_answered` của lượt có câu trả lời |
    | Kết thúc sớm | Chỉ khi xong mọi giai đoạn, phủ đủ JD và không còn chủ đề "chưa rõ" |
@@ -579,8 +580,8 @@ Nếu đo thấy chậm: tách Agent 2 thành hai lời gọi (quyết định d
 | Tình huống | Hệ thống làm gì |
 | --- | --- |
 | An tải lại trang | Cookie còn nên `GET /sessions/{id}` trả về giai đoạn và câu hỏi đang chờ; An tiếp tục đúng chỗ |
-| An đóng tab, 10 phút sau mở lại | Như trên, miễn chưa quá trần 30 phút |
-| An quay lại sau khi quá trần 30 phút | Lần gọi đầu tiên chuyển phiên sang `scoring` với các lượt đã có |
+| An đóng tab, 10 phút sau mở lại | Như trên (nếu có bật trần thời gian thì phải chưa quá trần) |
+| An quay lại sau khi quá trần thời gian (chỉ khi bật trần) | Lần gọi đầu tiên chuyển phiên sang `scoring` với các lượt đã có |
 | An bỏ đi hẳn | Không chấm (tiết kiệm tiền). Job dọn xóa phiên sau 24 giờ kể từ lần hoạt động cuối |
 | An bấm "Kết thúc sớm" | `POST /finish` chuyển sang `scoring`; báo cáo ghi rõ phần chưa phủ |
 | An mở hai tab | Cùng một cookie và một phiên. Gửi trùng lượt được chặn nhờ `turn_id` |
@@ -656,7 +657,7 @@ Không hệ thống nào chống hack được tuyệt đối. Thiết kế dùn
 
 | Mục tiêu tấn công | Lớp chặn chính |
 | --- | --- |
-| **Đốt tiền**: viết script tạo phiên và gọi API liên tục | chống bot (reCAPTCHA hoặc tương đương), rate limit theo IP và theo phiên, phòng chờ, trần mỗi phiên (30 phút, 10 câu chính), giới hạn chi tiêu bên provider, cảnh báo ngân sách, cầu dao `accept_new_sessions` |
+| **Đốt tiền**: viết script tạo phiên và gọi API liên tục | chống bot (reCAPTCHA hoặc tương đương), rate limit theo IP và theo phiên, phòng chờ, trần mỗi phiên (10 câu chính, trần thời gian tùy chọn), chế độ BYOK để người dùng tự trả tiền LLM/STT (8.5), giới hạn chi tiêu bên provider, cảnh báo ngân sách, cầu dao `accept_new_sessions` |
 | **Xem đáp án** | Agent 2 không có rubric trong context; role `interviewer_app` không có quyền kết nối database `sealed`; API chỉ trả model công khai; test quét OpenAPI; session token 256 bit |
 | **Gian lận điểm** bằng prompt injection | Dữ liệu người dùng bọc trong thẻ; LLM chấm chỉ phán từng key kèm trích dẫn; code kiểm chứng trích dẫn và tự tính điểm; eval có ca injection |
 | **Đọc dữ liệu người khác** (IDOR) | Mọi endpoint kiểm tra cookie khớp `session_id` trong đường dẫn; trình duyệt không có đường nào tới PostgreSQL (chỉ `interviewer` và `evaluator` kết nối); `Cache-Control: no-store` |
@@ -716,6 +717,33 @@ Mật khẩu của `interviewer_app` và `evaluator_app` là hai giá trị riê
 - Chỉ chọn provider LLM/STT có điều khoản không dùng dữ liệu API để huấn luyện (Blueprint mục 9).
 - Không có tài khoản, không có hồ sơ dài hạn.
 
+### 8.5. Chế độ BYOK (khóa API của người dùng)
+
+BYOK (*bring your own key*) cho phép mở bản demo công khai mà server không trả tiền LLM/STT: người dùng tự nhập khóa của mình. Chế độ này **tắt mặc định** (`BYOK_ENABLED=false`); khi tắt, server bỏ qua hoàn toàn các header khóa bên dưới và chỉ dùng `LLM_API_KEY`/`STT_API_KEY` của mình.
+
+**Khóa nào, dùng vào đâu.**
+
+| Khóa | Bắt buộc | Header | Dùng ở | Lưu ở server |
+| --- | --- | --- | --- | --- |
+| Gemini (LLM) | Có, khi bật BYOK | `X-LLM-Api-Key` | Trích CV khi tạo phiên, Agent 2 (`start`, `answers`), Agent 1 lập kế hoạch và chấm điểm (`evaluator`) | Bản mã AES-256-GCM trong cột `sessions.llm_api_key_enc`, chỉ trong lúc phiên còn cần |
+| Groq (STT) | Không | `X-STT-Api-Key` | Nhận dạng giọng nói ở `answers` | **Không lưu**: chỉ dùng trong request |
+
+Không có khóa Groq thì phiên vẫn chạy nhưng gửi audio nhận `503 stt_unconfigured`; người dùng trả lời bằng cách gõ. Chưa hỗ trợ dùng Gemini làm STT (`stt_factory` chỉ có `groq`).
+
+**Luồng.**
+
+1. Giao diện gọi `GET /api/v1/config`. Nếu `byok_enabled` thì hiện ô nhập khóa Gemini (bắt buộc) và Groq (tùy chọn).
+2. Trình duyệt giữ khóa trong RAM và `sessionStorage` của tab (mất khi đóng tab, không dùng `localStorage` hay cookie) và gắn header ở `POST /sessions`, `POST /start`, `POST /answers`. CORS cho phép đúng hai header này.
+3. `interviewer` đọc header (khóa rỗng thì coi như không gửi; dài quá 256 ký tự hoặc có khoảng trắng/ký tự điều khiển thì `422 api_key_invalid`). BYOK bật mà thiếu khóa Gemini thì `422 llm_api_key_required`. Provider từ chối khóa thì `401 llm_auth_error` / `stt_auth_error`, với thông báo cố định, không lặp lại khóa.
+4. Khi tạo phiên, `interviewer` mã hóa khóa Gemini bằng `src/core/key_crypto.py`: AES-256-GCM, khóa AES = SHA-256 của `BYOK_ENCRYPTION_KEY`, nonce 12 byte ngẫu nhiên, **AAD = `session_id`** (bản mã chép sang phiên khác sẽ không giải mã được), định dạng `v1:<base64>`. Bản mã lưu ở `sessions.llm_api_key_enc` (migration `004_byok_keys.sql`).
+5. `evaluator` giải mã khi chạy job `plan` và `score` để dựng `LLMClient` riêng cho phiên. Sai AAD, bản mã hỏng hay thiếu `BYOK_ENCRYPTION_KEY` là lỗi vĩnh viễn: phiên `failed` với mã `byok_key_decrypt_failed`, `byok_key_invalid` hoặc `byok_key_missing`, không thử lại.
+6. **Xóa khóa:** `complete_with_report` (phiên `done`) và `mark_failed` (phiên `failed`) đặt `llm_api_key_enc = NULL` trong cùng câu `UPDATE` đổi trạng thái. Nút xóa dữ liệu và job dọn 24 giờ xóa cả dòng phiên. Phiên bỏ dở giữa chừng giữ bản mã tới khi job dọn xóa (tối đa 24 giờ sau lần hoạt động cuối).
+
+**Bất biến.**
+- Không log, không trả về API, không đưa vào thông báo lỗi: khóa gốc, bản mã và `BYOK_ENCRYPTION_KEY`. `SessionView` và OpenAPI không có trường nào chứa khóa.
+- Mất `BYOK_ENCRYPTION_KEY` chỉ làm hỏng các phiên đang chạy; đổi khóa (rotate) thì các phiên đang dở sẽ `failed` và người dùng tạo phiên mới.
+- Rò database `interview` không lộ khóa nếu `BYOK_ENCRYPTION_KEY` không rò cùng; vì vậy khóa này đi qua Secret Manager, không nằm trong ảnh Docker hay repo.
+
 ## 9. Scale và hiệu năng
 
 ### 9.1. Điểm nghẽn nằm ở đâu
@@ -772,7 +800,7 @@ Người dùng sửa cờ bằng `psql` với role chủ sở hữu hoặc `eval
 
 ### 10.1. Yêu cầu máy
 
-Docker (Docker Desktop trên Windows) và khoảng 8 GiB RAM trống cho Docker (`evaluator` cần từ 4 GiB vì nạp model embedding, `interviewer` khoảng 2 GiB, PostgreSQL và `frontend` vài trăm MiB). Ổ đĩa trống thêm khoảng 5 GB cho ảnh Docker và model `BAAI/bge-m3` (khoảng 2,3 GB).
+Docker (Docker Desktop trên Windows) và khoảng 4–6 GiB RAM trống cho Docker (`evaluator` cần khoảng 2–3 GiB vì nạp model `Xenova/bge-m3` INT8 ~570 MB, `interviewer` khoảng 1–2 GiB, PostgreSQL và `frontend` vài trăm MiB). Ổ đĩa trống thêm khoảng 3 GB cho ảnh Docker và model `Xenova/bge-m3` (~570 MB).
 
 ### 10.2. Dịch vụ, cổng và phụ thuộc
 
@@ -781,7 +809,7 @@ Docker (Docker Desktop trên Windows) và khoảng 8 GiB RAM trống cho Docker 
 | `frontend` | nginx phục vụ bản build React + Vite, chuyển `/api/**` sang `interviewer`, gắn header bảo mật | `127.0.0.1:8080` | `interviewer` | vài trăm MiB |
 | `interviewer` | FastAPI (`uvicorn src.api.main:app`), chạy Agent 2 và `interview_flow` | `127.0.0.1:8000` (tạm mở để gọi bằng `curl` khi chưa có frontend; nhánh web-ui sẽ đóng lại và chỉ `frontend` gọi trong mạng compose). `/docs` chỉ bật khi `APP_ENV=development` | `postgres` (chờ khỏe), `migrate` (thoát mã 0) | 2 GiB |
 | `migrate` | `python -m scripts.migrate` cho `interview` rồi `sealed` bằng role chủ sở hữu; chạy một lần rồi thoát | Không có cổng | `postgres` (chờ khỏe) | vài chục MiB |
-| `evaluator` | `python -m src.worker.main`: lấy job `plan`, `score`, `purge` và chạy vòng lặp dọn hết hạn; chạy Agent 1 | Không có cổng | `postgres` (chờ khỏe), `migrate` (thoát mã 0) | từ 4 GiB (giới hạn 6 GiB) |
+| `evaluator` | `python -m src.worker.main`: lấy job `plan`, `score`, `purge` và chạy vòng lặp dọn hết hạn; chạy Agent 1 | Không có cổng | `postgres` (chờ khỏe), `migrate` (thoát mã 0) | 2–3 GiB (giới hạn 3 GiB) |
 | `postgres` | Ảnh PostgreSQL chính thức (chốt phiên bản major khi viết compose, cùng bản với cloud) | `127.0.0.1:5432` (chỉ bind `127.0.0.1`, không bind `0.0.0.0`) | — | 512 MiB–1 GiB |
 
 Khi làm giao diện có thể thay `frontend` bằng `npm run dev` (Vite, cổng 5173, proxy `/api` sang `127.0.0.1:8000`).
@@ -798,7 +826,9 @@ Khi làm giao diện có thể thay `frontend` bằng `npm run dev` (Vite, cổn
 | `SEALED_DATABASE_URL` | **Chỉ `evaluator`** | Role `evaluator_app`, database `sealed`. `interviewer` không nhận biến này |
 | `LLM_PROVIDER`, `LLM_API_KEY`, `AGENT1_MODEL`, `AGENT2_MODEL`, `EXTRACTOR_MODEL` | `interviewer` (Agent 2, trích CV), `evaluator` (Agent 1) | Gemini; tên model do người dùng chọn |
 | `STT_PROVIDER`, `STT_API_KEY` | `interviewer` | |
-| `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_CACHE_DIR`, `VECTOR_DB_DIR` | `evaluator` | `BAAI/bge-m3` qua `fastembed`; đường dẫn trỏ vào các volume ở 10.4 |
+| `BYOK_ENABLED`, `BYOK_ENCRYPTION_KEY` | `interviewer`, `evaluator` | Chế độ khóa API của người dùng (8.5). Mặc định `false`. Bật thì bắt buộc có `BYOK_ENCRYPTION_KEY` (≥ 16 ký tự, cùng giá trị ở hai dịch vụ; tạo bằng `python -c "import secrets; print(secrets.token_hex(32))"`). Đây là bí mật: không commit, trên cloud để trong Secret Manager |
+| `INTERVIEW_TIME_LIMIT_MINUTES`, `MAX_MAIN_QUESTIONS` | `interviewer`, `evaluator` | Trần thời gian (để trống = không giới hạn, mặc định) và trần câu chính (mặc định 10) |
+| `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_CACHE_DIR`, `VECTOR_DB_DIR` | `evaluator` | `Xenova/bge-m3` (INT8) qua `fastembed`; đường dẫn trỏ vào các volume ở 10.4 |
 | `APP_ENV` | `interviewer`, `evaluator` | `development` khi chạy local |
 | `ALLOWED_ORIGINS`, `COOKIE_SECURE`, `RATE_LIMIT_IP_SALT`, `BOT_CHECK_ENABLED` | `interviewer` | Local: `http://localhost:8080`, `false`, một chuỗi ngẫu nhiên, `false` |
 | `WORKER_CONCURRENCY` | `evaluator` | Số job chạy song song, đề xuất 2 ở local |
@@ -812,7 +842,7 @@ Mọi biến trên đã có trong `src/core/config.py` và `.env.example`. Compo
 | `pgdata` (named volume) | `postgres` | Dữ liệu PostgreSQL. `docker compose down` giữ lại; `docker compose down -v` xóa sạch |
 | `./data/vector_db` (chỉ đọc) | **Chỉ `evaluator`** | Index RAG (`.npy` + JSON), chứa keys/traps nên `interviewer` không mount |
 | `./data/interview_bank/project_probing_patterns.json` (chỉ đọc) | `evaluator` | Khuôn mẫu hỏi xoáy dự án (dữ liệu tự tổng hợp); thiếu file thì worker chỉ cảnh báo |
-| `fastembed_cache` (named volume, đọc ghi) | `evaluator` | Cache model `BAAI/bge-m3` (khoảng 2,3 GB). Tải ở lần chạy đầu, giữ qua các lần chạy lại (`docker compose down -v` mới xóa) |
+| `fastembed_cache` (named volume, đọc ghi) | `evaluator` | Cache model `Xenova/bge-m3` (INT8, ~570 MB). Tải ở lần chạy đầu, giữ qua các lần chạy lại (`docker compose down -v` mới xóa) |
 | `./docker/postgres/init` (chỉ đọc) | `postgres` (`/docker-entrypoint-initdb.d`) | Script tạo role và database (10.5); schema do service `migrate` áp |
 
 `data/vector_db/` bị gitignore, nên mỗi máy tự dựng (10.6).
@@ -833,7 +863,7 @@ Schema do service `migrate` của compose áp mỗi lần `docker compose up`: n
 ```bash
 cp .env.example .env              # điền mật khẩu, khóa API (file này không commit)
 uv run python -m scripts.ingest_notes   # dựng index RAG vào data/vector_db/ (offline, lần đầu hoặc khi kho đổi)
-docker compose up --build         # lần chạy đầu: evaluator tải model bge-m3 (~2,3 GB) vào volume fastembed_cache
+docker compose up --build         # lần chạy đầu: evaluator tải model Xenova/bge-m3 (~570 MB) vào volume fastembed_cache
 docker compose logs -f evaluator  # xem log JSON của evaluator
 docker compose down               # dừng, giữ dữ liệu; thêm -v để xóa volume pgdata
 ```
@@ -859,9 +889,9 @@ Các điểm sau khác với phần mô tả ở trên (code là nguồn sự th
 - **Migration bằng file SQL** (`migrations/`, `scripts.migrate`) thay cho `02_schema_interview.sql`/`03_schema_sealed.sql` (10.5).
 - **Cổng `SealedStore`** nằm trong `src/adapters/sealed_store.py` (cùng `PostgresSealedStore` và bản giả), không ở `src/ports/`, vì cổng dùng kiểu `SealedRubric` mà `src/ports/` không được import. Model response công khai của `interviewer` nằm ở `src/api/schemas.py`, không ở `schemas/public.py`.
 - **`interviewer` mở `127.0.0.1:8000`** tới khi có frontend (10.2); nhánh web-ui đóng lại.
-- **Hạn của rubric**: lúc lập kế hoạch rubric hết hạn sau `session_ttl + interview_time_limit + 1 giờ`, chấm xong thì đặt lại `session_ttl`. Vòng dọn mỗi giờ còn quét rubric mồ côi (không còn phiên ở `interview`). Phiên `ready` để quá khoảng 23 giờ rồi mới bắt đầu có thể không chấm được (`failed/rubric_missing`); chấp nhận ca hiếm này để giữ lời hứa xóa sau 24 giờ.
+- **Hạn của rubric**: lúc lập kế hoạch rubric hết hạn sau `session_ttl + interview_time_limit + 1 giờ` (`interview_time_limit` tính là 0 khi không đặt trần), chấm xong thì đặt lại `session_ttl`. Vòng dọn mỗi giờ còn quét rubric mồ côi (không còn phiên ở `interview`). Phiên `ready` để quá khoảng 23 giờ rồi mới bắt đầu có thể không chấm được (`failed/rubric_missing`); chấp nhận ca hiếm này để giữ lời hứa xóa sau 24 giờ.
 - **Tắt access log của uvicorn** (`--no-access-log`, vì nó ghi IP); middleware tự ghi một dòng JSON mỗi request với `request_id`, route (mẫu, không phải path thô), `status`, `latency_ms`.
-- **Healthcheck của `evaluator`** dựa trên file: `WORKER_LIVENESS_FILE` (compose đặt `/tmp/worker_alive`) được một tác vụ nền chạm mỗi 10 giây; healthcheck kiểm file mới hơn 60 giây (vòng sự kiện kẹt thì file cũ đi). `start_period` 600 giây vì lần đầu worker tải model embedding. Worker có `mem_limit: 6g`.
+- **Healthcheck của `evaluator`** dựa trên file: `WORKER_LIVENESS_FILE` (compose đặt `/tmp/worker_alive`) được một tác vụ nền chạm mỗi 10 giây; healthcheck kiểm file mới hơn 60 giây (vòng sự kiện kẹt thì file cũ đi). `start_period` 600 giây vì lần đầu worker tải model embedding. Worker có `mem_limit: 3g` (đã hạ từ `6g` sau khi chuyển sang `Xenova/bge-m3` INT8 ~570 MB).
 - **Container `read_only: true`** với `tmpfs /tmp`, chạy bằng user uid 10001, image không chứa `.env`, `data/`, `tests/`. Cache model embedding của `evaluator` nằm ở named volume `fastembed_cache` (ghi được, quyền uid 10001 lấy từ image) nên không còn phụ thuộc quyền thư mục trên máy.
 - **`TRUSTED_PROXY_HOPS` mặc định 0** (config, compose và `.env.example`): `interviewer` đang mở thẳng ra `127.0.0.1` nên header `X-Forwarded-For` do client tự điền, không được tin khi giới hạn tần suất theo IP. Đặt 1 khi có reverse proxy phía trước (nhánh web-ui, nginx). uvicorn chạy với `--no-proxy-headers` để chính uvicorn cũng không thay IP kết nối bằng `X-Forwarded-For` (mặc định uvicorn tin header này khi kết nối đến từ 127.0.0.1, nên chạy `uv run uvicorn` trực tiếp trên máy sẽ lách được giới hạn).
 - **Log của uvicorn đi qua handler JSON**: `configure_logging` gỡ handler riêng của `uvicorn`, `uvicorn.error` để chúng dùng handler JSON của root (traceback bị lọc bỏ), và tắt hẳn `uvicorn.access` (access log ghi path kèm query). JSON lồng quá sâu gửi vào `/answers` trả 422 `json_invalid` như body JSON sai.
@@ -1011,7 +1041,7 @@ Mục này gom mọi thứ phụ thuộc cloud. Chưa chốt AWS hay GCP, nên �
 
 | | `interviewer` | `evaluator` |
 | --- | --- | --- |
-| CPU / RAM | 1 vCPU / 2 GiB (Presidio + spaCy + `underthesea`) | từ 4 GiB RAM (nạp `bge-m3`), 2 vCPU đề xuất |
+| CPU / RAM | 1 vCPU / 1–2 GiB | 2–3 GiB RAM (nạp `Xenova/bge-m3` INT8 ~570 MB), 2 vCPU đề xuất |
 | Concurrency | 20 | 10 |
 | Số bản sao tối thiểu | 0 ở staging; chuyển 1 khi có người dùng thật | 1 (nếu giữ hàng đợi PostgreSQL, cần CPU luôn cấp phát) |
 | Số bản sao tối đa | 3 (trần chi phí, chỉnh theo ngân sách) | 2 |
@@ -1093,8 +1123,8 @@ Giữ nguyên kiến trúc ở mục 3 và nguyên tắc ở 13.1. Thành phần
 | **Chọn cloud: AWS hay GCP** | Toàn bộ mục 13, adapter, Terraform, chi phí |
 | **Chọn hàng đợi trên cloud:** giữ bảng PostgreSQL hay Cloud Tasks / SQS | 13.3; `evaluator` chạy liên tục hay scale về 0, chi phí cố định |
 | **Terraform cho cloud được chọn** (chưa có thư mục `infra/`) | 13.4 hoặc 13.8, CI job `infra` |
-| Kiểm lại lựa chọn LLM (Gemini) và STT (Groq Whisper) bằng mini-eval và STT benchmark (embedding đã chốt: `BAAI/bge-m3` qua `fastembed` local) | Adapter trong `adapters/`, chi phí, hạn mức (9.2), điều khoản dữ liệu (8.4) |
-| Kích thước ảnh `evaluator` và nơi lưu index, model cho CI và cloud (model embedding `BAAI/bge-m3` ~2,3 GB, `evaluator` cần ≥ 4 GiB RAM, nạp model mất khoảng 25 giây trên CPU; `data/vector_db/` và `ocr_markdown/` bị gitignore nên CI không dựng được index, local dùng volume, cloud cần bucket private hoặc cách khác); tách nhóm dependency theo dịch vụ để ảnh `interviewer` không kéo `fastembed` | Giai đoạn 4, mục 10.4 và 11.2 |
+| Kiểm lại lựa chọn LLM (Gemini) và STT (Groq Whisper) bằng mini-eval và STT benchmark (embedding đã chốt: `Xenova/bge-m3` INT8 qua `fastembed` local) | Adapter trong `adapters/`, chi phí, hạn mức (9.2), điều khoản dữ liệu (8.4) |
+| Kích thước ảnh `evaluator` và nơi lưu index, model cho CI và cloud (model embedding `Xenova/bge-m3` INT8 ~570 MB, `evaluator` cần ~2–3 GiB RAM, nạp model mất ~5–6 giây trên CPU; `data/vector_db/` và `ocr_markdown/` bị gitignore nên CI không dựng được index, local dùng volume, cloud đóng gói vào image private hoặc bucket private); tách nhóm dependency theo dịch vụ để ảnh `interviewer` không kéo `fastembed` | Giai đoạn 4, mục 10.4 và 11.2 |
 | Công cụ migration schema PostgreSQL (ví dụ Alembic hay file SQL đánh số) và ai chạy migration trên cloud (role chủ sở hữu, không phải `interviewer_app` hay `evaluator_app`) | 10.5, 11.3 |
 | Dịch vụ chống bot khi tạo phiên (reCAPTCHA, App Check, WAF CAPTCHA…); local tắt | 7.4, 13.2 |
 | Sao lưu của PostgreSQL managed: tắt được hay phải giữ ngắn hơn 24 giờ, và cách ghi vào chính sách quyền riêng tư | 5.2, 13.1 |
