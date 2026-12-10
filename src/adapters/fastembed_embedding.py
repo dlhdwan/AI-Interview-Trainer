@@ -16,9 +16,20 @@ logger = logging.getLogger(__name__)
 
 _E5_PREFIX = "intfloat/multilingual-e5"
 
-# Model không có sẵn trong fastembed, đăng ký thêm từ bản ONNX chính thức trên HuggingFace.
-# BGE-M3 (dense): vector của token CLS từ đầu ra `token_embeddings`, chuẩn hóa L2, 1024 chiều.
+# Model không có sẵn trong fastembed, đăng ký thêm từ bản ONNX trên HuggingFace.
+# - `Xenova/bge-m3`: bản INT8 (~570 MB, CLS từ `last_hidden_state`, 1024 chiều), mặc định.
+# - `BAAI/bge-m3`: bản FP32 gốc (~2,27 GB, CLS từ `token_embeddings`, 1024 chiều), để tương thích.
 _CUSTOM_MODELS: dict[str, dict[str, Any]] = {
+    "Xenova/bge-m3": {
+        "pooling": "CLS",
+        "normalization": True,
+        "dim": 1024,
+        "model_file": "onnx/model_quantized.onnx",
+        "additional_files": [],
+        "output_name": "last_hidden_state",
+        "license": "mit",
+        "size_in_gb": 0.57,
+    },
     "BAAI/bge-m3": {
         "pooling": "CLS",
         "normalization": True,
