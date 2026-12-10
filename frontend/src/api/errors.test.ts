@@ -53,6 +53,58 @@ describe("errorMessageVi", () => {
     expect(msg).not.toContain("string_too_short");
   });
 
+  it("đổi các mã lỗi CV (422) sang thông báo tiếng Việt cụ thể", () => {
+    const cvCases: Array<[string, string]> = [
+      ["cv_required", "tải lên CV"],
+      ["cv_unsupported_format", "Định dạng CV không được hỗ trợ"],
+      ["cv_legacy_doc", ".doc đời cũ"],
+      ["cv_too_large", "5 MB"],
+      ["cv_too_many_pages", "10 trang"],
+      ["cv_unreadable", "Không đọc được tệp CV"],
+      ["cv_encrypted", "mật khẩu"],
+      ["cv_no_text_layer", "không có lớp chữ"],
+      ["cv_empty", "không có nội dung chữ"],
+      ["cv_no_projects", "Không tìm thấy dự án"],
+    ];
+
+    for (const [code, expectedSnippet] of cvCases) {
+      const err = new ApiError({ status: 422, code, message: "RAW_BACKEND_MSG" });
+      const msg = errorMessageVi(err);
+      expect(msg).toContain(expectedSnippet);
+      expect(msg).not.toContain("RAW_BACKEND_MSG");
+    }
+  });
+
+  it("đổi mã lỗi hr_language_invalid và technical_language_invalid (422) sang thông báo tiếng Việt", () => {
+    const hrErr = new ApiError({
+      status: 422,
+      code: "hr_language_invalid",
+      message: "RAW_BACKEND_MSG",
+    });
+    const hrMsg = errorMessageVi(hrErr);
+    expect(hrMsg).toContain("Ngôn ngữ phần HR");
+    expect(hrMsg).toContain("Tiếng Việt hoặc Tiếng Anh");
+    expect(hrMsg).not.toContain("RAW_BACKEND_MSG");
+
+    const techErr = new ApiError({
+      status: 422,
+      code: "technical_language_invalid",
+      message: "RAW_BACKEND_MSG",
+    });
+    const techMsg = errorMessageVi(techErr);
+    expect(techMsg).toContain("Ngôn ngữ kỹ thuật");
+    expect(techMsg).toContain("Tiếng Việt hoặc Tiếng Anh");
+    expect(techMsg).not.toContain("RAW_BACKEND_MSG");
+
+    const detailErr = new ApiError({
+      status: 422,
+      code: "validation_error",
+      message: "",
+      details: [{ loc: ["body", "hr_language"], type: "literal_error" }],
+    });
+    expect(errorMessageVi(detailErr)).toContain("Ngôn ngữ phần HR");
+  });
+
   it("trả thông báo lỗi mạng khi nhận giá trị không phải ApiError", () => {
     expect(errorMessageVi(new TypeError("Failed to fetch"))).toContain("Không thể kết nối");
   });

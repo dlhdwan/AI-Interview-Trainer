@@ -1,7 +1,7 @@
 import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { getReport, getSession } from "../api/client";
+import { getPublicConfig, getReport, getSession } from "../api/client";
 import { ApiError, errorMessageVi } from "../api/errors";
 import { FailedView } from "../components/session/FailedView";
 import { InterviewView } from "../components/session/InterviewView";
@@ -10,6 +10,7 @@ import { ReadyView } from "../components/session/ReadyView";
 import { ReportView } from "../components/session/ReportView";
 import { ScoringView } from "../components/session/ScoringView";
 import { POLL_INTERVAL_MS } from "../config/limits";
+import { useByokStore } from "../store/byokStore";
 import { useSessionStore } from "../store/sessionStore";
 
 export function SessionPage() {
@@ -19,6 +20,8 @@ export function SessionPage() {
   const report = useSessionStore((state) => state.report);
   const setSession = useSessionStore((state) => state.setSession);
   const setReport = useSessionStore((state) => state.setReport);
+  const appConfig = useByokStore((state) => state.appConfig);
+  const setAppConfig = useByokStore((state) => state.setAppConfig);
 
   const [loading, setLoading] = useState(true);
   const [fatalError, setFatalError] = useState<string | null>(null);
@@ -31,10 +34,21 @@ export function SessionPage() {
 
   useEffect(() => {
     mountedRef.current = true;
+    if (appConfig === null) {
+      void getPublicConfig()
+        .then((cfg) => {
+          if (mountedRef.current) {
+            setAppConfig(cfg);
+          }
+        })
+        .catch(() => {
+          // Không chặn hiển thị phiên nếu `/config` chưa phản hồi.
+        });
+    }
     return () => {
       mountedRef.current = false;
     };
-  }, []);
+  }, [appConfig, setAppConfig]);
 
   const fetchInitialSession = useCallback(
     async (isCancelled?: () => boolean) => {

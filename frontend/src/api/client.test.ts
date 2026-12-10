@@ -35,10 +35,9 @@ describe("API client", () => {
     const pdfFile = new File(["%PDF-1.4 sample"], "cv.pdf", { type: "application/pdf" });
     const result = await createSession({
       jd: "A".repeat(60),
-      projectPitch: "B".repeat(60),
-      skills: "Python, PyTorch",
       cv: pdfFile,
       technicalLanguage: "vi",
+      hrLanguage: "en",
       consent: true,
     });
 
@@ -53,11 +52,39 @@ describe("API client", () => {
 
     const form = init?.body as FormData;
     expect(form.get("jd")).toBe("A".repeat(60));
-    expect(form.get("project_pitch")).toBe("B".repeat(60));
-    expect(form.get("skills")).toBe("Python, PyTorch");
     expect(form.get("technical_language")).toBe("vi");
+    expect(form.get("hr_language")).toBe("en");
     expect(form.get("consent")).toBe("true");
     expect(form.get("cv")).toBeInstanceOf(File);
+    expect(form.has("project_pitch")).toBe(false);
+    expect(form.has("skills")).toBe(false);
+    expect(Array.from(form.keys()).sort()).toEqual([
+      "consent",
+      "cv",
+      "hr_language",
+      "jd",
+      "technical_language",
+    ]);
+  });
+
+  it("createSession gửi đúng hr_language và technical_language khi chọn ngôn ngữ khác mặc định", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(mockJsonResponse({ session_id: "abc456", status: "planning" }, 202));
+
+    const pdfFile = new File(["%PDF-1.4 sample"], "cv.pdf", { type: "application/pdf" });
+    await createSession({
+      jd: "A".repeat(60),
+      cv: pdfFile,
+      technicalLanguage: "en",
+      hrLanguage: "vi",
+      consent: true,
+    });
+
+    const [, init] = fetchSpy.mock.calls[0];
+    const form = init?.body as FormData;
+    expect(form.get("hr_language")).toBe("vi");
+    expect(form.get("technical_language")).toBe("en");
   });
 
   it("answerText gửi JSON với turn_id và text", async () => {

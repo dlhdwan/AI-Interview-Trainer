@@ -18,14 +18,15 @@ from numpy.typing import NDArray
 from pydantic import BaseModel, ConfigDict, Field
 from rank_bm25 import BM25Okapi
 
-from src.agent1_evaluator.bank_index import MANIFEST_FILE as _MANIFEST_FILE
 from src.agent1_evaluator.bank_index import (
+    INDEX_SCHEMA_VERSION,
     BankChunk,
     LoadedIndex,
     ensure_compatible,
     is_index_stale,
     load_index,
 )
+from src.agent1_evaluator.bank_index import MANIFEST_FILE as _MANIFEST_FILE
 from src.core.config import Settings
 from src.core.errors import ExternalProviderError, IndexIntegrityError, IndexMismatchError
 from src.knowledge.tokenizer import TOKENIZER_ID, tokenize
@@ -382,6 +383,15 @@ def _has_index(settings: Settings) -> bool:
 
 def _warn_if_stale(index: LoadedIndex, settings: Settings) -> None:
     """Chỉ cảnh báo khi index cũ; lỗi đọc nguồn thì bỏ qua."""
+    manifest = index.manifest
+    if not settings.concept_questions_path.is_file():
+        # Container chỉ mount index, không có file nguồn: không so được nội dung, chỉ so phiên
+        # bản schema/tokenizer. Trước đây nhánh này luôn báo "cũ" nhầm vì hash nguồn rỗng.
+        if manifest.schema_version != INDEX_SCHEMA_VERSION or manifest.tokenizer_id != TOKENIZER_ID:
+            logger.warning("Index RAG khác phiên bản schema/tokenizer, nên dựng lại.")
+        else:
+            logger.info("Không có file nguồn kho câu hỏi, bỏ qua so nội dung index RAG.")
+        return
     include_notes = any(key.startswith(_OCR_HASH_PREFIX) for key in index.manifest.source_hashes)
     try:
         stale = is_index_stale(index.manifest, settings, include_notes=include_notes)

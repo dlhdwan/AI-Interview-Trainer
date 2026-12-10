@@ -28,6 +28,7 @@ from src.schemas.public import (
     IsolatedInterviewSessionState,
     JdCoverageEntry,
     JdRequirement,
+    Language,
     PublicInterviewPlan,
     StageGoal,
     StagePlan,
@@ -56,27 +57,36 @@ def make_session_id(prefix: str = "sess") -> str:
     return f"{prefix}_{uuid4().hex[:12]}"
 
 
-def make_candidate_input() -> CandidateInput:
+def make_candidate_input(
+    *,
+    technical_language: Language = "vi",
+    hr_language: Language = "en",
+) -> CandidateInput:
     """Tạo CandidateInput giả đã ẩn PII, đủ độ dài tối thiểu theo schema."""
     return CandidateInput(
         jd_text=(
             "Tuyển dụng AI Engineer Intern có kiến thức về PyTorch, RAG, "
             "đánh giá mô hình và phòng tránh rò rỉ dữ liệu trong pipeline."
         ),
-        project_pitch=(
+        skills=["PyTorch", "RAG"],
+        cv_projects=[
             "Em xây dựng hệ thống phân loại văn bản và hỏi đáp tài liệu bằng "
             "PyTorch kết hợp truy xuất vector và BM25 để phục vụ tra cứu nội bộ."
-        ),
-        skills=["PyTorch", "RAG"],
-        cv_projects=["Phân loại văn bản bằng PyTorch"],
-        technical_language="vi",
+        ],
+        technical_language=technical_language,
+        hr_language=hr_language,
     )
 
 
-def make_public_plan() -> PublicInterviewPlan:
+def make_public_plan(
+    *,
+    technical_language: Language = "vi",
+    hr_language: Language = "en",
+) -> PublicInterviewPlan:
     """Tạo PublicInterviewPlan giả đầy đủ 6 giai đoạn và 1 chủ đề kỹ thuật."""
     return PublicInterviewPlan(
-        technical_language="vi",
+        technical_language=technical_language,
+        hr_language=hr_language,
         jd_requirements=[
             JdRequirement(
                 id="R1",
@@ -140,6 +150,8 @@ def make_session_record(
     session_id: str,
     *,
     status: SessionStatus = "planning",
+    technical_language: Language = "vi",
+    hr_language: Language = "en",
     now: datetime = BASE_NOW,
     ttl: timedelta = DEFAULT_TTL,
     plan: PublicInterviewPlan | None = None,
@@ -153,9 +165,12 @@ def make_session_record(
         session_id=session_id,
         status=status,
         token_hash=DUMMY_TOKEN_HASH,
-        technical_language="vi",
+        technical_language=technical_language,
+        hr_language=hr_language,
         consent_at=now,
-        candidate=make_candidate_input(),
+        candidate=make_candidate_input(
+            technical_language=technical_language, hr_language=hr_language
+        ),
         plan=plan,
         state=state,
         failure_code=failure_code,
@@ -224,6 +239,7 @@ def make_state_with_three_turns(
     return IsolatedInterviewSessionState(
         session_id=session_id,
         technical_language=plan.technical_language,
+        hr_language=plan.hr_language,
         current_stage="scenario",
         started_at=now,
         turns=turns,
@@ -532,12 +548,18 @@ async def check_get_and_get_report_return_none_when_expired(
     assert await store.get_report(unknown, now=BASE_NOW) is None
 
 
+# Bản mã giả (store không giải mã): kiểm cột `llm_api_key_enc` bị xóa khi phiên done/failed.
+_FAKE_KEY_ENC = "v1:contract-test-ciphertext"
+
+
 async def check_mark_failed(store: SessionStore, queue: TaskQueue) -> None:
     """mark_failed chỉ đổi trạng thái khi from_status khớp và trả bool tương ứng."""
     _ = queue
     sid = make_session_id("fail")
     await store.create(
-        make_session_record(sid, status="planning", now=BASE_NOW),
+        make_session_record(sid, status="planning", now=BASE_NOW).model_copy(
+            update={"llm_api_key_enc": _FAKE_KEY_ENC}
+        ),
         job=JobRequest(kind="plan", session_id=sid),
     )
 
@@ -549,6 +571,8 @@ async def check_mark_failed(store: SessionStore, queue: TaskQueue) -> None:
     assert unchanged is not None
     assert unchanged.status == "planning"
     assert unchanged.failure_code is None
+    # Bản mã khóa BYOK đi qua create/get nguyên vẹn (cột của migration 004).
+    assert unchanged.llm_api_key_enc == _FAKE_KEY_ENC
 
     matched = await store.mark_failed(
         sid, from_status="planning", failure_code="provider_failed", now=BASE_NOW
@@ -558,6 +582,7 @@ async def check_mark_failed(store: SessionStore, queue: TaskQueue) -> None:
     assert failed_record is not None
     assert failed_record.status == "failed"
     assert failed_record.failure_code == "provider_failed"
+    assert failed_record.llm_api_key_enc is None
 
     second_call = await store.mark_failed(
         sid, from_status="planning", failure_code="other_code", now=BASE_NOW
@@ -580,7 +605,9 @@ async def check_complete_with_report(store: SessionStore, queue: TaskQueue) -> N
     plan = make_public_plan()
     state = make_state_with_three_turns(sid, plan, now=BASE_NOW)
     await store.create(
-        make_session_record(sid, status="scoring", plan=plan, state=state, now=BASE_NOW),
+        make_session_record(sid, status="scoring", plan=plan, state=state, now=BASE_NOW).model_copy(
+            update={"llm_api_key_enc": _FAKE_KEY_ENC}
+        ),
         job=JobRequest(kind="score", session_id=sid),
     )
     assert await store.get_report(sid, now=BASE_NOW) is None
@@ -614,6 +641,7 @@ async def check_complete_with_report(store: SessionStore, queue: TaskQueue) -> N
     assert loaded.version == 1
     assert loaded.last_activity_at == t_done
     assert loaded.expires_at == new_exp
+    assert loaded.llm_api_key_enc is None
     assert await store.get_report(sid, now=t_done) == report
 
 
@@ -711,6 +739,32 @@ async def check_increment_rate_limit(store: SessionStore, queue: TaskQueue) -> N
     assert await store.increment_rate_limit(bucket_b, expires_at=exp) == 1
 
 
+async def check_release_rate_limit(store: SessionStore, queue: TaskQueue) -> None:
+    """release_rate_limit giảm bộ đếm đi 1, không xuống dưới 0 và bỏ qua bucket chưa có."""
+    _ = queue
+    bucket_a = f"bucket_{uuid4().hex[:8]}_2026120210"
+    bucket_b = f"bucket_{uuid4().hex[:8]}_2026120210"
+    missing_bucket = f"missing_{uuid4().hex[:8]}_2026120210"
+    exp = BASE_NOW + timedelta(hours=2)
+
+    # Bucket chưa tồn tại: release không lỗi và lần tăng kế tiếp vẫn trả 1.
+    await store.release_rate_limit(missing_bucket)
+    assert await store.increment_rate_limit(missing_bucket, expires_at=exp) == 1
+
+    # Tăng 2 lần rồi release 1 lần -> lần tăng kế tiếp trả 2; bucket khác không bị ảnh hưởng.
+    assert await store.increment_rate_limit(bucket_a, expires_at=exp) == 1
+    assert await store.increment_rate_limit(bucket_a, expires_at=exp) == 2
+    assert await store.increment_rate_limit(bucket_b, expires_at=exp) == 1
+    await store.release_rate_limit(bucket_a)
+    assert await store.increment_rate_limit(bucket_a, expires_at=exp) == 2
+    assert await store.increment_rate_limit(bucket_b, expires_at=exp) == 2
+
+    # Release nhiều lần hơn số đếm hiện tại không xuống dưới 0 -> lần tăng kế tiếp trả 1.
+    for _ in range(5):
+        await store.release_rate_limit(bucket_a)
+    assert await store.increment_rate_limit(bucket_a, expires_at=exp) == 1
+
+
 async def check_add_feedback(store: SessionStore, queue: TaskQueue) -> None:
     """add_feedback chỉ cho phép gửi một lần mỗi phiên và kiểm tra khóa lạc quan."""
     _ = queue
@@ -784,6 +838,42 @@ async def check_existing_session_ids(store: SessionStore, queue: TaskQueue) -> N
 
     assert await store.existing_session_ids([sid_a, sid_b]) == {sid_a}
     assert await store.existing_session_ids([]) == set()
+
+
+async def check_hr_language_round_trip(store: SessionStore, queue: TaskQueue) -> None:
+    """create/update/get bảo toàn hr_language ('vi' và mặc định 'en') ở SessionRecord."""
+    _ = queue
+    sid_vi = make_session_id("hr_vi")
+    rec_vi = make_session_record(sid_vi, hr_language="vi", now=BASE_NOW)
+    await store.create(rec_vi, job=JobRequest(kind="plan", session_id=sid_vi))
+
+    loaded_vi = await store.get(sid_vi, now=BASE_NOW + timedelta(seconds=1))
+    assert loaded_vi is not None
+    assert loaded_vi.hr_language == "vi"
+    assert loaded_vi.candidate.hr_language == "vi"
+
+    plan_vi = make_public_plan(hr_language="vi")
+    state_vi = IsolatedInterviewSessionState.from_plan(sid_vi, plan_vi)
+    await store.update(
+        sid_vi,
+        expected_version=loaded_vi.version,
+        now=BASE_NOW + timedelta(minutes=1),
+        expires_at=BASE_NOW + DEFAULT_TTL,
+        status="ready",
+        plan=plan_vi,
+        state=state_vi,
+    )
+    reloaded_vi = await store.get(sid_vi, now=BASE_NOW + timedelta(minutes=2))
+    assert reloaded_vi is not None
+    assert reloaded_vi.hr_language == "vi"
+    assert reloaded_vi.plan is not None and reloaded_vi.plan.hr_language == "vi"
+    assert reloaded_vi.state is not None and reloaded_vi.state.hr_language == "vi"
+
+    sid_en = make_session_id("hr_en")
+    await store.create(make_session_record(sid_en, now=BASE_NOW), job=JobRequest("plan", sid_en))
+    loaded_en = await store.get(sid_en, now=BASE_NOW + timedelta(seconds=1))
+    assert loaded_en is not None
+    assert loaded_en.hr_language == "en"
 
 
 async def check_task_queue_lifecycle(store: SessionStore, queue: TaskQueue) -> None:
@@ -865,9 +955,11 @@ async def check_task_queue_lifecycle(store: SessionStore, queue: TaskQueue) -> N
         check_delete_with_purge_job,
         check_count_active,
         check_increment_rate_limit,
+        check_release_rate_limit,
         check_add_feedback,
         check_purge_expired,
         check_existing_session_ids,
+        check_hr_language_round_trip,
         check_task_queue_lifecycle,
     ],
 )
@@ -955,6 +1047,18 @@ def test_session_and_feedback_models_validation_and_rubric_isolation() -> None:
                 "token_hash": "not-hex",
             }
         )
+
+    with pytest.raises(ValidationError):
+        SessionRecord.model_validate(
+            {
+                **make_session_record(make_session_id()).model_dump(),
+                "hr_language": "fr",
+            }
+        )
+
+    legacy_dump = make_session_record(make_session_id()).model_dump()
+    legacy_dump.pop("hr_language")
+    assert SessionRecord.model_validate(legacy_dump).hr_language == "en"
 
     with pytest.raises(ValidationError):
         FeedbackRecord.model_validate(

@@ -1,4 +1,4 @@
-"""Vòng chạy của dịch vụ `worker`: lấy job, chạy song song, dọn dẹp định kỳ. Không mở cổng HTTP."""
+"""Vòng chạy của dịch vụ `evaluator`: lấy job, chạy song song, dọn định kỳ. Không mở cổng HTTP."""
 
 import asyncio
 import logging
@@ -248,7 +248,10 @@ async def build_worker_deps(settings: Settings) -> WorkerDeps:
     queue = PostgresTaskQueue(session_pool, max_attempts=settings.worker_max_attempts)
     sealed = PostgresSealedStore(sealed_pool)
     try:
-        llm = build_llm_client(settings)
+        has_server_llm = settings.llm_api_key is not None and bool(
+            settings.llm_api_key.get_secret_value()
+        )
+        llm = None if settings.byok_enabled and not has_server_llm else build_llm_client(settings)
         embedder = build_embedding_client(settings)
         retriever = load_retriever(settings, embedder, check_stale=True)
         probing_patterns = load_probing_patterns(settings)

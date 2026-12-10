@@ -4,7 +4,7 @@ import unicodedata
 
 import pytest
 
-from src.core.errors import InputValidationError
+from src.core.errors import CvInputError, InputValidationError
 from src.intake.validators import (
     check_answer,
     check_cv_upload,
@@ -39,8 +39,8 @@ def test_check_text_field_enforces_min_max_and_optional() -> None:
     with pytest.raises(InputValidationError):
         check_text_field("jd", "c" * 10_001, min_chars=50, max_chars=10_000)
 
-    assert check_text_field("skills", None, min_chars=0, max_chars=1_000) == ""
-    assert check_text_field("skills", "  ", min_chars=0, max_chars=1_000) == ""
+    assert check_text_field("jd", None, min_chars=0, max_chars=1_000) == ""
+    assert check_text_field("jd", "  ", min_chars=0, max_chars=1_000) == ""
 
 
 def test_check_text_field_error_hides_input_content() -> None:
@@ -94,12 +94,17 @@ def test_parse_skills_rejects_too_many_long_item_and_total_overflow() -> None:
     assert "TechStackName00" not in str(total_exc.value)
 
 
-def test_check_cv_upload_validates_empty_size_and_magic_header() -> None:
-    """Kiểm tra bytes CV rỗng, vượt giới hạn dung lượng và header %PDF-."""
-    for bad_data in (b"", b"%PDF-1.7\n" + b"x" * 200, b"GIF89a..."):
-        with pytest.raises(InputValidationError) as exc_info:
-            check_cv_upload(bad_data, max_bytes=128)
-        assert exc_info.value.code == "cv_invalid"
+def test_check_cv_upload_validates_empty_and_max_bytes() -> None:
+    """Kiểm tra bytes CV rỗng (cv_empty) và vượt giới hạn dung lượng (cv_too_large)."""
+    with pytest.raises(CvInputError) as empty_exc:
+        check_cv_upload(b"", max_bytes=128)
+    assert empty_exc.value.code == "cv_empty"
+    assert empty_exc.value.http_status == 422
+
+    with pytest.raises(CvInputError) as large_exc:
+        check_cv_upload(b"%PDF-1.7\n" + b"x" * 200, max_bytes=128)
+    assert large_exc.value.code == "cv_too_large"
+    assert large_exc.value.http_status == 422
 
     check_cv_upload(b"%PDF-1.7\n%valid-stub", max_bytes=128)
 

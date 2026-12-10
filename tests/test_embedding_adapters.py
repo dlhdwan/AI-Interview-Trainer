@@ -194,35 +194,38 @@ def _fail_if_loaded(**_kwargs: Any) -> Any:
     pytest.fail("Không được phép nạp model trong bước chỉ kiểm tra metadata.")
 
 
-def test_fastembed_bge_m3_metadata_and_lazy_load() -> None:
-    """Client BAAI/bge-m3 trả đúng metadata 1024 chiều mà chưa gọi model_factory."""
-    client = FastEmbedEmbeddingClient("BAAI/bge-m3", model_factory=_fail_if_loaded)
+@pytest.mark.parametrize("model_name", ["Xenova/bge-m3", "BAAI/bge-m3"])
+def test_fastembed_bge_m3_metadata_and_lazy_load(model_name: str) -> None:
+    """Client BGE-M3 (INT8 và FP32) trả đúng metadata 1024 chiều mà chưa gọi model_factory."""
+    client = FastEmbedEmbeddingClient(model_name, model_factory=_fail_if_loaded)
 
     assert client.dimension == 1024
-    assert client.model_id == "BAAI/bge-m3"
+    assert client.model_id == model_name
     assert client.provider == "fastembed"
 
 
-def test_fastembed_bge_m3_registers_single_supported_model_entry() -> None:
-    """Sau khi tạo client, fastembed liệt kê đúng một mục BAAI/bge-m3 với dim 1024."""
-    FastEmbedEmbeddingClient("BAAI/bge-m3", model_factory=_fail_if_loaded)
+@pytest.mark.parametrize("model_name", ["Xenova/bge-m3", "BAAI/bge-m3"])
+def test_fastembed_bge_m3_registers_single_supported_model_entry(model_name: str) -> None:
+    """Sau khi tạo client, fastembed liệt kê đúng một mục BGE-M3 với dim 1024."""
+    FastEmbedEmbeddingClient(model_name, model_factory=_fail_if_loaded)
 
     matches = [
-        entry for entry in TextEmbedding.list_supported_models() if entry["model"] == "BAAI/bge-m3"
+        entry for entry in TextEmbedding.list_supported_models() if entry["model"] == model_name
     ]
     assert len(matches) == 1
     assert int(matches[0]["dim"]) == 1024
 
 
-def test_fastembed_bge_m3_repeated_registration_is_idempotent() -> None:
-    """Đăng ký lặp lại BAAI/bge-m3 nhiều lần không raise và không tạo mục trùng."""
-    FastEmbedEmbeddingClient("BAAI/bge-m3", model_factory=_fail_if_loaded)
-    FastEmbedEmbeddingClient("BAAI/bge-m3", model_factory=_fail_if_loaded)
-    _ensure_custom_model_registered("BAAI/bge-m3")
-    _ensure_custom_model_registered("BAAI/bge-m3")
+@pytest.mark.parametrize("model_name", ["Xenova/bge-m3", "BAAI/bge-m3"])
+def test_fastembed_bge_m3_repeated_registration_is_idempotent(model_name: str) -> None:
+    """Đăng ký lặp lại BGE-M3 nhiều lần không raise và không tạo mục trùng."""
+    FastEmbedEmbeddingClient(model_name, model_factory=_fail_if_loaded)
+    FastEmbedEmbeddingClient(model_name, model_factory=_fail_if_loaded)
+    _ensure_custom_model_registered(model_name)
+    _ensure_custom_model_registered(model_name)
 
     matches = [
-        entry for entry in TextEmbedding.list_supported_models() if entry["model"] == "BAAI/bge-m3"
+        entry for entry in TextEmbedding.list_supported_models() if entry["model"] == model_name
     ]
     assert len(matches) == 1
     assert int(matches[0]["dim"]) == 1024
@@ -240,14 +243,15 @@ def test_fastembed_ensure_custom_model_registered_ignores_non_custom_model() -> 
     assert after == before
 
 
-def test_fastembed_bge_m3_embeds_without_e5_prefix_and_l2_normalizes() -> None:
-    """BAAI/bge-m3 không thêm tiền tố e5 và chuẩn hóa L2 đầu ra với shape (n, 1024)."""
+@pytest.mark.parametrize("model_name", ["Xenova/bge-m3", "BAAI/bge-m3"])
+def test_fastembed_bge_m3_embeds_without_e5_prefix_and_l2_normalizes(model_name: str) -> None:
+    """BGE-M3 không thêm tiền tố e5 và chuẩn hóa L2 đầu ra với shape (n, 1024)."""
     recorded: list[list[str]] = []
 
     def stub_factory(**_kwargs: Any) -> _RecordingEmbedModelStub:
         return _RecordingEmbedModelStub(dim=1024, recorded=recorded)
 
-    client = FastEmbedEmbeddingClient("BAAI/bge-m3", model_factory=stub_factory)
+    client = FastEmbedEmbeddingClient(model_name, model_factory=stub_factory)
     docs = client.embed_documents(["rò rỉ dữ liệu", "overfitting"])
     queries = client.embed_queries(["data leakage", "bias variance"])
 

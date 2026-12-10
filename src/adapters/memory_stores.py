@@ -300,6 +300,7 @@ class InMemorySessionStore(SessionStore):
                     update={
                         "status": "failed",
                         "failure_code": failure_code,
+                        "llm_api_key_enc": None,
                         "version": current.version + 1,
                         "last_activity_at": now,
                     }
@@ -322,6 +323,7 @@ class InMemorySessionStore(SessionStore):
                 current.model_copy(
                     update={
                         "status": "done",
+                        "llm_api_key_enc": None,
                         "version": current.version + 1,
                         "last_activity_at": now,
                         "expires_at": expires_at,
@@ -380,6 +382,12 @@ class InMemorySessionStore(SessionStore):
             count = self._rate_limits.get(bucket, (0, expires_at))[0] + 1
             self._rate_limits[bucket] = (count, expires_at)
             return count
+
+    async def release_rate_limit(self, bucket: str) -> None:
+        with self._lock:
+            current = self._rate_limits.get(bucket)
+            if current is not None:
+                self._rate_limits[bucket] = (max(current[0] - 1, 0), current[1])
 
     async def get_runtime_config(self) -> RuntimeConfig | None:
         return self._runtime_config

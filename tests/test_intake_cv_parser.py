@@ -6,7 +6,7 @@ import tempfile
 import pymupdf
 import pytest
 
-from src.core.errors import CvNoTextLayerError, InputValidationError
+from src.core.errors import CvInputError, CvNoTextLayerError, InputValidationError
 from src.intake.cv_parser import extract_cv_text
 
 
@@ -165,14 +165,14 @@ def test_extract_cv_text_encrypted_pdf_raises_cv_encrypted() -> None:
 
 
 def test_extract_cv_text_rejects_invalid_upload() -> None:
-    """Dữ liệu rỗng, quá dung lượng hoặc sai định dạng PDF bị chặn với code cv_invalid."""
+    """Dữ liệu rỗng, quá dung lượng hoặc sai định dạng trả đúng mã cv_* và HTTP 422."""
     valid_pdf = _make_text_pdf(["Valid PDF body for size limit check." * 4])
-    for bad_bytes, limit in (
-        (b"", 1_000_000),
-        (b"GIF89a...", 1_000_000),
-        (valid_pdf, 32),
+    for bad_bytes, limit, expected_code in (
+        (b"", 1_000_000, "cv_empty"),
+        (b"GIF89a...", 1_000_000, "cv_unsupported_format"),
+        (valid_pdf, 32, "cv_too_large"),
     ):
-        with pytest.raises(InputValidationError) as exc_info:
+        with pytest.raises(CvInputError) as exc_info:
             extract_cv_text(
                 bad_bytes,
                 max_bytes=limit,
@@ -180,7 +180,8 @@ def test_extract_cv_text_rejects_invalid_upload() -> None:
                 max_chars=20_000,
                 min_text_chars=20,
             )
-        assert exc_info.value.code == "cv_invalid"
+        assert exc_info.value.code == expected_code
+        assert exc_info.value.http_status == 422
 
 
 def test_extract_cv_text_truncates_at_whitespace_boundary() -> None:

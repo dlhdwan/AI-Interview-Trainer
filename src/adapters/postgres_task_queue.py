@@ -41,7 +41,7 @@ UPDATE jobs
 
 
 class PostgresTaskQueue(TaskQueue):
-    """Hàng đợi job trên PostgreSQL, dùng cho `worker` (và `enqueue` độc lập)."""
+    """Hàng đợi job trên PostgreSQL, dùng cho `evaluator` (và `enqueue` độc lập)."""
 
     def __init__(self, pool: AsyncConnectionPool, *, max_attempts: int) -> None:
         self._pool = pool

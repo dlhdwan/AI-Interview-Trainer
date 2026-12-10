@@ -44,7 +44,7 @@ export function HomePage() {
               Phòng luyện phỏng vấn kỹ thuật AI/ML bằng giọng nói
             </h1>
             <p className="max-w-[58ch] text-base leading-relaxed text-ink-muted text-pretty sm:text-lg">
-              Dán mô tả công việc (JD) và phần giới thiệu dự án của bạn. AI sẽ đặt câu hỏi bằng chữ
+              Dán mô tả công việc (JD) và tải CV của bạn. AI sẽ đặt câu hỏi bằng chữ
               qua 6 giai đoạn, lắng nghe câu trả lời bằng giọng nói và tổng hợp báo cáo chấm điểm
               theo từng chủ đề.
             </p>
@@ -69,10 +69,10 @@ export function HomePage() {
             <div className="space-y-1.5">
               <dt className="flex items-center gap-2 text-sm font-semibold text-ink">
                 <Clock className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-                <span>Tối đa 30 phút</span>
+                <span>Tối đa 10 câu chính</span>
               </dt>
               <dd className="text-sm leading-relaxed text-ink-muted">
-                Khoảng 8–10 câu chính, hỏi xoáy tối đa 2 lượt mỗi câu.
+                Hỏi xoáy tối đa 2 lượt mỗi câu, dừng sớm khi đã đủ tín hiệu.
               </dd>
             </div>
 

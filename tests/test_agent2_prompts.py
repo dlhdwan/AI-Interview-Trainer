@@ -22,6 +22,7 @@ from src.interview_flow import (
 )
 from src.ports.llm import validate_messages
 from src.schemas.public import (
+    InterviewTurn,
     IsolatedInterviewSessionState,
     JdRequirement,
     ProbeType,
@@ -79,7 +80,7 @@ def _make_plan() -> PublicInterviewPlan:
             goals=[
                 StageGoal(
                     stage="intro_project",
-                    objective="Giới thiệu bản thân và dự án AI nổi bật bằng tiếng Anh.",
+                    objective="Giới thiệu bản thân và dự án AI nổi bật của ứng viên.",
                     seed_question="Could you introduce yourself and explain your main AI project?",
                 ),
                 StageGoal(
@@ -180,6 +181,7 @@ def _started_state(plan: PublicInterviewPlan, session_id: str = "sess_p_01") -> 
 def test_prompt_versions_and_turn_prompt_structure() -> None:
     """Ca 8: system tĩnh giữa các lượt/session; cấu trúc messages hợp lệ và bọc thẻ đúng."""
     assert set(PROMPT_VERSIONS.keys()) == {"interviewer_turn", "interviewer_forced_question"}
+    assert PROMPT_VERSIONS["interviewer_turn"] == "interviewer_turn-v2"
     for version in PROMPT_VERSIONS.values():
         assert isinstance(version, str)
         assert version.strip() != ""
@@ -668,3 +670,71 @@ def test_build_turn_prompt_neutralizes_interview_plan_tag_injection_in_answer() 
     first_lower = msgs[0].content.casefold()
     assert first_lower.count("<interview_plan>") == 1
     assert first_lower.count("</interview_plan>") == 1
+
+
+def test_build_turn_prompt_context_block_uses_hr_language_for_intro_and_scenario() -> None:
+    """Bối cảnh lượt dùng hr_language cho intro_project/scenario và technical cho giai đoạn 2-5."""
+    plan = _make_plan().model_copy(update={"technical_language": "en", "hr_language": "vi"})
+    limits = _make_limits()
+
+    state_intro, _ = _started_state(plan, "sess_hr_ctx")
+    _, msgs_intro = build_turn_prompt(
+        plan, state_intro, "Em chào anh, em làm dự án RAG.", limits=limits, next_topic=None
+    )
+    ctx_intro = msgs_intro[-1].content.split("</candidate_answer>", maxsplit=1)[1].casefold()
+    assert "tiếng việt" in ctx_intro
+    assert "tiếng anh" not in ctx_intro
+
+    assess_end = PreliminaryAssessment(
+        topic_status="solid", jd_requirements_answered=[], proposed_action="end_stage"
+    )
+    rec_intro = record_answer(
+        state_intro,
+        plan,
+        turn_id="turn_001",
+        answer_raw="Em làm chatbot RAG.",
+        assessment=assess_end,
+        now=NOW0 + timedelta(seconds=10),
+    )
+    d_proj = decide_next(
+        rec_intro, plan, assess_end, now=NOW0 + timedelta(seconds=10), limits=limits
+    )
+    state_proj = apply_decision(
+        rec_intro,
+        plan,
+        d_proj,
+        turn_id="turn_002",
+        question="How did you split train and test sets?",
+        now=NOW0 + timedelta(seconds=10),
+        topic_id="T1",
+    )
+    _, msgs_proj = build_turn_prompt(
+        plan, state_proj, "I split before scaling.", limits=limits, next_topic=None
+    )
+    ctx_proj = msgs_proj[-1].content.split("</candidate_answer>", maxsplit=1)[1].casefold()
+    assert "tiếng anh" in ctx_proj
+    assert "tiếng việt" not in ctx_proj
+
+    state_scen = IsolatedInterviewSessionState.from_plan("sess_scen_ctx", plan).model_copy(
+        update={
+            "current_stage": "scenario",
+            "started_at": NOW0,
+            "turns": [
+                InterviewTurn(
+                    turn_id="turn_scen",
+                    stage="scenario",
+                    topic_id="T5",
+                    kind="main",
+                    main_question_index=1,
+                    question="Khi mô hình suy giảm trên production, bạn làm gì?",
+                    asked_at=NOW0,
+                )
+            ],
+        }
+    )
+    _, msgs_scen = build_turn_prompt(
+        plan, state_scen, "Em theo dõi drift và rollback.", limits=limits, next_topic=None
+    )
+    ctx_scen = msgs_scen[-1].content.split("</candidate_answer>", maxsplit=1)[1].casefold()
+    assert "tiếng việt" in ctx_scen
+    assert "tiếng anh" not in ctx_scen

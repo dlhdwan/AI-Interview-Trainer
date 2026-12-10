@@ -4,7 +4,7 @@ Tài liệu dùng chung cho mọi công cụ AI (Claude Code, Antigravity...). T
 
 ## 1. Trạng thái dự án
 
-**Đã có:** khung `src/core` (cấu hình, lỗi, log), schema kho câu hỏi (`src/schemas/`), pipeline dữ liệu (`src/knowledge/`, `scripts/ocr_ingest.py`, `scripts/validate_bank.py`, `scripts/ingest_notes.py`), cổng và adapter embedding (`src/ports/embedding.py`, `src/adapters/`), bộ kiểm tra và dựng index RAG (`src/agent1_evaluator/bank_validation.py`, `bank_index.py`). **Chưa có:** agent, API, frontend, `infra/`, `eval/`, `Dockerfile`. Cấu trúc thư mục dự kiến ở mục 6.2 và thứ tự thực hiện ở mục 7 của `AI_Interview_Trainer_Blueprint.md`. Mục tiêu: sản phẩm deploy cho người dùng thật, ra MVP trước rồi cập nhật dần.
+**Đã có (MVP chạy local):** khung `src/core`, schema công khai/niêm phong (`src/schemas/`), pipeline dữ liệu và kho 64 câu đã duyệt, RAG index (`Xenova/bge-m3` INT8), Agent 1 (`src/agent1_evaluator/`: lập kế hoạch, rubric, chấm điểm, báo cáo), Agent 2 (`src/agent2_interviewer/`), `src/interview_flow.py`, `src/intake/` (đọc CV, ẩn PII), API FastAPI (`src/api/`), worker `evaluator` (`src/worker/`), PostgreSQL + migration, frontend React, `Dockerfile`, `docker-compose.yml`, CI (gitleaks, ruff, pytest, test PostgreSQL, pip-audit, frontend, docker build), chế độ BYOK tùy chọn. **Chưa có:** `eval/` (leakage, PII, prompt injection, scoring consistency, STT benchmark), `infra/` (Terraform), staging, load test, OWASP ZAP. Cấu trúc thư mục dự kiến ở mục 6.2 và thứ tự thực hiện ở mục 7 của `AI_Interview_Trainer_Blueprint.md`. Mục tiêu: sản phẩm deploy cho người dùng thật, ra MVP trước rồi cập nhật dần.
 
 - `docs/archive/AI_Interview_Trainer_Blueprint_v1_backup.md` là bản cũ, chỉ để tham khảo. Chỉ sửa `AI_Interview_Trainer_Blueprint.md`.
 
@@ -17,13 +17,13 @@ Tài liệu dùng chung cho mọi công cụ AI (Claude Code, Antigravity...). T
 
 ## 3. Hệ thống làm gì
 
-Trình mô phỏng phỏng vấn agentic RAG cho vị trí AI/ML intern/fresher. AI hiển thị câu hỏi dạng text, ứng viên trả lời bằng giọng nói (STT). Đầu vào bắt buộc: JD và Project Pitch; tùy chọn: Skills và CV.
+Trình mô phỏng phỏng vấn agentic RAG cho vị trí AI/ML intern/fresher. AI hiển thị câu hỏi dạng text, ứng viên trả lời bằng giọng nói (STT). Đầu vào bắt buộc: JD và CV (PDF có lớp chữ, Word .docx hoặc LaTeX .tex, tối đa 5 MB, nhận diện theo nội dung). Dự án và kỹ năng lấy hết từ CV; không còn Project Pitch và ô Skills. CV không đọc được hoặc không có dự án thì API trả 422 ngay (mã `cv_*`), không tạo phiên với hồ sơ rỗng.
 
 ## 4. Kiến trúc 2 agent (nguyên tắc bất biến: cô lập ngữ cảnh)
 
-- **Agent 1 – Planner, Rubric & Evaluator:** chạy trước và sau buổi phỏng vấn. Đọc JD và Project Pitch, tra RAG trên `interview_bank`, tạo `jd_requirements`, `stage_plan` (mục tiêu từng giai đoạn + câu seed), `probe_hints` và **rubric niêm phong theo chủ đề** (`core_technical_truth`, `common_misconceptions_traps`, `must_have_keys`, điểm các key của mỗi chủ đề chuẩn hóa về 10). Sau buổi phỏng vấn, nhận transcript, gán từng cặp hỏi–đáp (kể cả câu hỏi vặn) vào chủ đề rubric và **chấm từng chủ đề riêng**.
-- **Agent 2 – Isolated Interviewer:** chạy phỏng vấn trực tiếp qua 6 giai đoạn: Intro + Project (luôn bằng tiếng Anh), Đào sâu Project, Skills, Technical, Kiểm tra độ phủ JD, Tình huống. Hỏi xoáy **tối đa 2 lượt cho mỗi câu chính**. **Không bao giờ được thấy rubric** (keys, traps, truth, tiêu chí Product Thinking); chỉ nhận payload công khai.
-- Hai agent dùng hai kiểu state tách biệt (`AcademicPlannerEvaluatorState`, `IsolatedInterviewSessionState`). `src/schemas/public.py` (payload công khai) tách khỏi `src/schemas/sealed.py` (rubric niêm phong). `retriever.py` chỉ gắn cho Agent 1. Agent 1 nằm ở `src/agent1_evaluator/` và chạy trong dịch vụ `worker`; Agent 2 nằm ở `src/agent2_interviewer/` và chạy trong dịch vụ `api`; luật phỏng vấn nằm ở `src/interview_flow.py`. Rubric lưu ở database PostgreSQL riêng (`sealed`) mà role của dịch vụ `api` không có quyền đọc; truy cập qua cổng `SealedStore`, chỉ Agent 1 và `worker` được dùng.
+- **Agent 1 – Planner, Rubric & Evaluator:** chạy trước và sau buổi phỏng vấn. Đọc JD và dự án/kỹ năng trích từ CV, tra RAG trên `interview_bank`, tạo `jd_requirements`, `stage_plan` (mục tiêu từng giai đoạn + câu seed), `probe_hints` và **rubric niêm phong theo chủ đề** (`core_technical_truth`, `common_misconceptions_traps`, `must_have_keys`, điểm các key của mỗi chủ đề chuẩn hóa về 10). Sau buổi phỏng vấn, nhận transcript, gán từng cặp hỏi–đáp (kể cả câu hỏi vặn) vào chủ đề rubric và **chấm từng chủ đề riêng**.
+- **Agent 2 – Isolated Interviewer:** chạy phỏng vấn trực tiếp qua 6 giai đoạn: Intro + Project, Đào sâu Project, Skills, Technical, Kiểm tra độ phủ JD, Tình huống. Ngôn ngữ hỏi chọn theo hai công tắc `vi`/`en`: phần HR (giai đoạn 1 và 6, `hr_language`, mặc định `en`) và phần kỹ thuật (giai đoạn 2 đến 5, `technical_language`, mặc định `vi`). Hỏi xoáy **tối đa 2 lượt cho mỗi câu chính**. **Không bao giờ được thấy rubric** (keys, traps, truth, tiêu chí Product Thinking); chỉ nhận payload công khai.
+- Hai agent dùng hai kiểu state tách biệt (`AcademicPlannerEvaluatorState`, `IsolatedInterviewSessionState`). `src/schemas/public.py` (payload công khai) tách khỏi `src/schemas/sealed.py` (rubric niêm phong). `retriever.py` chỉ gắn cho Agent 1. Agent 1 nằm ở `src/agent1_evaluator/` và chạy trong dịch vụ `evaluator`; Agent 2 nằm ở `src/agent2_interviewer/` và chạy trong dịch vụ `interviewer`; luật phỏng vấn nằm ở `src/interview_flow.py`. Rubric lưu ở database PostgreSQL riêng (`sealed`) mà role của dịch vụ `interviewer` không có quyền đọc; truy cập qua cổng `SealedStore`, chỉ Agent 1 và `evaluator` được dùng.
 - `eval/leakage_test.py` kiểm tra Agent 2 không nhắc tới key/bẫy của rubric. Mọi thay đổi có truyền dữ liệu sang Agent 2 phải giữ được điều này.
 
 ### Quy tắc chấm điểm (blueprint mục 5.5)
@@ -37,7 +37,7 @@ Trình mô phỏng phỏng vấn agentic RAG cho vị trí AI/ML intern/fresher.
 
 ### Quy tắc dừng
 
-Không cố định số câu. Dừng khi: mọi giai đoạn đã xong, mọi yêu cầu JD đã được hỏi **và có trả lời**, và không còn chủ đề "chưa rõ". Trần cứng: khoảng 30 phút hoặc 8–10 câu chính.
+Không cố định số câu. Dừng khi: mọi giai đoạn đã xong, mọi yêu cầu JD đã được hỏi **và có trả lời**, và không còn chủ đề "chưa rõ". Trần cứng: 10 câu chính (`MAX_MAIN_QUESTIONS`). Mặc định không có trần thời gian; bật bằng `INTERVIEW_TIME_LIMIT_MINUTES` (5–180 phút) nếu cần.
 
 ## 5. Ràng buộc dữ liệu
 
@@ -52,8 +52,8 @@ Không cố định số câu. Dừng khi: mọi giai đoạn đã xong, mọi y
 - Ẩn PII và thuộc tính nhạy cảm (tên trường, giới tính, tuổi, quê quán) bằng `pii_redactor.py` **trước khi** dữ liệu tới LLM, log hoặc nơi lưu trữ, trên mọi ô nhập và mọi transcript.
 - File CV và audio chỉ xử lý trong bộ nhớ, không ghi ra đĩa.
 - Log chỉ chứa ID phiên và số liệu kỹ thuật, không chứa nội dung JD, CV hay transcript. Không dùng công cụ tracing LLM gửi nguyên prompt ra ngoài.
-- **Lộ trình (chốt 2026-11-26):** làm xong **sản phẩm hoàn chỉnh chạy local** trước (`docker compose up`: `api` FastAPI, `worker`, frontend React, PostgreSQL), rồi mới chọn cloud để deploy. **Cloud chưa chốt (AWS hoặc GCP).**
-- Database: **PostgreSQL** cho cả local và cloud (AWS RDS hoặc GCP Cloud SQL). Hai database tách biệt: phiên phỏng vấn (`api` đọc/ghi) và `sealed` (rubric, chỉ role của `worker` đọc được). Lưu state phiên sau mỗi lượt; dữ liệu phiên tự xóa sau **24 giờ** (job dọn mỗi giờ). Không dùng state chỉ trong bộ nhớ hay SQLite.
+- **Lộ trình (chốt 2026-11-26):** làm xong **sản phẩm hoàn chỉnh chạy local** trước (`docker compose up`: `interviewer` FastAPI, `evaluator`, frontend React, PostgreSQL), rồi mới chọn cloud để deploy. **Cloud chưa chốt (AWS hoặc GCP).**
+- Database: **PostgreSQL** cho cả local và cloud (AWS RDS hoặc GCP Cloud SQL). Hai database tách biệt: phiên phỏng vấn (`interviewer` đọc/ghi) và `sealed` (rubric, chỉ role của `evaluator` đọc được). Lưu state phiên sau mỗi lượt; dữ liệu phiên tự xóa sau **24 giờ** (job dọn mỗi giờ). Không dùng state chỉ trong bộ nhớ hay SQLite.
 - Mọi thứ phụ thuộc hạ tầng đi qua cổng trong `src/ports/` (`SessionStore`, `SealedStore`, `TaskQueue`, LLM, STT, embedding): bản local dùng adapter local, khi chọn cloud chỉ thêm adapter. Agent và API không import SDK của cloud.
 - Chi tiết chạy local và bảng đối chiếu deploy AWS ↔ GCP ở `docs/deployment.md`. Hạ tầng cloud dựng bằng Terraform khi đã chốt cloud; `terraform apply` do người dùng tự chạy.
 

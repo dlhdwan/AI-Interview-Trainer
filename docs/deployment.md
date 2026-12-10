@@ -6,18 +6,18 @@
 
 **Các quyết định đã chốt (2026-11-26)**
 
-1. **Làm sản phẩm hoàn chỉnh chạy local trước** bằng `docker compose up` (bốn dịch vụ `frontend`, `api`, `worker`, `postgres`); chạy ổn rồi mới deploy.
+1. **Làm sản phẩm hoàn chỉnh chạy local trước** bằng `docker compose up` (bốn dịch vụ `frontend`, `interviewer`, `evaluator`, `postgres`); chạy ổn rồi mới deploy.
 2. **Cloud chưa chốt: AWS hoặc GCP.** Mọi phụ thuộc hạ tầng đi qua cổng trong `src/ports/` (`SessionStore`, `SealedStore`, `TaskQueue`, cùng `LLMClient`, `SpeechToText`, `EmbeddingClient`). Agent và API không import SDK của cloud; chọn cloud nào thì chỉ thêm adapter cho cloud đó.
-3. **Database là PostgreSQL** cho cả local và cloud (AWS RDS hoặc GCP Cloud SQL). Một instance, hai database (`interview` và `sealed`), hai role (`api_app`, `worker_app`). Thay cho Firestore của bản 2026-11-05.
+3. **Database là PostgreSQL** cho cả local và cloud (AWS RDS hoặc GCP Cloud SQL). Một instance, hai database (`interview` và `sealed`), hai role (`interviewer_app`, `evaluator_app`). Thay cho Firestore của bản 2026-11-05.
 4. **Hàng đợi việc nền ở local là bảng `jobs` trong PostgreSQL** (`SELECT ... FOR UPDATE SKIP LOCKED`), thay cho Cloud Tasks. Hàng đợi trên cloud là điểm còn mở (mục 13.3).
-5. **Xóa dữ liệu sau 24 giờ** bằng cột `expires_at` và job dọn mỗi giờ trong `worker`. Không còn lớp TTL dự phòng của Firestore.
+5. **Xóa dữ liệu sau 24 giờ** bằng cột `expires_at` và job dọn mỗi giờ trong `evaluator`. Không còn lớp TTL dự phòng của Firestore.
 
 **Các quyết định giữ từ 2026-11-05 (đã chỉnh theo quyết định trên)**
 
 1. **Giao diện:** bỏ Streamlit, dùng frontend React (Vite) và backend FastAPI tách riêng.
-2. **Tách dịch vụ:** Agent 2 chạy trong dịch vụ `api` (phục vụ từng lượt hỏi–đáp). Agent 1 chạy trong dịch vụ `worker` riêng, nhận việc qua cổng `TaskQueue`.
-3. **Cô lập rubric ở tầng hạ tầng:** rubric niêm phong nằm ở database PostgreSQL riêng (`sealed`). Role `api_app` của dịch vụ `api` không có quyền `CONNECT` vào database này, và chuỗi kết nối `sealed` chỉ nằm trong môi trường của `worker`.
-4. **Không giới hạn một instance:** state đã nằm hết ở PostgreSQL nên được chạy nhiều bản sao `api`. Trên cloud thay bằng mức trần theo ngân sách.
+2. **Tách dịch vụ:** Agent 2 chạy trong dịch vụ `interviewer` (phục vụ từng lượt hỏi–đáp). Agent 1 chạy trong dịch vụ `evaluator` riêng, nhận việc qua cổng `TaskQueue`.
+3. **Cô lập rubric ở tầng hạ tầng:** rubric niêm phong nằm ở database PostgreSQL riêng (`sealed`). Role `interviewer_app` của dịch vụ `interviewer` không có quyền `CONNECT` vào database này, và chuỗi kết nối `sealed` chỉ nằm trong môi trường của `evaluator`.
+4. **Không giới hạn một instance:** state đã nằm hết ở PostgreSQL nên được chạy nhiều bản sao `interviewer`. Trên cloud thay bằng mức trần theo ngân sách.
 5. **Đổi tên module:** `agents.py` tách thành `agent1_evaluator/` và `agent2_interviewer/`; `workflow.py` đổi thành `interview_flow.py`.
 6. **MVP chưa có bước dọn transcript riêng:** chỉ dùng STT kèm glossary. Nâng cấp bằng `term_corrections` trong lời gọi Agent 2 nếu STT benchmark cho thấy cần.
 7. **Mượn từ hai đề EDU-16 và EDU-17:** chống bịa khi viết lại STAR, ẩn thêm thuộc tính nhạy cảm, bản đồ khớp JD, cảnh báo giới hạn, CSAT và tỉ lệ hoàn thành, JD mẫu, ghi phiên bản vào báo cáo, cùng ba bài eval (công bằng, đồng thuận theo key, chất lượng phản hồi).
@@ -46,16 +46,16 @@
 
 ## 1. Tóm tắt
 
-Ứng viên mở web, nhập JD và Project Pitch (CV tùy chọn), rồi phỏng vấn với AI khoảng 30 phút: đọc câu hỏi trên màn hình, trả lời bằng giọng nói. Cuối buổi, ứng viên nhận báo cáo chấm điểm theo từng chủ đề.
+Ứng viên mở web, nhập JD và tải CV (PDF, Word .docx hoặc LaTeX .tex), rồi phỏng vấn với AI (tối đa 10 câu chính, không giới hạn thời gian theo mặc định): đọc câu hỏi trên màn hình, trả lời bằng giọng nói. Cuối buổi, ứng viên nhận báo cáo chấm điểm theo từng chủ đề.
 
 Phía sau có hai agent cô lập ngữ cảnh:
-- **Agent 1** (dịch vụ `worker`) lập kế hoạch, sinh rubric niêm phong và chấm điểm.
-- **Agent 2** (dịch vụ `api`) phỏng vấn trực tiếp và không bao giờ thấy rubric.
+- **Agent 1** (dịch vụ `evaluator`) lập kế hoạch, sinh rubric niêm phong và chấm điểm.
+- **Agent 2** (dịch vụ `interviewer`) phỏng vấn trực tiếp và không bao giờ thấy rubric.
 
 Chạy local trước bằng `docker compose`, gồm bốn dịch vụ:
-- `frontend` (React + Vite) phục vụ giao diện và chuyển tiếp `/api/**` sang `api`.
-- `api` (FastAPI) chạy Agent 2 và `interview_flow`.
-- `worker` chạy Agent 1 (lập kế hoạch, chấm điểm) và job dọn dữ liệu.
+- `frontend` (React + Vite) phục vụ giao diện và chuyển tiếp `/api/**` sang `interviewer`.
+- `interviewer` (FastAPI) chạy Agent 2 và `interview_flow`.
+- `evaluator` chạy Agent 1 (lập kế hoạch, chấm điểm) và job dọn dữ liệu.
 - `postgres`: một instance PostgreSQL với hai database, `interview` (phiên, lượt hỏi–đáp, hàng đợi `jobs`, báo cáo) và `sealed` (rubric niêm phong).
 
 State phiên lưu ở PostgreSQL và tự xóa sau 24 giờ. Việc chạy lâu (lập kế hoạch, chấm điểm) đi qua cổng `TaskQueue`; bản local là bảng `jobs`. CI chạy trên GitHub Actions (ruff, pytest, gitleaks, build Docker) và không phụ thuộc cloud.
@@ -73,13 +73,13 @@ Khi bản local chạy ổn mới deploy lên cloud. Cloud chưa chốt (AWS ho�
 | STT | **Whisper large-v3 qua Groq** (khóa riêng trong `.env`) | Đã chốt, kiểm lại bằng benchmark | Gọi qua port `SpeechToText`. Benchmark (Blueprint mục 8) vẫn chạy để xác nhận |
 | Cắt khoảng lặng (VAD) | Silero VAD chạy trên trình duyệt (ONNX) | Đề xuất, **Thay đổi** | Giảm tải server, ảnh Docker không phải kèm ONNX/ffmpeg. Server chỉ kiểm tra lại thời lượng tối thiểu |
 | Ẩn PII | Regex + Microsoft Presidio (EN) + `underthesea` (VI), chạy local | Đề xuất (TECHNICAL_DESIGN) | Dùng model spaCy cỡ nhỏ/vừa để giảm thời gian khởi động lạnh |
-| RAG | numpy + `rank_bm25`, gộp bằng RRF; index ở `data/vector_db/` (mount vào `worker`) | Đề xuất (TECHNICAL_DESIGN) | Embedding chạy local bằng `fastembed` (ONNX) trong `worker`; model `BAAI/bge-m3` (khoảng 2,3 GB) cache ở `data/cache/fastembed` (mount volume vào `worker`, xem mục 10.4 và 14). Index lưu bằng `.npy` + JSON, không dùng pickle |
-| Đọc CV | PyMuPDF, mở thẳng từ bytes trong bộ nhớ | Đề xuất | Giới hạn số trang và thời gian xử lý |
-| Frontend (phục vụ và proxy) | Container `frontend`: nginx phục vụ bản build của Vite, chuyển tiếp `/api/**` sang `api`, gắn header bảo mật | Đề xuất | Khi dev dùng `npm run dev` (Vite proxy). Header bảo mật khai trong `nginx.conf`. Khi lên cloud: mục 13 |
-| Chạy backend | Container `api` (FastAPI, Agent 2) và `worker` (Agent 1), chạy bằng `docker compose` | Đã chốt | Cùng một Dockerfile, khác lệnh khởi động. Không dùng VM |
-| Database | **PostgreSQL**, một instance, hai database `interview` và `sealed`, hai role `api_app` và `worker_app` | Đã chốt (2026-11-26) | Local chạy trong `docker compose`; cloud dùng AWS RDS hoặc GCP Cloud SQL. Cùng phiên bản major giữa các môi trường |
+| RAG | numpy + `rank_bm25`, gộp bằng RRF; index ở `data/vector_db/` (mount vào `evaluator`) | Đề xuất (TECHNICAL_DESIGN) | Embedding chạy local bằng `fastembed` (ONNX) trong `evaluator`; mặc định `Xenova/bge-m3` (INT8 quantized, ~570 MB; giảm 4× dung lượng và ~2× RAM so với `BAAI/bge-m3` FP32) cache ở `data/cache/fastembed` (mount volume vào `evaluator`, xem mục 10.4 và 14). Index lưu bằng `.npy` + JSON, không dùng pickle |
+| Đọc CV | PyMuPDF (PDF), python-docx (DOCX), pylatexenc (TEX), mở thẳng từ bytes trong bộ nhớ | Đề xuất | Giới hạn số trang (PDF), chặn zip bomb (DOCX) và thời gian xử lý |
+| Frontend (phục vụ và proxy) | Container `frontend`: nginx phục vụ bản build của Vite, chuyển tiếp `/api/**` sang `interviewer`, gắn header bảo mật | Đề xuất | Khi dev dùng `npm run dev` (Vite proxy). Header bảo mật khai trong `nginx.conf`. Khi lên cloud: mục 13 |
+| Chạy backend | Container `interviewer` (FastAPI, Agent 2) và `evaluator` (Agent 1), chạy bằng `docker compose` | Đã chốt | Cùng một Dockerfile, khác lệnh khởi động. Không dùng VM |
+| Database | **PostgreSQL**, một instance, hai database `interview` và `sealed`, hai role `interviewer_app` và `evaluator_app` | Đã chốt (2026-11-26) | Local chạy trong `docker compose`; cloud dùng AWS RDS hoặc GCP Cloud SQL. Cùng phiên bản major giữa các môi trường |
 | Hàng đợi | Cổng `TaskQueue`; bản local là bảng `jobs` (`plan`, `score`, `purge`) lấy bằng `FOR UPDATE SKIP LOCKED` | Đề xuất | Việc chạy lâu không giữ request. Hàng đợi trên cloud là điểm còn mở (mục 13.3) |
-| Lịch chạy | Vòng lặp dọn dữ liệu hết hạn mỗi giờ trong `worker` | Đề xuất | Không cần cron ngoài khi chạy local. Trên cloud có thể dùng scheduler của cloud gọi thay |
+| Lịch chạy | Vòng lặp dọn dữ liệu hết hạn mỗi giờ trong `evaluator` | Đề xuất | Không cần cron ngoài khi chạy local. Trên cloud có thể dùng scheduler của cloud gọi thay |
 | Bí mật | Local: file `.env` (không commit). Cloud: Secret Manager (GCP) hoặc AWS Secrets Manager | Đã chốt | `.env.example` là mẫu |
 | Chống bot | Token chống bot kiểm tra lúc tạo phiên (reCAPTCHA hoặc dịch vụ tương đương) | Đề xuất, chưa chốt dịch vụ | Local tắt bằng cấu hình. Chốt khi chọn cloud (mục 14) |
 | Biên mạng (giai đoạn 2) | Load balancer + WAF của cloud được chọn | Chỉ khi lên cloud | Bật khi có người dùng thật (mục 13.5) |
@@ -96,7 +96,7 @@ Khi bản local chạy ổn mới deploy lên cloud. Cloud chưa chốt (AWS ho�
 | Server và kiểm tra dữ liệu | `fastapi`, `uvicorn`, `pydantic` v2, `pydantic-settings`, `python-multipart` |
 | Truy cập PostgreSQL | `psycopg` 3 (kết nối async, `psycopg_pool`), SQL viết tay trong adapter, không ORM (đề xuất); công cụ migration schema chọn sau (mục 14). Chỉ adapter trong `src/adapters/` được import driver |
 | Gọi LLM/STT | SDK của provider *(chưa chốt)* hoặc `httpx`; thử lại bằng `tenacity`; chạy song song bằng `asyncio.gather` + `asyncio.Semaphore` |
-| Đọc CV | `pymupdf` (mở từ bytes trong bộ nhớ) |
+| Đọc CV | `pymupdf` (PDF), `python-docx` (DOCX, MIT), `pylatexenc` (TEX, MIT), đều mở từ bytes trong bộ nhớ |
 | Ẩn PII | `re`, `presidio-analyzer`, `presidio-anonymizer` (kèm model spaCy tiếng Anh cỡ nhỏ/vừa), `underthesea` |
 | RAG | `numpy`, `fastembed` (embedding local, ONNX), `rank_bm25`; tokenizer tự viết `vi_syllable_bigram_v2` (âm tiết + bigram, `src/knowledge/tokenizer.py`); RRF tự viết. Đổi tokenizer thì phải chạy lại `scripts.ingest_notes` để dựng lại index (và build lại image nếu index đóng gói trong image) |
 | So khớp gần đúng | `rapidfuzz` (kiểm bằng chứng của nhu cầu, kiểm trích dẫn khi chấm, kiểm gợi ý lộ đáp án) |
@@ -114,9 +114,9 @@ Khi bản local chạy ổn mới deploy lên cloud. Cloud chưa chốt (AWS ho�
 flowchart LR
     U(["Trình duyệt<br/>React + Vite"])
     subgraph LOCAL["Máy chạy docker compose (mạng nội bộ, cổng chỉ bind 127.0.0.1)"]
-        FE["frontend (nginx)<br/>file tĩnh, header bảo mật,<br/>proxy /api/** sang api"]
-        API["api (FastAPI)<br/>nhập liệu, ẩn PII, STT,<br/>Agent 2, interview_flow"]
-        WK["worker<br/>Agent 1: lập kế hoạch, chấm điểm<br/>job dọn dữ liệu<br/>retriever + index RAG"]
+        FE["frontend (nginx)<br/>file tĩnh, header bảo mật,<br/>proxy /api/** sang interviewer"]
+        API["interviewer (FastAPI)<br/>nhập liệu, ẩn PII, STT,<br/>Agent 2, interview_flow"]
+        WK["evaluator<br/>Agent 1: lập kế hoạch, chấm điểm<br/>job dọn dữ liệu<br/>retriever + index RAG"]
         subgraph PG["postgres (một instance)"]
             DB1[("database interview<br/>sessions, turns, reports, jobs,<br/>feedback, rate_limits, runtime_config")]
             DB2[("database sealed<br/>rubrics")]
@@ -128,10 +128,10 @@ flowchart LR
 
     U -->|"HTTP (localhost)"| FE
     FE -->|"/api/**"| API
-    API -->|"role api_app"| DB1
+    API -->|"role interviewer_app"| DB1
     API -->|"thêm job plan, score, purge"| DB1
-    WK -->|"role worker_app: lấy job, ghi kế hoạch, báo cáo"| DB1
-    WK -->|"role worker_app"| DB2
+    WK -->|"role evaluator_app: lấy job, ghi kế hoạch, báo cáo"| DB1
+    WK -->|"role evaluator_app"| DB2
     API --> LLM
     API --> STT
     WK --> LLM
@@ -139,19 +139,19 @@ flowchart LR
     ENV -.-> WK
 ```
 
-Không có mũi tên nào từ `api` tới database `sealed`. Đây là chủ ý: role `api_app` không có quyền `CONNECT` vào `sealed`, và `api` không nhận chuỗi kết nối `SEALED_DATABASE_URL`. `worker` không nhận kết nối từ ngoài: nó tự lấy việc từ bảng `jobs`.
+Không có mũi tên nào từ `interviewer` tới database `sealed`. Đây là chủ ý: role `interviewer_app` không có quyền `CONNECT` vào `sealed`, và `interviewer` không nhận chuỗi kết nối `SEALED_DATABASE_URL`. `evaluator` không nhận kết nối từ ngoài: nó tự lấy việc từ bảng `jobs`.
 
 Mọi truy cập hạ tầng đi qua cổng `SessionStore`, `SealedStore`, `TaskQueue` (cùng `LLMClient`, `SpeechToText`, `EmbeddingClient`). Khi deploy lên cloud, sơ đồ giữ nguyên hình dạng: container chuyển sang dịch vụ chạy container của cloud, `postgres` thành RDS hoặc Cloud SQL (mục 13).
 
-### 3.2. Vì sao chia thành `api` và `worker`
+### 3.2. Vì sao chia thành `interviewer` và `evaluator`
 
 | Lý do | Giải thích |
 | --- | --- |
-| Cô lập rubric | Agent 2 chạy trong `api`. Nếu role của `api` không có quyền kết nối database `sealed` thì có lỗi code hay bị chèn lệnh vào prompt đến đâu cũng không lấy được rubric. Agent 1 và `retriever` chỉ nạp trong `worker`. |
+| Cô lập rubric | Agent 2 chạy trong `interviewer`. Nếu role của `interviewer` không có quyền kết nối database `sealed` thì có lỗi code hay bị chèn lệnh vào prompt đến đâu cũng không lấy được rubric. Agent 1 và `retriever` chỉ nạp trong `evaluator`. |
 | Việc chạy lâu | Lập kế hoạch và chấm điểm gọi LLM hàng chục lần, có thể mất hơn 60 giây. Request HTTP không nên giữ lâu như vậy (nhiều proxy và dịch vụ cloud cắt request ở khoảng 60 giây), nên hai việc này chạy nền qua `TaskQueue`. |
-| Giãn tải | `worker` chỉ xử lý tối đa `WORKER_CONCURRENCY` job cùng lúc. User có tăng đột biến thì việc chỉ xếp hàng chậm lại chứ không làm sập provider LLM. |
+| Giãn tải | `evaluator` chỉ xử lý tối đa `WORKER_CONCURRENCY` job cùng lúc. User có tăng đột biến thì việc chỉ xếp hàng chậm lại chứ không làm sập provider LLM. |
 | Tự thử lại | Job lỗi được đặt lại hàng đợi với `run_after` tăng dần (backoff) và đếm số lần thử; hết lượt thì đánh dấu thất bại. |
-| Bảo mật mạng | `worker` không mở cổng nào ra ngoài và không có endpoint push. Nó chỉ kết nối đi tới PostgreSQL và provider LLM. |
+| Bảo mật mạng | `evaluator` không mở cổng nào ra ngoài và không có endpoint push. Nó chỉ kết nối đi tới PostgreSQL và provider LLM. |
 
 Hai dịch vụ dùng chung một Dockerfile, khác nhau ở lệnh khởi động (`uvicorn src.api.main:app` và `python -m src.worker.main`) và ở biến môi trường (chuỗi kết nối database, khóa API).
 
@@ -159,21 +159,21 @@ Hai dịch vụ dùng chung một Dockerfile, khác nhau ở lệnh khởi độ
 
 | Lớp | Cơ chế | Bắt lỗi khi nào |
 | --- | --- | --- |
-| Code | `schemas/sealed.py` và `retriever` chỉ được import trong `agent1_evaluator/`, `worker/` và `adapters/sealed_store.py`. `interview_flow.py` chạy trong `api` nên **không** được import rubric. Luật cấm import của ruff (TID251) chặn mọi chỗ khác. | Lúc chạy `ruff`, trong CI |
+| Code | `schemas/sealed.py` và `retriever` chỉ được import trong `agent1_evaluator/`, `worker/` và `adapters/sealed_store.py`. `interview_flow.py` chạy trong `interviewer` nên **không** được import rubric. Luật cấm import của ruff (TID251) chặn mọi chỗ khác. | Lúc chạy `ruff`, trong CI |
 | Kiểu dữ liệu | Hàm dựng prompt của Agent 2 chỉ nhận kiểu `PublicInterviewPlan`. Mọi endpoint khai `response_model` bằng model công khai. Có test quét schema OpenAPI để bảo đảm không có tên field rubric. | Lúc chạy pytest |
-| Hạ tầng | Rubric nằm ở database `sealed`. Script khởi tạo chạy `REVOKE CONNECT ON DATABASE sealed FROM PUBLIC` rồi chỉ cấp `CONNECT` cho `worker_app`; role `api_app` chỉ được `CONNECT` vào `interview`. Dịch vụ `api` chỉ nhận `SESSION_DATABASE_URL`, chỉ `worker` nhận thêm `SEALED_DATABASE_URL`. Có test tích hợp: kết nối `sealed` bằng `api_app` phải bị từ chối. | Lúc chạy thật: kết nối sẽ bị từ chối |
+| Hạ tầng | Rubric nằm ở database `sealed`. Script khởi tạo chạy `REVOKE CONNECT ON DATABASE sealed FROM PUBLIC` rồi chỉ cấp `CONNECT` cho `evaluator_app`; role `interviewer_app` chỉ được `CONNECT` vào `interview`. Dịch vụ `interviewer` chỉ nhận `SESSION_DATABASE_URL`, chỉ `evaluator` nhận thêm `SEALED_DATABASE_URL`. Có test tích hợp: kết nối `sealed` bằng `interviewer_app` phải bị từ chối. | Lúc chạy thật: kết nối sẽ bị từ chối |
 | Đánh giá | `eval/leakage_test.py` mô phỏng nhiều buổi, quét lời Agent 2 tìm key/bẫy. | Trước khi đổi prompt/model, trước khi phát hành |
 
 ## 4. Cấu trúc mã nguồn
 
 ```text
 src/
-├── api/                    # Dịch vụ api (FastAPI, công khai)
+├── api/                    # Dịch vụ interviewer (FastAPI, công khai)
 │   ├── main.py             # tạo app, middleware, nối dependency
 │   ├── routes/             # sessions.py, answers.py, reports.py, health.py
 │   ├── security.py         # cookie phiên, chống bot, kiểm tra Origin, rate limit
 │   └── deps.py
-├── worker/                 # Dịch vụ worker (tiến trình nền, không mở cổng HTTP)
+├── worker/                 # Dịch vụ evaluator (tiến trình nền, không mở cổng HTTP)
 │   ├── main.py             # vòng lặp lấy job từ TaskQueue, vòng lặp dọn dữ liệu mỗi giờ
 │   └── handlers.py         # xử lý job plan, score, purge và quét dọn hết hạn
 ├── core/
@@ -183,7 +183,7 @@ src/
 ├── schemas/
 │   ├── public.py           # PublicInterviewPlan, TopicPublic, mọi API response
 │   └── sealed.py           # SealedRubric, TopicRubric (chỉ Agent 1)
-├── agent1_evaluator/       # Agent 1 (chỉ chạy trong worker)
+├── agent1_evaluator/       # Agent 1 (chỉ chạy trong evaluator)
 │   ├── needs.py            # tách nhu cầu + viết truy vấn từ JD/CV (NeedsExtraction)
 │   ├── retriever.py        # hybrid search BM25 + dense + RRF
 │   ├── planner.py          # lập chủ đề, chọn dùng lại/sinh mới, sinh rubric
@@ -206,8 +206,8 @@ frontend/
 │   └── main.tsx
 ├── nginx.conf              # proxy /api/**, header bảo mật (container frontend)
 └── Dockerfile
-docker-compose.yml          # frontend, api, worker, postgres (mục 10)
-Dockerfile                  # ảnh dùng chung cho api và worker
+docker-compose.yml          # frontend, interviewer, evaluator, postgres (mục 10)
+Dockerfile                  # ảnh dùng chung cho interviewer và evaluator
 docker/postgres/init/       # script khởi tạo database, role và áp migration lần đầu (mục 10.5)
 migrations/                 # file SQL đánh số của hai database (interview, sealed)
 .env.example                # mẫu biến môi trường (.env không commit)
@@ -224,7 +224,7 @@ Các port trong `ports/` là chỗ để quyết định sau: chọn provider LL
 
 Một instance PostgreSQL, hai database, hai role. Dữ liệu người dùng luôn đã ẩn PII trước khi ghi. Cột `expires_at` có mặt trên mọi bảng chứa dữ liệu phiên, và job dọn mỗi giờ xóa theo cột này (mục 5.2).
 
-**Database `interview`**, `api_app` và `worker_app` đều đọc ghi được (quyền chi tiết ở 8.2, lớp 4):
+**Database `interview`**, `interviewer_app` và `evaluator_app` đều đọc ghi được (quyền chi tiết ở 8.2, lớp 4):
 
 | Bảng | Nội dung chính | `expires_at` |
 | --- | --- | --- |
@@ -234,27 +234,27 @@ Một instance PostgreSQL, hai database, hai role. Dữ liệu người dùng lu
 | `jobs` | Hàng đợi `TaskQueue`: `id`, `kind` (`plan`, `score`, `purge`), `session_id`, `dedupe_key` (duy nhất, ví dụ `plan:{session_id}`), `status` (`queued`, `running`, `done`, `failed`), `attempts`, `max_attempts`, `run_after`, `locked_at`, `locked_by`, `last_error_code`, `created_at`. **Không chứa nội dung**, chỉ ID phiên | Có |
 | `feedback` | CSAT: `rating` (1–5), `comment` ngắn đã ẩn PII, `versions`, `created_at`. **Không có `session_id`**, nên không truy ngược về phiên | Có, 90 ngày |
 | `rate_limits` | Khóa `{ip_hash}_{khung_giờ}`, số phiên đã tạo trong khung giờ. IP được băm kèm salt, không lưu IP gốc | Có |
-| `runtime_config` | Cờ vận hành: `accept_new_sessions`, `max_active_sessions`, `llm_fallback_enabled`. `api` đọc và cache 30 giây | Không |
+| `runtime_config` | Cờ vận hành: `accept_new_sessions`, `max_active_sessions`, `llm_fallback_enabled`. `interviewer` đọc và cache 30 giây | Không |
 
 Chỉ mục cần có: `sessions(status, last_activity_at)` cho truy vấn phòng chờ, `turns(session_id, seq)`, `jobs(status, run_after)` cho việc lấy job, và `expires_at` trên các bảng có TTL để job dọn quét nhanh.
 
-**Database `sealed`**, chỉ `worker_app` kết nối được (nơi duy nhất chứa mọi thứ chỉ Agent 1 được thấy):
+**Database `sealed`**, chỉ `evaluator_app` kết nối được (nơi duy nhất chứa mọi thứ chỉ Agent 1 được thấy):
 
 | Bảng | Nội dung | `expires_at` |
 | --- | --- | --- |
 | `rubrics` | `session_id` (khóa chính; không có khóa ngoại vì khác database), `SealedRubric` dạng `jsonb`: theo từng chủ đề có `core_technical_truth`, `common_misconceptions_traps`, `must_have_keys` (tổng điểm chuẩn hóa về 10), `provenance` (`reviewed` / `generated`); `schema_version`, `created_at` | Có |
 
-Lượt hỏi–đáp nằm ở bảng riêng để dòng phiên không phình ra. Hai request cùng một phiên không ghi chồng lên nhau nhờ **khóa lạc quan**: cột `sessions.version` tăng 1 mỗi lần ghi, và `UPDATE ... WHERE session_id = ... AND version = <đã đọc>` chỉ thành công cho một bên (bên kia nhận `concurrent_update`, 10.8). Không giữ `SELECT ... FOR UPDATE` trong lúc gọi LLM hay STT. Việc đổi `status` và thêm job vào `jobs` nằm cùng một transaction trên database `interview`, nên không xảy ra tình huống "đã đổi trạng thái mà quên đẩy việc". Hai database là hai kết nối khác nhau, nên khi lập kế hoạch `worker` vẫn ghi rubric ở `sealed` **trước**, rồi mới ghi kế hoạch công khai ở `interview` (7.5).
+Lượt hỏi–đáp nằm ở bảng riêng để dòng phiên không phình ra. Hai request cùng một phiên không ghi chồng lên nhau nhờ **khóa lạc quan**: cột `sessions.version` tăng 1 mỗi lần ghi, và `UPDATE ... WHERE session_id = ... AND version = <đã đọc>` chỉ thành công cho một bên (bên kia nhận `concurrent_update`, 10.8). Không giữ `SELECT ... FOR UPDATE` trong lúc gọi LLM hay STT. Việc đổi `status` và thêm job vào `jobs` nằm cùng một transaction trên database `interview`, nên không xảy ra tình huống "đã đổi trạng thái mà quên đẩy việc". Hai database là hai kết nối khác nhau, nên khi lập kế hoạch `evaluator` vẫn ghi rubric ở `sealed` **trước**, rồi mới ghi kế hoạch công khai ở `interview` (7.5).
 
-Trình duyệt không bao giờ kết nối PostgreSQL. Chỉ `api` và `worker` kết nối, và cổng PostgreSQL local chỉ bind `127.0.0.1` (mục 10.2).
+Trình duyệt không bao giờ kết nối PostgreSQL. Chỉ `interviewer` và `evaluator` kết nối, và cổng PostgreSQL local chỉ bind `127.0.0.1` (mục 10.2).
 
 ### 5.2. Vòng đời của từng loại dữ liệu
 
 | Dữ liệu | Tồn tại ở đâu | Bao lâu |
 | --- | --- | --- |
-| File CV | RAM của `api`, trong lúc xử lý request tạo phiên | Vài giây, không ghi ra đĩa |
-| Audio câu trả lời | Trình duyệt → RAM của `api` → provider STT | Bị bỏ ngay sau khi STT xong |
-| JD, Pitch, Skills, CV đã ẩn PII | `interview.sessions` | Đến khi xóa |
+| File CV | RAM của `interviewer`, trong lúc xử lý request tạo phiên | Vài giây, không ghi ra đĩa |
+| Audio câu trả lời | Trình duyệt → RAM của `interviewer` → provider STT | Bị bỏ ngay sau khi STT xong |
+| JD, dự án và kỹ năng từ CV, đã ẩn PII | `interview.sessions` | Đến khi xóa |
 | Transcript (đã ẩn PII) | `interview.turns` | Đến khi xóa |
 | Phản hồi CSAT (ẩn danh, không gắn phiên) | `interview.feedback` | 90 ngày |
 | Rubric niêm phong | `sealed.rubrics` | Đến khi xóa |
@@ -263,8 +263,8 @@ Trình duyệt không bao giờ kết nối PostgreSQL. Chỉ `api` và `worker`
 | Log request của hạ tầng (IP, user agent) | Local: log nginx của container `frontend`; cloud: log của load balancer hoặc dịch vụ chạy container | Đặt thời hạn ngắn và ghi rõ trong chính sách quyền riêng tư |
 
 **"Đến khi xóa"** nghĩa là sớm nhất trong hai mốc:
-1. Người dùng bấm "Xóa dữ liệu của tôi ngay": xóa ngay phần ở `interview`; `api` thêm job `purge` để `worker` xóa phần ở `sealed` (7.11).
-2. Job dọn mỗi giờ trong `worker`: chạy `DELETE ... WHERE expires_at < now()` trên cả hai database, tức chậm nhất khoảng 1 giờ sau mốc 24 giờ. Không còn lớp TTL dự phòng của nền tảng, nên job dọn là cơ chế duy nhất cho lời hứa "xóa sau 24 giờ": phải có cảnh báo khi job không chạy (mục 12.3).
+1. Người dùng bấm "Xóa dữ liệu của tôi ngay": xóa ngay phần ở `interview`; `interviewer` thêm job `purge` để `evaluator` xóa phần ở `sealed` (7.11).
+2. Job dọn mỗi giờ trong `evaluator`: chạy `DELETE ... WHERE expires_at < now()` trên cả hai database, tức chậm nhất khoảng 1 giờ sau mốc 24 giờ. Không còn lớp TTL dự phòng của nền tảng, nên job dọn là cơ chế duy nhất cho lời hứa "xóa sau 24 giờ": phải có cảnh báo khi job không chạy (mục 12.3).
 
 `expires_at` được đặt bằng thời điểm kết thúc buổi + 24 giờ. Phiên bỏ dở thì tính từ lần hoạt động cuối + 24 giờ.
 
@@ -272,11 +272,11 @@ Trình duyệt không bao giờ kết nối PostgreSQL. Chỉ `api` và `worker`
 
 ## 6. API
 
-### 6.1. Endpoint công khai (dịch vụ `api`, qua `/api/**`)
+### 6.1. Endpoint công khai (dịch vụ `interviewer`, qua `/api/**`)
 
 | Method | Đường dẫn | Mục đích | Bảo vệ |
 | --- | --- | --- | --- |
-| `POST` | `/api/v1/sessions` | Tạo phiên: nhận JD, Pitch, Skills, ngôn ngữ, CV (multipart), cờ đồng ý | Chống bot, rate limit theo IP, phòng chờ, giới hạn kích thước |
+| `POST` | `/api/v1/sessions` | Tạo phiên: nhận JD, ngôn ngữ phần kỹ thuật (`technical_language`, mặc định `vi`) và phần HR (`hr_language`, mặc định `en`), file CV (multipart, field `cv`: PDF, DOCX hoặc TEX), cờ đồng ý | Chống bot, rate limit theo IP, phòng chờ, giới hạn kích thước |
 | `GET` | `/api/v1/sessions/{id}` | Trạng thái phiên, câu hỏi hiện tại, tiến độ (chỉ dữ liệu công khai) | Cookie phiên |
 | `POST` | `/api/v1/sessions/{id}/start` | Bắt đầu phỏng vấn, nhận câu hỏi đầu tiên | Cookie phiên, kiểm tra Origin |
 | `POST` | `/api/v1/sessions/{id}/answers` | Gửi câu trả lời (audio hoặc text) kèm `turn_id`, nhận transcript và câu hỏi kế | Cookie phiên, Origin, rate limit theo phiên, idempotent theo `turn_id` |
@@ -284,20 +284,21 @@ Trình duyệt không bao giờ kết nối PostgreSQL. Chỉ `api` và `worker`
 | `GET` | `/api/v1/sessions/{id}/report` | Lấy báo cáo khi `status = done` | Cookie phiên |
 | `POST` | `/api/v1/sessions/{id}/feedback` | Gửi CSAT (1–5 sao + góp ý ngắn); lưu ẩn danh vào bảng `feedback`, không lưu `session_id` | Cookie phiên, Origin, mỗi phiên một lần |
 | `DELETE` | `/api/v1/sessions/{id}` | Xóa toàn bộ dữ liệu phiên ngay | Cookie phiên, Origin |
+| `GET` | `/api/v1/config` | Cấu hình công khai cho giao diện: `byok_enabled`, `server_llm_configured`, `server_stt_configured`, `time_limit_seconds` (`null` khi không đặt trần). Không chứa khóa hay bí mật nào | Công khai |
 | `GET` | `/healthz` | Cho kiểm tra sức khỏe (compose, uptime check), không chạm database hay LLM | Công khai |
 
 Mọi response của `/api/**` có header `Cache-Control: no-store`, để proxy hay CDN nằm phía trước (nginx của `frontend` khi chạy local, CDN của cloud khi deploy) không bao giờ cache báo cáo hay câu hỏi của người này rồi trả cho người khác.
 
-### 6.2. Việc nền của `worker` (không có endpoint)
+### 6.2. Việc nền của `evaluator` (không có endpoint)
 
-`worker` **không mở cổng HTTP và không có endpoint push**. Vì nó tự lấy job từ bảng `jobs` qua cổng `TaskQueue`, nên không cần xác thực OIDC hay ingress riêng như khi dùng hàng đợi đẩy (push) của cloud. Bề mặt tấn công mạng của `worker` chỉ là kết nối đi ra.
+`evaluator` **không mở cổng HTTP và không có endpoint push**. Vì nó tự lấy job từ bảng `jobs` qua cổng `TaskQueue`, nên không cần xác thực OIDC hay ingress riêng như khi dùng hàng đợi đẩy (push) của cloud. Bề mặt tấn công mạng của `evaluator` chỉ là kết nối đi ra.
 
 | Loại việc | Ai tạo | Mục đích |
 | --- | --- | --- |
-| Job `plan` | `api`, lúc tạo phiên | Agent 1 lập kế hoạch và niêm phong rubric |
-| Job `score` | `api`, lúc phiên chuyển sang `scoring` | Agent 1 chấm điểm, viết báo cáo |
-| Job `purge` | `api`, khi người dùng bấm xóa | Xóa rubric của một phiên ở database `sealed` (`api` không có quyền vào đó) |
-| Quét dọn hết hạn | Vòng lặp hẹn giờ của `worker`, mỗi giờ (không đi qua bảng `jobs`) | `DELETE ... WHERE expires_at < now()` trên cả hai database; dùng `pg_try_advisory_lock` để nhiều `worker` không quét trùng |
+| Job `plan` | `interviewer`, lúc tạo phiên | Agent 1 lập kế hoạch và niêm phong rubric |
+| Job `score` | `interviewer`, lúc phiên chuyển sang `scoring` | Agent 1 chấm điểm, viết báo cáo |
+| Job `purge` | `interviewer`, khi người dùng bấm xóa | Xóa rubric của một phiên ở database `sealed` (`interviewer` không có quyền vào đó) |
+| Quét dọn hết hạn | Vòng lặp hẹn giờ của `evaluator`, mỗi giờ (không đi qua bảng `jobs`) | `DELETE ... WHERE expires_at < now()` trên cả hai database; dùng `pg_try_advisory_lock` để nhiều `evaluator` không quét trùng |
 
 **Cách lấy job** (`PostgresTaskQueue`):
 
@@ -312,26 +313,26 @@ UPDATE jobs
 RETURNING *;
 ```
 
-- `SKIP LOCKED` cho phép nhiều `worker` lấy job song song mà không giẫm chân nhau.
+- `SKIP LOCKED` cho phép nhiều `evaluator` lấy job song song mà không giẫm chân nhau.
 - Job lỗi tạm thời (provider LLM 5xx, timeout): đặt lại `status = 'queued'` với `run_after = now() + backoff`. Hết `max_attempts` (đề xuất 3) thì `status = 'failed'`, và handler đặt phiên sang `failed`.
-- Job treo (`running` nhưng `locked_at` quá cũ, ví dụ `worker` bị tắt giữa chừng) được vòng quét đặt lại `queued`.
-- `dedupe_key` có ràng buộc duy nhất; `api` thêm job bằng `INSERT ... ON CONFLICT DO NOTHING`, nên bấm hai lần cũng không lập kế hoạch hai lần.
-- `worker` hỏi bảng mỗi 1–2 giây khi rảnh (có thể thay bằng `LISTEN/NOTIFY` sau). Số job chạy song song là `WORKER_CONCURRENCY` (đề xuất 2 ở local), đóng vai van giãn tải của mục 9.
+- Job treo (`running` nhưng `locked_at` quá cũ, ví dụ `evaluator` bị tắt giữa chừng) được vòng quét đặt lại `queued`.
+- `dedupe_key` có ràng buộc duy nhất; `interviewer` thêm job bằng `INSERT ... ON CONFLICT DO NOTHING`, nên bấm hai lần cũng không lập kế hoạch hai lần.
+- `evaluator` hỏi bảng mỗi 1–2 giây khi rảnh (có thể thay bằng `LISTEN/NOTIFY` sau). Số job chạy song song là `WORKER_CONCURRENCY` (đề xuất 2 ở local), đóng vai van giãn tải của mục 9.
 - Mọi handler idempotent: kiểm tra `status` của phiên trước khi làm (7.5, 7.9).
 
-Điểm còn mở: trên cloud có thể giữ nguyên hàng đợi PostgreSQL (chạy được trên cả hai cloud, nhưng `worker` phải chạy liên tục nên có chi phí cố định) hoặc viết adapter Cloud Tasks / SQS để `worker` scale về 0 (mục 13.3).
+Điểm còn mở: trên cloud có thể giữ nguyên hàng đợi PostgreSQL (chạy được trên cả hai cloud, nhưng `evaluator` phải chạy liên tục nên có chi phí cố định) hoặc viết adapter Cloud Tasks / SQS để `evaluator` scale về 0 (mục 13.3).
 
 ### 6.3. Trạng thái phiên
 
 ```mermaid
 stateDiagram-v2
     [*] --> planning: POST sessions
-    planning --> ready: worker lập kế hoạch xong
+    planning --> ready: evaluator lập kế hoạch xong
     planning --> failed: job hết lượt thử lại
     ready --> interviewing: POST start
     interviewing --> interviewing: POST answers, còn hỏi tiếp
     interviewing --> scoring: luật dừng, chạm trần, hoặc POST finish
-    scoring --> done: worker chấm xong
+    scoring --> done: evaluator chấm xong
     scoring --> failed: job hết lượt thử lại
     done --> [*]: xóa ngay hoặc hết hạn
     failed --> [*]: xóa ngay hoặc hết hạn
@@ -350,14 +351,14 @@ sequenceDiagram
     autonumber
     actor C as An
     participant B as Trình duyệt
-    participant A as api
+    participant A as interviewer
     participant J as Bảng jobs (TaskQueue)
-    participant W as worker
+    participant W as evaluator
     participant F as PostgreSQL interview
     participant S as PostgreSQL sealed
     participant L as LLM và STT
 
-    C->>B: Nhập JD, Pitch, CV, bấm đồng ý
+    C->>B: Nhập JD, tải CV, bấm đồng ý
     B->>A: POST sessions
     A->>A: Kiểm tra, đọc CV trong RAM, ẩn PII
     A->>F: Tạo phiên (status planning) và thêm job plan, cùng một transaction
@@ -398,14 +399,14 @@ Việc này chạy một lần trên máy dev, không nằm trong luồng của 
 
 1. OCR 45 trang ảnh ra markdown, LLM soạn nháp `concept_questions.json`, người duyệt keys/traps (TECHNICAL_DESIGN, Bước 0).
 2. `scripts/ingest_notes.py` dựng index RAG (embedding `.npy` + BM25 + metadata JSON) vào `data/vector_db/`. Kho không phải điều kiện để hệ thống chạy: kho còn rỗng thì mọi rubric là `generated`.
-3. Index chứa keys/traps nên là dữ liệu niêm phong. Chạy local: thư mục `data/vector_db/` được mount **chỉ vào `worker`** (chế độ chỉ đọc); dịch vụ `api` không mount nó. Lên cloud: index nằm trong ảnh Docker của `worker` ở registry private, hoặc ở một nơi lưu trữ private mà `worker` tải về lúc khởi động (điểm còn mở, mục 14).
+3. Index chứa keys/traps nên là dữ liệu niêm phong. Chạy local: thư mục `data/vector_db/` được mount **chỉ vào `evaluator`** (chế độ chỉ đọc); dịch vụ `interviewer` không mount nó. Lên cloud: index nằm trong ảnh Docker của `evaluator` ở registry private, hoặc ở một nơi lưu trữ private mà `evaluator` tải về lúc khởi động (điểm còn mở, mục 14).
 
 ### 7.2. An mở trang web
 
 **An thấy:** trang giới thiệu ngắn, nút "Bắt đầu luyện phỏng vấn".
 
 **Phía sau:**
-1. Trình duyệt mở `http://localhost:8080` (local) hoặc tên miền đã deploy. Container `frontend` (nginx) trả `index.html`, JS, CSS đã build. Khi đang phát triển giao diện, dùng `npm run dev` (Vite, cổng 5173, proxy `/api` sang `api`).
+1. Trình duyệt mở `http://localhost:8080` (local) hoặc tên miền đã deploy. Container `frontend` (nginx) trả `index.html`, JS, CSS đã build. Khi đang phát triển giao diện, dùng `npm run dev` (Vite, cổng 5173, proxy `/api` sang `interviewer`).
 2. nginx gắn header bảo mật khai trong `nginx.conf`: `Content-Security-Policy` (chỉ cho script từ chính domain và, nếu bật, từ domain của dịch vụ chống bot), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: microphone=(self)`. `Strict-Transport-Security` chỉ bật khi chạy HTTPS (trên cloud). `getUserMedia` (xin micro) dùng được trên `http://localhost` vì trình duyệt coi localhost là ngữ cảnh an toàn.
 3. React khởi động. Nếu bật chống bot, token được lấy ngầm (không bắt An chọn ảnh); local tắt bước này.
 4. Ở bước này chưa có request nào tới backend.
@@ -413,7 +414,7 @@ Việc này chạy một lần trên máy dev, không nằm trong luồng của 
 ### 7.3. An nhập thông tin và đồng ý
 
 **An thấy:** form gồm
-- JD (bắt buộc), có nút "Chọn JD mẫu" (5–10 JD tự viết nằm sẵn trong bundle frontend, không cần gọi API), Project Pitch (bắt buộc), Skills (tùy chọn), nút tải CV PDF (tùy chọn), công tắc ngôn ngữ phần technical EN/VI.
+- JD (bắt buộc), có nút "Chọn JD mẫu" (5–10 JD tự viết nằm sẵn trong bundle frontend, không cần gọi API), ô tải CV (bắt buộc; `accept=".pdf,.docx,.tex"`; kiểm đuôi file và 5 MB ở client), hai công tắc ngôn ngữ EN/VI: phần HR (giới thiệu và tình huống, mặc định EN) và phần kỹ thuật (đào sâu dự án, Skills, Technical, JD, mặc định VI). Không còn ô Project Pitch và ô Skills: dự án và kỹ năng lấy từ CV.
 - Lời nhắc khuyến khích gửi CV và JD, kèm thông báo quyền riêng tư (Blueprint mục 9).
 - Ô "Tôi đồng ý cho hệ thống ghi âm và xử lý câu trả lời theo chính sách quyền riêng tư" (bắt buộc), và link tới trang chính sách.
 
@@ -422,9 +423,7 @@ Việc này chạy một lần trên máy dev, không nằm trong luồng của 
 | Ô | Giới hạn đề xuất |
 | --- | --- |
 | JD | 50–10.000 ký tự |
-| Project Pitch | 50–5.000 ký tự |
-| Skills | tối đa 1.000 ký tự |
-| CV | PDF, tối đa 5 MB, tối đa 10 trang |
+| CV | PDF, DOCX hoặc TEX, bắt buộc, tối đa 5 MB (PDF tối đa 10 trang) |
 | Đồng ý | bắt buộc tích |
 
 Các giới hạn nằm trong `src/core/config.py` để chỉnh được. Chúng vừa giữ chất lượng đầu vào, vừa chặn prompt quá dài làm tăng chi phí.
@@ -435,21 +434,21 @@ Các giới hạn nằm trong `src/core/config.py` để chỉnh được. Chún
 
 **Trình duyệt gửi:** request multipart gồm các ô, file CV, cờ đồng ý, và token chống bot (header `X-Bot-Check-Token`, khi bật).
 
-**`frontend` (nginx):** thấy đường dẫn `/api/**` nên chuyển request sang `api` (và gắn `X-Forwarded-For`). Trên cloud, việc này do CDN hoặc load balancer làm; nếu dịch vụ chạy container được scale về 0 thì lần đầu có khởi động lạnh vài giây.
+**`frontend` (nginx):** thấy đường dẫn `/api/**` nên chuyển request sang `interviewer` (và gắn `X-Forwarded-For`). Trên cloud, việc này do CDN hoặc load balancer làm; nếu dịch vụ chạy container được scale về 0 thì lần đầu có khởi động lạnh vài giây.
 
-**`api` xử lý theo thứ tự:**
+**`interviewer` xử lý theo thứ tự:**
 
 1. **Middleware chung:** gắn `request_id`; giới hạn kích thước body; với request thay đổi dữ liệu thì kiểm tra header `Origin` đúng domain của app.
 2. **Chống bot:** xác minh token chống bot với dịch vụ đã chọn (chưa chốt, mục 14). Sai hoặc thiếu thì trả `401`. Local để tắt bằng cấu hình.
 3. **Cầu dao:** đọc bảng `runtime_config` (cache 30 giây). Nếu `accept_new_sessions = false` thì trả `503` kèm thông báo bảo trì.
-4. **Rate limit theo IP:** lấy IP client từ `X-Forwarded-For`, băm kèm salt rồi tăng bộ đếm trong bảng `rate_limits` (khóa `{ip_hash}_{khung_giờ}`) bằng một câu `INSERT ... ON CONFLICT DO UPDATE SET count = count + 1 RETURNING count`, nguyên tử nên không bị đếm sai khi chạy nhiều bản sao `api`. Quá ngưỡng (đề xuất 3 phiên/giờ/IP) thì trả `429`.
+4. **Rate limit theo IP:** lấy IP client từ `X-Forwarded-For`, băm kèm salt rồi tăng bộ đếm trong bảng `rate_limits` (khóa `{ip_hash}_{khung_giờ}`) bằng một câu `INSERT ... ON CONFLICT DO UPDATE SET count = count + 1 RETURNING count`, nguyên tử nên không bị đếm sai khi chạy nhiều bản sao `interviewer`. Quá ngưỡng (đề xuất 3 phiên/giờ/IP) thì trả `429`. Yêu cầu bị từ chối vì đầu vào sai trước khi gọi LLM (CV hỏng, sai định dạng, JD quá ngắn sau khi ẩn PII, thiếu đồng ý…) được trả lại lượt (`release_rate_limit`) để ứng viên sửa rồi gửi lại, tối đa `INPUT_ERRORS_PER_IP_PER_HOUR` (mặc định 10) lần mỗi giờ, đếm ở bucket riêng `{bucket}_input_errors`; quá mức đó thì lỗi đầu vào cũng tính lượt. Chỉ các mã trong danh sách trắng `_REFUNDABLE_INPUT_CODES` (`src/api/routes/sessions.py`) được trả lượt; mã phát sinh sau LLM như `cv_no_projects` luôn bị tính.
 5. **Phòng chờ:** đếm số phiên đang hoạt động (`status` thuộc `planning`, `ready`, `interviewing` và `last_activity_at` trong 15 phút gần nhất) bằng `SELECT count(*)` có chỉ mục `(status, last_activity_at)`. Không dùng một bộ đếm chung cập nhật ở mỗi request, vì dòng đó sẽ bị các transaction tranh khóa. Nếu vượt `max_active_sessions` thì trả `503` kèm `Retry-After`; frontend hiện màn hình chờ và tự thử lại.
-6. **Kiểm tra dữ liệu:** Pydantic kiểm tra độ dài và kiểu. CV được đọc thẳng vào bytes trong bộ nhớ (không qua cơ chế spool ra file tạm của `UploadFile`), kiểm tra magic bytes `%PDF`, rồi mở bằng PyMuPDF từ bytes, có giới hạn số trang và timeout. CV dạng ảnh scan thì báo An nhập tay.
-7. **Ẩn PII và thuộc tính nhạy cảm** trên JD, Pitch, Skills, text CV: regex (email, số điện thoại, link, ngày sinh), Presidio (tên, địa chỉ tiếng Anh), `underthesea` (tên, địa chỉ tiếng Việt), cộng danh sách từ khóa cho tên trường, giới tính, tuổi, quê quán. Thay bằng nhãn `[NAME]`, `[EMAIL]`, `[PHONE]`, `[SCHOOL]`… Mục đích kép: bảo vệ quyền riêng tư và giữ cho việc chấm không bị thiên lệch theo trường hay lý lịch.
-8. **Trích project và skills từ CV:** một lời gọi LLM (vai model nhỏ) trên text CV *đã ẩn PII*, chỉ trả về hai trường `projects` và `skills` (allow-list). Bytes CV và text CV gốc bị bỏ khi request kết thúc.
+6. **Kiểm tra dữ liệu:** Pydantic kiểm tra độ dài và kiểu. CV (field multipart `cv`, bắt buộc, thiếu thì `422 cv_required`) được đọc thẳng vào bytes trong bộ nhớ (không qua cơ chế spool ra file tạm của `UploadFile`) và nhận diện theo magic bytes, không tin đuôi file hay content-type: `%PDF` mở bằng PyMuPDF (giới hạn số trang); zip `PK\x03\x04` có `word/document.xml` là DOCX (chặn zip bomb: tổng giải nén ≤ `CV_DOCX_MAX_UNPACKED_BYTES` = 20 MB, ≤ `CV_DOCX_MAX_ENTRIES` = 1.000 entry, rồi `python-docx` đọc từ BytesIO); chữ ký OLE là `.doc` đời cũ (từ chối); còn lại thử đọc như LaTeX (UTF-8, có `\documentclass` hoặc `\begin{document}`, bỏ chú thích, `pylatexenc` đổi sang chữ; `\input` file con không được hỗ trợ). Mọi ca lỗi trả `422` với mã riêng để ứng viên gửi lại: `cv_required`, `cv_unsupported_format`, `cv_legacy_doc`, `cv_too_large`, `cv_too_many_pages`, `cv_unreadable` (hỏng, zip bomb), `cv_encrypted`, `cv_no_text_layer` (PDF scan), `cv_empty`, `cv_no_projects`. Lỗi LLM tạm thời khi trích CV là lỗi khác (`502/503`), không phải lỗi CV.
+7. **Ẩn PII và thuộc tính nhạy cảm** trên JD và text CV (mọi định dạng): regex (email, số điện thoại, link, ngày sinh), Presidio (tên, địa chỉ tiếng Anh), `underthesea` (tên, địa chỉ tiếng Việt), cộng danh sách từ khóa cho tên trường, giới tính, tuổi, quê quán. Thay bằng nhãn `[NAME]`, `[EMAIL]`, `[PHONE]`, `[SCHOOL]`… Mục đích kép: bảo vệ quyền riêng tư và giữ cho việc chấm không bị thiên lệch theo trường hay lý lịch.
+8. **Trích project và skills từ CV:** một lời gọi LLM (vai model nhỏ) trên text CV *đã ẩn PII*, chỉ trả về hai trường `projects` và `skills` (allow-list). Bytes CV và text CV gốc bị bỏ khi request kết thúc. CV không có dự án nào thì lỗi `422 cv_no_projects` ("Không tìm thấy dự án kỹ thuật nào trong CV, hãy bổ sung mục Projects rồi gửi lại"); không tạo phiên với hồ sơ rỗng.
 9. **Tạo phiên:**
    - `session_id = uuid4()`; `session_token = secrets.token_urlsafe(32)` (256 bit ngẫu nhiên).
-   - Ghi một dòng vào `interview.sessions`: `status = planning`, `token_hash = sha256(token)`, dữ liệu đã ẩn PII, ngôn ngữ, `consent_at`, `expires_at = now + 24h`.
+   - Ghi một dòng vào `interview.sessions`: `status = planning`, `token_hash = sha256(token)`, dữ liệu đã ẩn PII, ngôn ngữ (`technical_language`, `hr_language`), `consent_at`, `expires_at = now + 24h`.
 10. **Đẩy việc lập kế hoạch:** qua cổng `TaskQueue`, thêm một dòng vào bảng `jobs` (`kind = plan`, `dedupe_key = plan:{session_id}`) **trong cùng transaction** với việc tạo phiên. Khóa `dedupe_key` là duy nhất nên bấm hai lần cũng không lập kế hoạch hai lần. Job chỉ chứa `session_id`, không có nội dung.
 11. **Trả về** `202 Accepted` với `{session_id, status: "planning"}` và đặt cookie:
     - Tên `__session`. Chọn tên này vì một số CDN của cloud chỉ chuyển tiếp đúng cookie có tên này xuống backend (mục 13.4), nên giữ nguyên thì đổi cloud không phải đổi cookie.
@@ -461,35 +460,35 @@ Các giới hạn nằm trong `src/core/config.py` để chỉnh được. Chún
 
 **Lỗi có thể gặp:** `401` (chống bot), `413` (file quá lớn), `422` (dữ liệu sai, CV không đọc được), `429` (rate limit), `503` (phòng chờ hoặc bảo trì). Frontend hiện thông báo tiếng Việt dễ hiểu cho từng mã.
 
-### 7.5. Agent 1 lập kế hoạch: `worker` chạy job `plan`
+### 7.5. Agent 1 lập kế hoạch: `evaluator` chạy job `plan`
 
 **An thấy:** vẫn là màn hình "Đang chuẩn bị…", có thanh tiến độ ước lượng. Thường mất 20–60 giây.
 
-**`TaskQueue`:** `worker` lấy job `plan` từ bảng `jobs` bằng `SELECT ... FOR UPDATE SKIP LOCKED` (6.2). Số job chạy song song bị chặn bởi `WORKER_CONCURRENCY`, đây là một van giãn tải (mục 9).
+**`TaskQueue`:** `evaluator` lấy job `plan` từ bảng `jobs` bằng `SELECT ... FOR UPDATE SKIP LOCKED` (6.2). Số job chạy song song bị chặn bởi `WORKER_CONCURRENCY`, đây là một van giãn tải (mục 9).
 
-**`worker` xử lý** (chi tiết GenAI ở TECHNICAL_DESIGN, Bước 3):
+**`evaluator` xử lý** (chi tiết GenAI ở TECHNICAL_DESIGN, Bước 3):
 
 1. Đọc `interview.sessions`; nếu `status` khác `planning` thì đánh dấu job xong và kết thúc ngay (việc đã chạy rồi, tránh làm lại).
-2. **Tách nhu cầu và viết truy vấn** (`agent1_evaluator/needs.py`, một lời gọi LLM, schema `NeedsExtraction`): mỗi nhu cầu đúng một ý, kèm câu trích làm bằng chứng, topic (6 nhóm + `Other`), mức độ, mức ưu tiên, và 2–3 truy vấn ngắn song ngữ. Nhu cầu nguồn JD chính là `jd_requirements` có `id`. Không có Skills thì suy ra từ Pitch và JD. Code loại nhu cầu có câu trích không nằm trong đầu vào và gộp nhu cầu trùng; từ điển thuật ngữ bổ sung những gì LLM bỏ sót.
+2. **Tách nhu cầu và viết truy vấn** (`agent1_evaluator/needs.py`, một lời gọi LLM, schema `NeedsExtraction`): mỗi nhu cầu đúng một ý, kèm câu trích làm bằng chứng, topic (6 nhóm + `Other`), mức độ, mức ưu tiên, và 2–3 truy vấn ngắn song ngữ. Nhu cầu nguồn JD chính là `jd_requirements` có `id`. Không có skills trong CV thì suy ra từ dự án CV và JD. Code loại nhu cầu có câu trích không nằm trong đầu vào và gộp nhu cầu trùng; từ điển thuật ngữ bổ sung những gì LLM bỏ sót.
 3. **Tra kho RAG** (code, không phải LLM) cho từng truy vấn: hybrid BM25 + dense, gộp bằng RRF, cộng điểm RRF mềm cho mẩu đúng topic của nhu cầu (`RAG_TOPIC_BOOST_WEIGHT`; nhu cầu `Other` thì không cộng, topic thưa thì kết quả toàn kho tự lấp chỗ trống), lấy top-k và gom theo từng nhu cầu.
-4. **Lập danh sách chủ đề và chọn nguồn câu hỏi:** mỗi chủ đề gắn một giai đoạn, các `jd_requirement_id` nó phủ, câu seed (giai đoạn 1, 3, 6) và `probe_hints`. LLM nhận top-k của từng nhu cầu, quyết định **dùng lại** câu `reviewed` hay **sinh mới** (điểm RRF không phải độ liên quan tuyệt đối nên không đặt ngưỡng trên nó; dùng LLM xác nhận kèm ngưỡng cosine tối thiểu).
+4. **Lập danh sách chủ đề và chọn nguồn câu hỏi:** mỗi chủ đề gắn một giai đoạn, các `jd_requirement_id` nó phủ, câu seed (giai đoạn 1, 3, 6; seed giai đoạn 1 và 6 viết theo ngôn ngữ phần HR, các seed còn lại theo ngôn ngữ kỹ thuật) và `probe_hints`. LLM nhận top-k của từng nhu cầu, quyết định **dùng lại** câu `reviewed` hay **sinh mới** (điểm RRF không phải độ liên quan tuyệt đối nên không đặt ngưỡng trên nó; dùng LLM xác nhận kèm ngưỡng cosine tối thiểu).
 5. Sinh rubric từng chủ đề: mỗi chủ đề một lời gọi LLM (vai model mạnh), chạy song song bằng `asyncio`. Có câu `reviewed` khớp trong kho thì dùng lại; không có thì sinh mới, lấy câu gần nhất trong kho làm ví dụ mẫu, và đánh dấu `generated`.
 6. Code hậu kiểm:
    - Chuẩn hóa tổng điểm key mỗi chủ đề về đúng 10.
    - Kiểm tra độ phủ JD lớp 1; thiếu thì gọi bổ sung.
    - Kiểm tra rò rỉ ngay lúc tạo: so từng `probe_hint` với keys/traps (khớp chuỗi gần đúng + cosine); quá giống thì sinh lại hint.
-   - Dựng glossary cho STT, **chỉ** từ Pitch, Skills và JD, không lấy từ keys.
+   - Dựng glossary cho STT, **chỉ** từ skills và dự án CV và JD, không lấy từ keys.
    - Lưu đối chiếu sơ bộ "yêu cầu JD nào đã có minh chứng trong hồ sơ" vào plan, để dùng cho bản đồ khớp JD trong báo cáo.
 7. Qua `SealedStore`, ghi `SealedRubric` vào `sealed.rubrics` trước; rồi qua `SessionStore`, ghi `PublicInterviewPlan` vào `interview.sessions.plan` và đặt `status = ready`. Hai database là hai kết nối khác nhau nên không có transaction chung; thứ tự này bảo đảm phiên chỉ "sẵn sàng" khi rubric đã nằm an toàn (nếu bước sau lỗi, job được thử lại và ghi đè rubric theo `session_id`).
-8. Đánh dấu job `done`. Nếu lỗi (provider LLM 5xx, timeout), đặt lại job `queued` với `run_after` tăng dần để thử lại (đề xuất tối đa 3 lần, backoff từ 10 giây). Lần cuối vẫn lỗi thì job `failed` và `worker` đặt phiên `status = failed`.
+8. Đánh dấu job `done`. Nếu lỗi (provider LLM 5xx, timeout), đặt lại job `queued` với `run_after` tăng dần để thử lại (đề xuất tối đa 3 lần, backoff từ 10 giây). Lần cuối vẫn lỗi thì job `failed` và `evaluator` đặt phiên `status = failed`.
 
 **Trình duyệt:** gọi `GET /api/v1/sessions/{id}` mỗi 2 giây (giãn dần nếu lâu). Thấy `ready` thì hiện nút "Vào phòng phỏng vấn". Thấy `failed` thì hiện "Xin lỗi, chưa chuẩn bị được buổi phỏng vấn, vui lòng thử lại".
 
 ### 7.6. Bắt đầu phỏng vấn: `POST /api/v1/sessions/{id}/start`
 
-**An thấy:** màn hình phỏng vấn. Câu hỏi đầu tiên bằng tiếng Anh, mời An giới thiệu bản thân và project. Có đồng hồ đếm thời gian và chỉ báo giai đoạn (1/6).
+**An thấy:** màn hình phỏng vấn. Câu hỏi đầu tiên theo ngôn ngữ phần HR (mặc định tiếng Anh), mời An giới thiệu bản thân và project. Có đồng hồ đếm thời gian và chỉ báo giai đoạn (1/6).
 
-**`api` xử lý:**
+**`interviewer` xử lý:**
 1. Xác thực cookie: tách `session_id` và token; `session_id` phải trùng với đường dẫn; `sha256(token)` phải khớp `token_hash` (so sánh hằng thời gian bằng `hmac.compare_digest`).
 2. Một lần ghi có kiểm `version` (khóa lạc quan, xem 5.1 và 10.8): `status` phải là `ready`. Đặt `status = interviewing`, `state.started_at = now`, giai đoạn 1.
 3. Agent 2 (vai model nhanh) dựng câu hỏi đầu từ câu seed của giai đoạn 1 trong `PublicInterviewPlan`.
@@ -509,7 +508,7 @@ Các giới hạn nằm trong `src/core/config.py` để chỉnh được. Chún
 ```mermaid
 sequenceDiagram
     participant B as Trình duyệt
-    participant A as api
+    participant A as interviewer
     participant F as PostgreSQL interview
     participant S as Provider STT
     participant L as Provider LLM
@@ -527,12 +526,12 @@ sequenceDiagram
     A-->>B: Transcript và câu hỏi kế
 ```
 
-**`api` xử lý chi tiết:**
+**`interviewer` xử lý chi tiết:**
 
 1. **Xác thực và giới hạn:** cookie như 7.6, kiểm tra `Origin`, rate limit theo phiên (đề xuất tối thiểu 2 giây giữa hai lần gửi), giới hạn audio (tối đa 2 phút, 6 MB) và text (tối đa 3.000 ký tự).
 2. **Kiểm tra lượt:** đọc phiên. `status` phải là `interviewing`. `turn_id` phải đúng `current_turn_id`. Nếu lượt này đã có câu trả lời (An bấm gửi hai lần, hoặc mạng chập chờn nên trình duyệt gửi lại) thì trả lại kết quả đã lưu, không xử lý lần hai.
-3. **Kiểm tra trần thời gian:** nếu đã quá khoảng 30 phút kể từ `started_at`, vẫn nhận câu trả lời này rồi chuyển sang kết thúc (bước 10).
-4. **STT** qua port `SpeechToText`: audio đọc bằng `await request.body()` nên chỉ nằm trong RAM; ngôn ngữ `en` cho giai đoạn 1, từ giai đoạn 2 theo công tắc (An chọn `vi`); kèm glossary từ plan. Kết quả là transcript. **MVP không có bước LLM dọn lỗi riêng** (TECHNICAL_DESIGN, Bước 5).
+3. **Kiểm tra trần thời gian (chỉ khi bật):** mặc định `INTERVIEW_TIME_LIMIT_MINUTES` để trống nên bỏ qua bước này. Nếu người vận hành đặt trần (5–180 phút) và đã quá trần kể từ `started_at`, vẫn nhận câu trả lời này rồi chuyển sang kết thúc (bước 10).
+4. **STT** qua port `SpeechToText`: audio đọc bằng `await request.body()` nên chỉ nằm trong RAM; ngôn ngữ theo giai đoạn: giai đoạn 1 và 6 theo `hr_language`, giai đoạn 2 đến 5 theo `technical_language`; kèm glossary từ plan. Kết quả là transcript. **MVP không có bước LLM dọn lỗi riêng** (TECHNICAL_DESIGN, Bước 5).
 5. **Ẩn PII và thuộc tính nhạy cảm** trên transcript, vì An có thể tự nói tên mình hoặc tên trường. Biến chứa audio ra khỏi phạm vi và bị thu hồi; audio không được ghi đi đâu.
 6. **Agent 2 ra quyết định:** dựng prompt *chỉ* từ `PublicInterviewPlan`, mục tiêu giai đoạn hiện tại, lịch sử các lượt (đã ẩn PII) và câu trả lời mới bọc trong thẻ `<candidate_answer>`. Một lời gọi LLM vai model nhanh, trả về `InterviewerDecision` theo schema (TECHNICAL_DESIGN, Bước 4):
    `answer_assessment` → `topic_status` → `jd_requirements_answered` → `action` → `probe_type` → `question`. Nếu sau này bật sửa thuật ngữ thì thêm trường `term_corrections`; code chỉ áp dụng chỗ sửa có từ gốc trong transcript và từ mới thuộc glossary.
@@ -541,11 +540,11 @@ sequenceDiagram
    | Luật | Code làm gì |
    | --- | --- |
    | Tối đa 2 lượt hỏi vặn mỗi câu chính | LLM muốn hỏi vặn lần 3 thì đổi thành câu chính mới |
-   | Trần cứng khoảng 30 phút hoặc 10 câu chính | Chạm trần thì kết thúc |
+   | Trần cứng 10 câu chính (`MAX_MAIN_QUESTIONS`), cộng trần thời gian nếu bật `INTERVIEW_TIME_LIMIT_MINUTES` | Chạm trần thì kết thúc |
    | Giai đoạn 5 (độ phủ JD) | Trước giai đoạn 5, code tính các yêu cầu JD chưa phủ; danh sách rỗng thì bỏ qua giai đoạn 5 |
    | Một yêu cầu JD chỉ tính là đã phủ khi ứng viên đã trả lời về nó | Chỉ cập nhật bảng phủ JD từ `jd_requirements_answered` của lượt có câu trả lời |
    | Kết thúc sớm | Chỉ khi xong mọi giai đoạn, phủ đủ JD và không còn chủ đề "chưa rõ" |
-   | Ngôn ngữ | Giai đoạn 1 luôn tiếng Anh, từ giai đoạn 2 theo công tắc |
+   | Ngôn ngữ | Giai đoạn 1 và 6 theo `hr_language` (mặc định `en`), giai đoạn 2 đến 5 theo `technical_language` (mặc định `vi`) |
 
 8. **Ghi trong một transaction** (đã khóa dòng phiên): cập nhật dòng `turns` của lượt này (transcript, cờ, nhận xét); cập nhật `sessions.state` (giai đoạn, bộ đếm, trạng thái chủ đề, bảng phủ JD), `last_activity_at`.
     - Nếu hỏi tiếp: thêm một dòng `turns` với câu hỏi mới và đặt `current_turn_id`.
@@ -581,17 +580,17 @@ Nếu đo thấy chậm: tách Agent 2 thành hai lời gọi (quyết định d
 | Tình huống | Hệ thống làm gì |
 | --- | --- |
 | An tải lại trang | Cookie còn nên `GET /sessions/{id}` trả về giai đoạn và câu hỏi đang chờ; An tiếp tục đúng chỗ |
-| An đóng tab, 10 phút sau mở lại | Như trên, miễn chưa quá trần 30 phút |
-| An quay lại sau khi quá trần 30 phút | Lần gọi đầu tiên chuyển phiên sang `scoring` với các lượt đã có |
+| An đóng tab, 10 phút sau mở lại | Như trên (nếu có bật trần thời gian thì phải chưa quá trần) |
+| An quay lại sau khi quá trần thời gian (chỉ khi bật trần) | Lần gọi đầu tiên chuyển phiên sang `scoring` với các lượt đã có |
 | An bỏ đi hẳn | Không chấm (tiết kiệm tiền). Job dọn xóa phiên sau 24 giờ kể từ lần hoạt động cuối |
 | An bấm "Kết thúc sớm" | `POST /finish` chuyển sang `scoring`; báo cáo ghi rõ phần chưa phủ |
 | An mở hai tab | Cùng một cookie và một phiên. Gửi trùng lượt được chặn nhờ `turn_id` |
 
-### 7.9. Kết thúc và chấm điểm: `worker` chạy job `score`
+### 7.9. Kết thúc và chấm điểm: `evaluator` chạy job `score`
 
 **An thấy:** "Đang chấm điểm…", thường mất 30–90 giây. Trình duyệt hỏi lại trạng thái mỗi 2–3 giây.
 
-**`worker` xử lý** (chi tiết GenAI ở TECHNICAL_DESIGN, Bước 6):
+**`evaluator` xử lý** (chi tiết GenAI ở TECHNICAL_DESIGN, Bước 6):
 
 1. Lấy job `score` từ bảng `jobs`. `status` của phiên phải là `scoring`, nếu không thì bỏ qua (job chạy lại cũng an toàn).
 2. **Mở niêm phong:** qua `SealedStore` đọc `sealed.rubrics`, và qua `SessionStore` đọc toàn bộ các dòng `turns` của phiên.
@@ -627,25 +626,25 @@ Nếu đo thấy chậm: tách Agent 2 thành hai lời gọi (quyết định d
 11. Nút "Tải báo cáo": trình duyệt tự tạo file Markdown hoặc PDF trên máy, server không lưu thêm bản nào.
 12. Nút "Xóa dữ liệu của tôi ngay".
 
-**`api`:** xác thực cookie, `status` phải là `done`, đọc dòng `reports` của phiên và trả qua `response_model` của báo cáo. Báo cáo chứa key và bẫy của *phiên này*, đây là đầu ra được thiết kế sẵn; phiên đã đóng nên không trả lời tiếp được nữa.
+**`interviewer`:** xác thực cookie, `status` phải là `done`, đọc dòng `reports` của phiên và trả qua `response_model` của báo cáo. Báo cáo chứa key và bẫy của *phiên này*, đây là đầu ra được thiết kế sẵn; phiên đã đóng nên không trả lời tiếp được nữa.
 
 ### 7.11. Xóa dữ liệu
 
 **Xóa ngay:** An bấm nút.
-1. `DELETE /api/v1/sessions/{id}`: `api` xác thực, rồi trong một transaction xóa dòng `interview.sessions` (các dòng `turns` và `reports` đi theo nhờ `ON DELETE CASCADE`) và thêm job `purge` (`dedupe_key = purge:{session_id}`).
-2. `api` không có quyền kết nối database `sealed`, nên `worker` lấy job `purge` và xóa dòng `sealed.rubrics` của phiên.
-3. `api` trả `202` và xóa cookie. Trình duyệt về trang chủ, thông báo "Đã xóa toàn bộ dữ liệu buổi phỏng vấn".
+1. `DELETE /api/v1/sessions/{id}`: `interviewer` xác thực, rồi trong một transaction xóa dòng `interview.sessions` (các dòng `turns` và `reports` đi theo nhờ `ON DELETE CASCADE`) và thêm job `purge` (`dedupe_key = purge:{session_id}`).
+2. `interviewer` không có quyền kết nối database `sealed`, nên `evaluator` lấy job `purge` và xóa dòng `sealed.rubrics` của phiên.
+3. `interviewer` trả `202` và xóa cookie. Trình duyệt về trang chủ, thông báo "Đã xóa toàn bộ dữ liệu buổi phỏng vấn".
 
-**Tự động:** nếu An không bấm, vòng lặp dọn trong `worker` chạy mỗi giờ và xóa mọi dòng có `expires_at` đã qua (`DELETE ... WHERE expires_at < now()`), ở cả hai database. Đây là cơ chế duy nhất, không có lớp TTL dự phòng của nền tảng (5.2).
+**Tự động:** nếu An không bấm, vòng lặp dọn trong `evaluator` chạy mỗi giờ và xóa mọi dòng có `expires_at` đã qua (`DELETE ... WHERE expires_at < now()`), ở cả hai database. Đây là cơ chế duy nhất, không có lớp TTL dự phòng của nền tảng (5.2).
 
 ### 7.12. Tổng kết số lời gọi của một buổi
 
 | Pha | Lời gọi LLM | Lời gọi STT | Chạy ở |
 | --- | --- | --- | --- |
-| Tạo phiên | 0–1 (trích CV) | 0 | `api` |
-| Lập kế hoạch | khoảng 8–14 (1 lời gọi tách nhu cầu + lập chủ đề + rubric song song) | 0 | `worker` |
-| Phỏng vấn (15–30 lượt) | khoảng 15–30 (1 mỗi lượt, không có bước dọn riêng) | 15–30 | `api` |
-| Chấm điểm | khoảng 10–15 (có loạt song song) | 0 | `worker` |
+| Tạo phiên | 0–1 (trích CV) | 0 | `interviewer` |
+| Lập kế hoạch | khoảng 8–14 (1 lời gọi tách nhu cầu + lập chủ đề + rubric song song) | 0 | `evaluator` |
+| Phỏng vấn (15–30 lượt) | khoảng 15–30 (1 mỗi lượt, không có bước dọn riêng) | 15–30 | `interviewer` |
+| Chấm điểm | khoảng 10–15 (có loạt song song) | 0 | `evaluator` |
 | **Tổng** | **khoảng 35–60** | **15–30** | |
 
 Đây là con số dùng để tính chi phí (mục 13.7) và hạn mức provider cần có (mục 9).
@@ -658,11 +657,11 @@ Không hệ thống nào chống hack được tuyệt đối. Thiết kế dùn
 
 | Mục tiêu tấn công | Lớp chặn chính |
 | --- | --- |
-| **Đốt tiền**: viết script tạo phiên và gọi API liên tục | chống bot (reCAPTCHA hoặc tương đương), rate limit theo IP và theo phiên, phòng chờ, trần mỗi phiên (30 phút, 10 câu chính), giới hạn chi tiêu bên provider, cảnh báo ngân sách, cầu dao `accept_new_sessions` |
-| **Xem đáp án** | Agent 2 không có rubric trong context; role `api_app` không có quyền kết nối database `sealed`; API chỉ trả model công khai; test quét OpenAPI; session token 256 bit |
+| **Đốt tiền**: viết script tạo phiên và gọi API liên tục | chống bot (reCAPTCHA hoặc tương đương), rate limit theo IP và theo phiên, phòng chờ, trần mỗi phiên (10 câu chính, trần thời gian tùy chọn), chế độ BYOK để người dùng tự trả tiền LLM/STT (8.5), giới hạn chi tiêu bên provider, cảnh báo ngân sách, cầu dao `accept_new_sessions` |
+| **Xem đáp án** | Agent 2 không có rubric trong context; role `interviewer_app` không có quyền kết nối database `sealed`; API chỉ trả model công khai; test quét OpenAPI; session token 256 bit |
 | **Gian lận điểm** bằng prompt injection | Dữ liệu người dùng bọc trong thẻ; LLM chấm chỉ phán từng key kèm trích dẫn; code kiểm chứng trích dẫn và tự tính điểm; eval có ca injection |
-| **Đọc dữ liệu người khác** (IDOR) | Mọi endpoint kiểm tra cookie khớp `session_id` trong đường dẫn; trình duyệt không có đường nào tới PostgreSQL (chỉ `api` và `worker` kết nối); `Cache-Control: no-store` |
-| **Chiếm hạ tầng, lộ khóa** | Local: `.env` không commit; `SEALED_DATABASE_URL` chỉ có trong môi trường của `worker`. Cloud: secret manager của cloud, mỗi dịch vụ chỉ đọc secret của mình; mỗi dịch vụ một role database tối thiểu quyền; CI đăng nhập cloud không khóa dài hạn (OIDC) khi có CD; gitleaks; container chạy user không phải root |
+| **Đọc dữ liệu người khác** (IDOR) | Mọi endpoint kiểm tra cookie khớp `session_id` trong đường dẫn; trình duyệt không có đường nào tới PostgreSQL (chỉ `interviewer` và `evaluator` kết nối); `Cache-Control: no-store` |
+| **Chiếm hạ tầng, lộ khóa** | Local: `.env` không commit; `SEALED_DATABASE_URL` chỉ có trong môi trường của `evaluator`. Cloud: secret manager của cloud, mỗi dịch vụ chỉ đọc secret của mình; mỗi dịch vụ một role database tối thiểu quyền; CI đăng nhập cloud không khóa dài hạn (OIDC) khi có CD; gitleaks; container chạy user không phải root |
 | **Tấn công web thông thường** | XSS: React tự escape, cấm `dangerouslySetInnerHTML`, nội dung do LLM sinh luôn hiển thị dạng text, CSP chặt. CSRF: cookie `SameSite=Strict` + kiểm tra `Origin`. Clickjacking: `X-Frame-Options: DENY` |
 | **Upload độc** | Giới hạn kích thước và thời lượng, kiểm tra magic bytes, parse trong bộ nhớ có giới hạn trang và timeout |
 | **Chuỗi cung ứng**: thư viện hoặc action bị cài mã độc | Khóa phiên bản (`uv.lock`, `package-lock.json`), ghim action theo SHA, Dependabot, `pip-audit`, `npm audit`, quét ảnh Docker bằng Trivy |
@@ -682,19 +681,19 @@ Không hệ thống nào chống hack được tuyệt đối. Thiết kế dùn
 
 **Lớp 3 – Dữ liệu**
 - Ẩn PII trước mọi lần lưu, gửi LLM hay ghi log.
-- PostgreSQL không nhận kết nối từ trình duyệt. Local chỉ bind `127.0.0.1`; cloud đặt trong mạng riêng, không có địa chỉ công khai, chỉ `api` và `worker` được kết nối, bắt buộc TLS.
-- Rubric nằm ở database riêng, quyền kết nối theo database (`REVOKE CONNECT ... FROM PUBLIC`, chỉ `worker_app` được vào `sealed`).
-- Cột `expires_at` + job dọn mỗi giờ trong `worker`. PostgreSQL managed trên cloud mã hóa đĩa lúc lưu (bật khi tạo instance); trên máy dev nên bật mã hóa ổ đĩa của hệ điều hành. **Cố ý không bật sao lưu** cho dữ liệu phiên, vì đây là dữ liệu tạm và đã hứa xóa (xem lưu ý ở 5.2).
+- PostgreSQL không nhận kết nối từ trình duyệt. Local chỉ bind `127.0.0.1`; cloud đặt trong mạng riêng, không có địa chỉ công khai, chỉ `interviewer` và `evaluator` được kết nối, bắt buộc TLS.
+- Rubric nằm ở database riêng, quyền kết nối theo database (`REVOKE CONNECT ... FROM PUBLIC`, chỉ `evaluator_app` được vào `sealed`).
+- Cột `expires_at` + job dọn mỗi giờ trong `evaluator`. PostgreSQL managed trên cloud mã hóa đĩa lúc lưu (bật khi tạo instance); trên máy dev nên bật mã hóa ổ đĩa của hệ điều hành. **Cố ý không bật sao lưu** cho dữ liệu phiên, vì đây là dữ liệu tạm và đã hứa xóa (xem lưu ý ở 5.2).
 
 **Lớp 4 – Quyền database và hạ tầng**
 
 | Role PostgreSQL | Quyền |
 | --- | --- |
-| `api_app` | `CONNECT` **chỉ vào `interview`**. Trên `interview`: `SELECT`, `INSERT`, `UPDATE`, `DELETE` ở các bảng phiên (`sessions`, `turns`, `reports`, `feedback`, `rate_limits`); `SELECT` ở `runtime_config`; `SELECT`, `INSERT` ở `jobs` (thêm việc, không sửa hay xóa việc). **Không có `CONNECT` vào `sealed`.** Không phải superuser, không tạo được bảng |
-| `worker_app` | `CONNECT` vào cả `interview` và `sealed`; đọc ghi các bảng cần thiết của cả hai (kể cả cập nhật `jobs`, đọc `runtime_config`). Không phải superuser, không tạo được bảng |
-| Role chủ sở hữu (superuser của instance hoặc `*_owner`) | Chỉ dùng lúc khởi tạo và migration schema. Mật khẩu này không đưa vào môi trường của `api` hay `worker` |
+| `interviewer_app` | `CONNECT` **chỉ vào `interview`**. Trên `interview`: `SELECT`, `INSERT`, `UPDATE`, `DELETE` ở các bảng phiên (`sessions`, `turns`, `reports`, `feedback`, `rate_limits`); `SELECT` ở `runtime_config`; `SELECT`, `INSERT` ở `jobs` (thêm việc, không sửa hay xóa việc). **Không có `CONNECT` vào `sealed`.** Không phải superuser, không tạo được bảng |
+| `evaluator_app` | `CONNECT` vào cả `interview` và `sealed`; đọc ghi các bảng cần thiết của cả hai (kể cả cập nhật `jobs`, đọc `runtime_config`). Không phải superuser, không tạo được bảng |
+| Role chủ sở hữu (superuser của instance hoặc `*_owner`) | Chỉ dùng lúc khởi tạo và migration schema. Mật khẩu này không đưa vào môi trường của `interviewer` hay `evaluator` |
 
-Mật khẩu của `api_app` và `worker_app` là hai giá trị riêng. Dịch vụ `api` chỉ được cấp `SESSION_DATABASE_URL`; chỉ `worker` được cấp thêm `SEALED_DATABASE_URL`. Khi deploy lên cloud, đường cấp quyền này thêm một lớp nữa: mỗi dịch vụ chỉ đọc được secret của mình (mục 13).
+Mật khẩu của `interviewer_app` và `evaluator_app` là hai giá trị riêng. Dịch vụ `interviewer` chỉ được cấp `SESSION_DATABASE_URL`; chỉ `evaluator` được cấp thêm `SEALED_DATABASE_URL`. Khi deploy lên cloud, đường cấp quyền này thêm một lớp nữa: mỗi dịch vụ chỉ đọc được secret của mình (mục 13).
 
 **Lớp 5 – Chuỗi cung ứng:** gitleaks (đã có trong CI), Dependabot cho uv, npm, GitHub Actions (và Terraform khi đã có `infra/`), `pip-audit`, `npm audit`, Trivy quét ảnh Docker, mọi action ghim theo SHA.
 
@@ -707,8 +706,8 @@ Mật khẩu của `api_app` và `worker_app` là hai giá trị riêng. Dịch 
 | Review mỗi PR | `reviewer` (chạy trên máy), `/review-pr`, checklist `docs/security_checklist.md` | Miễn phí |
 | Quét lộ khóa | gitleaks trong CI | Miễn phí |
 | Quét lỗ hổng web tự động | OWASP ZAP baseline scan vào bản dựng bằng `docker compose` trong CI (hoặc vào staging khi đã có cloud) | Miễn phí |
-| Thử tấn công bằng tay | Đọc phiên của người khác (đổi `session_id`), gửi lại request cũ, file quá lớn, PDF hỏng, prompt injection trong CV và câu trả lời, vi phạm CSP | Miễn phí |
-| Test quyền database | Test tích hợp trên PostgreSQL thật: `api_app` không kết nối được `sealed`, không sửa hay xóa được bảng `jobs`; `SEALED_DATABASE_URL` không có trong môi trường `api` | Miễn phí |
+| Thử tấn công bằng tay | Đọc phiên của người khác (đổi `session_id`), gửi lại request cũ, file quá lớn, PDF/DOCX hỏng, zip bomb, prompt injection trong CV và câu trả lời, vi phạm CSP | Miễn phí |
+| Test quyền database | Test tích hợp trên PostgreSQL thật: `interviewer_app` không kết nối được `sealed`, không sửa hay xóa được bảng `jobs`; `SEALED_DATABASE_URL` không có trong môi trường `interviewer` | Miễn phí |
 | Eval bảo mật | Rò rubric (mục tiêu 0), rò PII (mục tiêu 0), prompt injection (điểm không đổi) | Tốn tiền LLM, chạy trước khi phát hành |
 
 ### 8.4. Quyền riêng tư và pháp lý
@@ -718,6 +717,33 @@ Mật khẩu của `api_app` và `worker_app` là hai giá trị riêng. Dịch 
 - Chỉ chọn provider LLM/STT có điều khoản không dùng dữ liệu API để huấn luyện (Blueprint mục 9).
 - Không có tài khoản, không có hồ sơ dài hạn.
 
+### 8.5. Chế độ BYOK (khóa API của người dùng)
+
+BYOK (*bring your own key*) cho phép mở bản demo công khai mà server không trả tiền LLM/STT: người dùng tự nhập khóa của mình. Chế độ này **tắt mặc định** (`BYOK_ENABLED=false`); khi tắt, server bỏ qua hoàn toàn các header khóa bên dưới và chỉ dùng `LLM_API_KEY`/`STT_API_KEY` của mình.
+
+**Khóa nào, dùng vào đâu.**
+
+| Khóa | Bắt buộc | Header | Dùng ở | Lưu ở server |
+| --- | --- | --- | --- | --- |
+| Gemini (LLM) | Có, khi bật BYOK | `X-LLM-Api-Key` | Trích CV khi tạo phiên, Agent 2 (`start`, `answers`), Agent 1 lập kế hoạch và chấm điểm (`evaluator`) | Bản mã AES-256-GCM trong cột `sessions.llm_api_key_enc`, chỉ trong lúc phiên còn cần |
+| Groq (STT) | Không | `X-STT-Api-Key` | Nhận dạng giọng nói ở `answers` | **Không lưu**: chỉ dùng trong request |
+
+Không có khóa Groq thì phiên vẫn chạy nhưng gửi audio nhận `503 stt_unconfigured`; người dùng trả lời bằng cách gõ. Chưa hỗ trợ dùng Gemini làm STT (`stt_factory` chỉ có `groq`).
+
+**Luồng.**
+
+1. Giao diện gọi `GET /api/v1/config`. Nếu `byok_enabled` thì hiện ô nhập khóa Gemini (bắt buộc) và Groq (tùy chọn).
+2. Trình duyệt giữ khóa trong RAM và `sessionStorage` của tab (mất khi đóng tab, không dùng `localStorage` hay cookie) và gắn header ở `POST /sessions`, `POST /start`, `POST /answers`. CORS cho phép đúng hai header này.
+3. `interviewer` đọc header (khóa rỗng thì coi như không gửi; dài quá 256 ký tự hoặc có khoảng trắng/ký tự điều khiển thì `422 api_key_invalid`). BYOK bật mà thiếu khóa Gemini thì `422 llm_api_key_required`. Provider từ chối khóa thì `401 llm_auth_error` / `stt_auth_error`, với thông báo cố định, không lặp lại khóa.
+4. Khi tạo phiên, `interviewer` mã hóa khóa Gemini bằng `src/core/key_crypto.py`: AES-256-GCM, khóa AES = SHA-256 của `BYOK_ENCRYPTION_KEY`, nonce 12 byte ngẫu nhiên, **AAD = `session_id`** (bản mã chép sang phiên khác sẽ không giải mã được), định dạng `v1:<base64>`. Bản mã lưu ở `sessions.llm_api_key_enc` (migration `004_byok_keys.sql`).
+5. `evaluator` giải mã khi chạy job `plan` và `score` để dựng `LLMClient` riêng cho phiên. Sai AAD, bản mã hỏng hay thiếu `BYOK_ENCRYPTION_KEY` là lỗi vĩnh viễn: phiên `failed` với mã `byok_key_decrypt_failed`, `byok_key_invalid` hoặc `byok_key_missing`, không thử lại.
+6. **Xóa khóa:** `complete_with_report` (phiên `done`) và `mark_failed` (phiên `failed`) đặt `llm_api_key_enc = NULL` trong cùng câu `UPDATE` đổi trạng thái. Nút xóa dữ liệu và job dọn 24 giờ xóa cả dòng phiên. Phiên bỏ dở giữa chừng giữ bản mã tới khi job dọn xóa (tối đa 24 giờ sau lần hoạt động cuối).
+
+**Bất biến.**
+- Không log, không trả về API, không đưa vào thông báo lỗi: khóa gốc, bản mã và `BYOK_ENCRYPTION_KEY`. `SessionView` và OpenAPI không có trường nào chứa khóa.
+- Mất `BYOK_ENCRYPTION_KEY` chỉ làm hỏng các phiên đang chạy; đổi khóa (rotate) thì các phiên đang dở sẽ `failed` và người dùng tạo phiên mới.
+- Rò database `interview` không lộ khóa nếu `BYOK_ENCRYPTION_KEY` không rò cùng; vì vậy khóa này đi qua Secret Manager, không nằm trong ảnh Docker hay repo.
+
 ## 9. Scale và hiệu năng
 
 ### 9.1. Điểm nghẽn nằm ở đâu
@@ -725,8 +751,8 @@ Mật khẩu của `api_app` và `worker_app` là hai giá trị riêng. Dịch 
 | Thành phần | Tự scale? | Rủi ro khi user tăng đột biến | Cách xử lý |
 | --- | --- | --- | --- |
 | `frontend` (file tĩnh) | Có (nginx hoặc CDN) | Gần như không | Trên cloud đặt sau CDN |
-| `api` | Chạy được nhiều bản sao (state nằm ở PostgreSQL); local một bản | Chạm trần số bản sao; CPU và RAM (Presidio, spaCy) | Concurrency cao vì chủ yếu chờ I/O; nâng trần theo ngân sách |
-| `worker` | Thêm bản sao được (`SKIP LOCKED` chia việc) | Bị giới hạn bởi `WORKER_CONCURRENCY` | Đúng ý: số job chạy song song là van giãn tải. Mỗi bản sao cần từ 4 GiB RAM vì nạp model embedding |
+| `interviewer` | Chạy được nhiều bản sao (state nằm ở PostgreSQL); local một bản | Chạm trần số bản sao; CPU và RAM (Presidio, spaCy) | Concurrency cao vì chủ yếu chờ I/O; nâng trần theo ngân sách |
+| `evaluator` | Thêm bản sao được (`SKIP LOCKED` chia việc) | Bị giới hạn bởi `WORKER_CONCURRENCY` | Đúng ý: số job chạy song song là van giãn tải. Mỗi bản sao cần từ 4 GiB RAM vì nạp model embedding |
 | PostgreSQL | Không tự scale ngang (một instance) | Hết kết nối vì mỗi bản sao giữ một pool; dòng bị khóa tranh nhau | Pool nhỏ có trần; mỗi phiên một dòng và không có bộ đếm chung; khi cần thì dùng connection pooler (PgBouncer hoặc proxy của cloud) và instance lớn hơn |
 | **Provider LLM/STT** | **Không**, có hạn mức theo tài khoản (request/phút, token/phút) | Lỗi 429, chi phí tăng vọt | Xem 9.3 |
 
@@ -746,7 +772,7 @@ Mật khẩu của `api_app` và `worker_app` là hai giá trị riêng. Dịch 
 
 **Mức 2 – khi có người dùng thật (trên cloud)**
 - Load balancer + WAF (13.5).
-- Giữ tối thiểu một bản sao `api` luôn chạy; nâng trần số bản sao, `max_active_sessions` và kích cỡ PostgreSQL theo số liệu thật.
+- Giữ tối thiểu một bản sao `interviewer` luôn chạy; nâng trần số bản sao, `max_active_sessions` và kích cỡ PostgreSQL theo số liệu thật.
 - Xin provider nâng hạn mức.
 - **Model dự phòng:** cờ `llm_fallback_enabled` cho adapter chuyển sang model rẻ hơn hoặc provider khác khi provider chính trả 429 liên tục.
 - Dashboard và cảnh báo đầy đủ (mục 12 và 13.6).
@@ -766,7 +792,7 @@ Bảng `runtime_config` trong database `interview` cho phép bật/tắt ngay, k
 | `max_active_sessions` | Ngưỡng phòng chờ |
 | `llm_fallback_enabled` | Bật model dự phòng |
 
-Người dùng sửa cờ bằng `psql` với role chủ sở hữu hoặc `worker_app` (`api_app` chỉ đọc). Ở mức 3, cầu dao tự động sửa thay.
+Người dùng sửa cờ bằng `psql` với role chủ sở hữu hoặc `evaluator_app` (`interviewer_app` chỉ đọc). Ở mức 3, cầu dao tự động sửa thay.
 
 ## 10. Chạy local bằng docker compose
 
@@ -774,47 +800,49 @@ Người dùng sửa cờ bằng `psql` với role chủ sở hữu hoặc `work
 
 ### 10.1. Yêu cầu máy
 
-Docker (Docker Desktop trên Windows) và khoảng 8 GiB RAM trống cho Docker (`worker` cần từ 4 GiB vì nạp model embedding, `api` khoảng 2 GiB, PostgreSQL và `frontend` vài trăm MiB). Ổ đĩa trống thêm khoảng 5 GB cho ảnh Docker và model `BAAI/bge-m3` (khoảng 2,3 GB).
+Docker (Docker Desktop trên Windows) và khoảng 4–6 GiB RAM trống cho Docker (`evaluator` cần khoảng 2–3 GiB vì nạp model `Xenova/bge-m3` INT8 ~570 MB, `interviewer` khoảng 1–2 GiB, PostgreSQL và `frontend` vài trăm MiB). Ổ đĩa trống thêm khoảng 3 GB cho ảnh Docker và model `Xenova/bge-m3` (~570 MB).
 
 ### 10.2. Dịch vụ, cổng và phụ thuộc
 
 | Dịch vụ | Chạy gì | Cổng trên máy | Phụ thuộc | RAM đề xuất |
 | --- | --- | --- | --- | --- |
-| `frontend` | nginx phục vụ bản build React + Vite, chuyển `/api/**` sang `api`, gắn header bảo mật | `127.0.0.1:8080` | `api` | vài trăm MiB |
-| `api` | FastAPI (`uvicorn src.api.main:app`), chạy Agent 2 và `interview_flow` | `127.0.0.1:8000` (tạm mở để gọi bằng `curl` khi chưa có frontend; nhánh web-ui sẽ đóng lại và chỉ `frontend` gọi trong mạng compose). `/docs` chỉ bật khi `APP_ENV=development` | `postgres` (chờ khỏe), `migrate` (thoát mã 0) | 2 GiB |
+| `frontend` | nginx phục vụ bản build React + Vite, chuyển `/api/**` sang `interviewer`, gắn header bảo mật | `127.0.0.1:8080` | `interviewer` | vài trăm MiB |
+| `interviewer` | FastAPI (`uvicorn src.api.main:app`), chạy Agent 2 và `interview_flow` | `127.0.0.1:8000` (tạm mở để gọi bằng `curl` khi chưa có frontend; nhánh web-ui sẽ đóng lại và chỉ `frontend` gọi trong mạng compose). `/docs` chỉ bật khi `APP_ENV=development` | `postgres` (chờ khỏe), `migrate` (thoát mã 0) | 2 GiB |
 | `migrate` | `python -m scripts.migrate` cho `interview` rồi `sealed` bằng role chủ sở hữu; chạy một lần rồi thoát | Không có cổng | `postgres` (chờ khỏe) | vài chục MiB |
-| `worker` | `python -m src.worker.main`: lấy job `plan`, `score`, `purge` và chạy vòng lặp dọn hết hạn; chạy Agent 1 | Không có cổng | `postgres` (chờ khỏe), `migrate` (thoát mã 0) | từ 4 GiB (giới hạn 6 GiB) |
+| `evaluator` | `python -m src.worker.main`: lấy job `plan`, `score`, `purge` và chạy vòng lặp dọn hết hạn; chạy Agent 1 | Không có cổng | `postgres` (chờ khỏe), `migrate` (thoát mã 0) | 2–3 GiB (giới hạn 3 GiB) |
 | `postgres` | Ảnh PostgreSQL chính thức (chốt phiên bản major khi viết compose, cùng bản với cloud) | `127.0.0.1:5432` (chỉ bind `127.0.0.1`, không bind `0.0.0.0`) | — | 512 MiB–1 GiB |
 
 Khi làm giao diện có thể thay `frontend` bằng `npm run dev` (Vite, cổng 5173, proxy `/api` sang `127.0.0.1:8000`).
 
 ### 10.3. Biến môi trường
 
-`docker compose` tự đọc `.env` ở gốc repo (không commit; mẫu là `.env.example`) **để thay giá trị vào file compose**, nhưng không dùng `env_file` chung cho mọi dịch vụ. File `.env` phải nằm trong `.dockerignore`, không bao giờ được chép vào ảnh Docker (nếu không, `Settings` trong container `api` sẽ đọc được `SEALED_DATABASE_URL`). Mỗi dịch vụ khai `environment:` riêng, để `SEALED_DATABASE_URL` và khóa API không lọt vào dịch vụ không cần.
+`docker compose` tự đọc `.env` ở gốc repo (không commit; mẫu là `.env.example`) **để thay giá trị vào file compose**, nhưng không dùng `env_file` chung cho mọi dịch vụ. File `.env` phải nằm trong `.dockerignore`, không bao giờ được chép vào ảnh Docker (nếu không, `Settings` trong container `interviewer` sẽ đọc được `SEALED_DATABASE_URL`). Mỗi dịch vụ khai `environment:` riêng, để `SEALED_DATABASE_URL` và khóa API không lọt vào dịch vụ không cần.
 
 | Biến | Dịch vụ nhận | Ý nghĩa |
 | --- | --- | --- |
-| `POSTGRES_PASSWORD` | `postgres` | Mật khẩu superuser của instance. Chỉ dùng lúc khởi tạo và migration, **không** đưa cho `api` hay `worker` |
-| `API_APP_PASSWORD`, `WORKER_APP_PASSWORD` | `postgres` (script khởi tạo) | Mật khẩu hai role |
-| `SESSION_DATABASE_URL` | `api`, `worker` | Cùng tên, giá trị khác theo dịch vụ: `api` dùng role `api_app`, `worker` dùng role `worker_app`, cả hai trỏ vào database `interview` (host `postgres`) |
-| `SEALED_DATABASE_URL` | **Chỉ `worker`** | Role `worker_app`, database `sealed`. `api` không nhận biến này |
-| `LLM_PROVIDER`, `LLM_API_KEY`, `AGENT1_MODEL`, `AGENT2_MODEL`, `EXTRACTOR_MODEL` | `api` (Agent 2, trích CV), `worker` (Agent 1) | Gemini; tên model do người dùng chọn |
-| `STT_PROVIDER`, `STT_API_KEY` | `api` | |
-| `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_CACHE_DIR`, `VECTOR_DB_DIR` | `worker` | `BAAI/bge-m3` qua `fastembed`; đường dẫn trỏ vào các volume ở 10.4 |
-| `APP_ENV` | `api`, `worker` | `development` khi chạy local |
-| `ALLOWED_ORIGINS`, `COOKIE_SECURE`, `IP_HASH_SALT`, `BOT_CHECK_ENABLED` | `api` | Local: `http://localhost:8080`, `false`, một chuỗi ngẫu nhiên, `false` |
-| `WORKER_CONCURRENCY` | `worker` | Số job chạy song song, đề xuất 2 ở local |
+| `DB_ADMIN_PASSWORD` | `postgres` | Mật khẩu superuser của instance. Chỉ dùng lúc khởi tạo và migration, **không** đưa cho `interviewer` hay `evaluator` |
+| `DB_INTERVIEWER_PASSWORD`, `DB_EVALUATOR_PASSWORD` | `postgres` (script khởi tạo) | Mật khẩu hai role |
+| `SESSION_DATABASE_URL` | `interviewer`, `evaluator` | Cùng tên, giá trị khác theo dịch vụ: `interviewer` dùng role `interviewer_app`, `evaluator` dùng role `evaluator_app`, cả hai trỏ vào database `interview` (host `postgres`) |
+| `SEALED_DATABASE_URL` | **Chỉ `evaluator`** | Role `evaluator_app`, database `sealed`. `interviewer` không nhận biến này |
+| `LLM_PROVIDER`, `LLM_API_KEY`, `AGENT1_MODEL`, `AGENT2_MODEL`, `EXTRACTOR_MODEL` | `interviewer` (Agent 2, trích CV), `evaluator` (Agent 1) | Gemini; tên model do người dùng chọn |
+| `STT_PROVIDER`, `STT_API_KEY` | `interviewer` | |
+| `BYOK_ENABLED`, `BYOK_ENCRYPTION_KEY` | `interviewer`, `evaluator` | Chế độ khóa API của người dùng (8.5). Mặc định `false`. Bật thì bắt buộc có `BYOK_ENCRYPTION_KEY` (≥ 16 ký tự, cùng giá trị ở hai dịch vụ; tạo bằng `python -c "import secrets; print(secrets.token_hex(32))"`). Đây là bí mật: không commit, trên cloud để trong Secret Manager |
+| `INTERVIEW_TIME_LIMIT_MINUTES`, `MAX_MAIN_QUESTIONS` | `interviewer`, `evaluator` | Trần thời gian (để trống = không giới hạn, mặc định) và trần câu chính (mặc định 10) |
+| `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_CACHE_DIR`, `VECTOR_DB_DIR` | `evaluator` | `Xenova/bge-m3` (INT8) qua `fastembed`; đường dẫn trỏ vào các volume ở 10.4 |
+| `APP_ENV` | `interviewer`, `evaluator` | `development` khi chạy local |
+| `ALLOWED_ORIGINS`, `COOKIE_SECURE`, `RATE_LIMIT_IP_SALT`, `BOT_CHECK_ENABLED` | `interviewer` | Local: `http://localhost:8080`, `false`, một chuỗi ngẫu nhiên, `false` |
+| `WORKER_CONCURRENCY` | `evaluator` | Số job chạy song song, đề xuất 2 ở local |
 
-Mọi biến trên đã có trong `src/core/config.py` và `.env.example`. Compose ghép `SESSION_DATABASE_URL` và `SEALED_DATABASE_URL` từ `API_APP_PASSWORD` / `WORKER_APP_PASSWORD` (mật khẩu chỉ dùng chữ và số vì nằm trong URL); hai dòng đó trong `.env.example` chỉ dùng khi chạy ngoài Docker. Compose chỉ chuyển vào container những biến được liệt kê trong từng mục `environment` (gồm các luật buổi phỏng vấn như `STAGE_BUDGET_*` và `MAX_MAIN_QUESTIONS`, để `api` và `worker` dùng cùng giá trị). Muốn đổi biến khác thì thêm nó vào `docker-compose.yml`. `API_HOST_PORT` và `POSTGRES_HOST_PORT` đổi cổng trên máy khi cổng mặc định đã bận.
+Mọi biến trên đã có trong `src/core/config.py` và `.env.example`. Compose ghép `SESSION_DATABASE_URL` và `SEALED_DATABASE_URL` từ `DB_INTERVIEWER_PASSWORD` / `DB_EVALUATOR_PASSWORD` (mật khẩu chỉ dùng chữ và số vì nằm trong URL); hai dòng đó trong `.env.example` chỉ dùng khi chạy ngoài Docker. Compose chỉ chuyển vào container những biến được liệt kê trong từng mục `environment` (gồm các luật buổi phỏng vấn như `STAGE_BUDGET_*` và `MAX_MAIN_QUESTIONS`, để `interviewer` và `evaluator` dùng cùng giá trị). Muốn đổi biến khác thì thêm nó vào `docker-compose.yml`. `API_HOST_PORT` và `POSTGRES_HOST_PORT` đổi cổng trên máy khi cổng mặc định đã bận.
 
 ### 10.4. Volume
 
 | Volume | Gắn vào | Nội dung |
 | --- | --- | --- |
 | `pgdata` (named volume) | `postgres` | Dữ liệu PostgreSQL. `docker compose down` giữ lại; `docker compose down -v` xóa sạch |
-| `./data/vector_db` (chỉ đọc) | **Chỉ `worker`** | Index RAG (`.npy` + JSON), chứa keys/traps nên `api` không mount |
-| `./data/interview_bank/project_probing_patterns.json` (chỉ đọc) | `worker` | Khuôn mẫu hỏi xoáy dự án (dữ liệu tự tổng hợp); thiếu file thì worker chỉ cảnh báo |
-| `fastembed_cache` (named volume, đọc ghi) | `worker` | Cache model `BAAI/bge-m3` (khoảng 2,3 GB). Tải ở lần chạy đầu, giữ qua các lần chạy lại (`docker compose down -v` mới xóa) |
+| `./data/vector_db` (chỉ đọc) | **Chỉ `evaluator`** | Index RAG (`.npy` + JSON), chứa keys/traps nên `interviewer` không mount |
+| `./data/interview_bank/project_probing_patterns.json` (chỉ đọc) | `evaluator` | Khuôn mẫu hỏi xoáy dự án (dữ liệu tự tổng hợp); thiếu file thì worker chỉ cảnh báo |
+| `fastembed_cache` (named volume, đọc ghi) | `evaluator` | Cache model `Xenova/bge-m3` (INT8, ~570 MB). Tải ở lần chạy đầu, giữ qua các lần chạy lại (`docker compose down -v` mới xóa) |
 | `./docker/postgres/init` (chỉ đọc) | `postgres` (`/docker-entrypoint-initdb.d`) | Script tạo role và database (10.5); schema do service `migrate` áp |
 
 `data/vector_db/` bị gitignore, nên mỗi máy tự dựng (10.6).
@@ -825,18 +853,18 @@ Mọi biến trên đã có trong `src/core/config.py` và `.env.example`. Compo
 
 | File | Làm gì |
 | --- | --- |
-| `01_roles_and_databases.sh` | Đọc `API_APP_PASSWORD` và `WORKER_APP_PASSWORD` từ môi trường (file `.sql` không đọc được biến môi trường nên dùng `.sh` gọi `psql`). Tạo role `api_app`, `worker_app` (chỉ `LOGIN`, không superuser, không tạo database); tạo database `interview` và `sealed`; `REVOKE CONNECT ON DATABASE interview FROM PUBLIC` và `REVOKE CONNECT ON DATABASE sealed FROM PUBLIC`; `GRANT CONNECT ON DATABASE interview TO api_app, worker_app`; `GRANT CONNECT ON DATABASE sealed TO worker_app` |
+| `01_roles_and_databases.sh` | Đọc `DB_INTERVIEWER_PASSWORD` và `DB_EVALUATOR_PASSWORD` từ môi trường (file `.sql` không đọc được biến môi trường nên dùng `.sh` gọi `psql`). Tạo role `interviewer_app`, `evaluator_app` (chỉ `LOGIN`, không superuser, không tạo database); tạo database `interview` và `sealed`; `REVOKE CONNECT ON DATABASE interview FROM PUBLIC` và `REVOKE CONNECT ON DATABASE sealed FROM PUBLIC`; `GRANT CONNECT ON DATABASE interview TO interviewer_app, evaluator_app`; `GRANT CONNECT ON DATABASE sealed TO evaluator_app` |
 | `02_migrate.sh` | Không làm gì (chỉ còn ghi chú). Mọi migration đi qua một đường duy nhất là service `migrate` của compose (xem dưới và 10.8). Schema, chỉ mục và `GRANT` (bảng ở 8.2, lớp 4) nằm trong các file `migrations/*/NNN_*.sql`, mỗi file ghi một dòng vào bảng `schema_migrations` |
 
-Schema do service `migrate` của compose áp mỗi lần `docker compose up`: nó chạy `python -m scripts.migrate` cho `interview` rồi `sealed` bằng role chủ sở hữu, rồi thoát (`restart: "no"`); `api` và `worker` chỉ khởi động sau khi `migrate` thoát với mã 0. Chạy lại thì `migrate` báo "đã ở phiên bản mới nhất". Thay đổi schema đi bằng file migration mới có số lớn hơn; chạy tay ngoài Docker bằng `uv run python -m scripts.migrate --database interview` (hoặc `sealed`), URL lấy từ `MIGRATION_INTERVIEW_DATABASE_URL` / `MIGRATION_SEALED_DATABASE_URL`. Công cụ chỉ áp file có số lớn hơn version cao nhất đã ghi, mỗi file một transaction. Hai URL này không bao giờ đưa cho `api` hay `worker`. Mọi file `.sh` phải giữ line ending LF (`.gitattributes` có `*.sh text eol=lf`), nếu không container `postgres` lỗi khi chạy.
+Schema do service `migrate` của compose áp mỗi lần `docker compose up`: nó chạy `python -m scripts.migrate` cho `interview` rồi `sealed` bằng role chủ sở hữu, rồi thoát (`restart: "no"`); `interviewer` và `evaluator` chỉ khởi động sau khi `migrate` thoát với mã 0. Chạy lại thì `migrate` báo "đã ở phiên bản mới nhất". Thay đổi schema đi bằng file migration mới có số lớn hơn; chạy tay ngoài Docker bằng `uv run python -m scripts.migrate --database interview` (hoặc `sealed`), URL lấy từ `MIGRATION_INTERVIEW_DATABASE_URL` / `MIGRATION_SEALED_DATABASE_URL`. Công cụ chỉ áp file có số lớn hơn version cao nhất đã ghi, mỗi file một transaction. Hai URL này không bao giờ đưa cho `interviewer` hay `evaluator`. Mọi file `.sh` phải giữ line ending LF (`.gitattributes` có `*.sh text eol=lf`), nếu không container `postgres` lỗi khi chạy.
 
 ### 10.6. Lệnh khởi động và dựng index
 
 ```bash
 cp .env.example .env              # điền mật khẩu, khóa API (file này không commit)
 uv run python -m scripts.ingest_notes   # dựng index RAG vào data/vector_db/ (offline, lần đầu hoặc khi kho đổi)
-docker compose up --build         # lần chạy đầu: worker tải model bge-m3 (~2,3 GB) vào volume fastembed_cache
-docker compose logs -f worker     # xem log JSON của worker
+docker compose up --build         # lần chạy đầu: evaluator tải model Xenova/bge-m3 (~570 MB) vào volume fastembed_cache
+docker compose logs -f evaluator  # xem log JSON của evaluator
 docker compose down               # dừng, giữ dữ liệu; thêm -v để xóa volume pgdata
 ```
 
@@ -845,9 +873,9 @@ Kho câu hỏi còn rỗng thì hệ thống vẫn chạy: mọi rubric đều l
 **Sau khi đổi tokenizer** (`TOKENIZER_ID` trong `src/knowledge/tokenizer.py`, hiện là `vi_syllable_bigram_v2`): index cũ bị từ chối với `IndexMismatchError` (khi `rag_index_strict` bật) cho tới khi dựng lại bằng `uv run python -m scripts.ingest_notes`, rồi `docker compose up --build` để worker nạp index mới.
 
 **Kiểm tra cô lập rubric sau khi dựng:**
-- Kết nối `sealed` bằng role `api_app` phải bị từ chối (`permission denied for database "sealed"`), ví dụ `docker compose exec postgres psql -U api_app -d sealed` rồi nhập mật khẩu của `api_app`.
-- Trong container `api`, biến `SEALED_DATABASE_URL` phải không tồn tại (`docker compose exec api printenv SEALED_DATABASE_URL` không in ra gì).
-- Hai kiểm tra này nên có trong test tích hợp (11.2). Với PostgreSQL của compose đang chạy, `uv run pytest -m db -o addopts=""` chạy các test lưu trữ và test role (có cả kiểm `api_app` bị từ chối khi vào `sealed`). Test đọc URL từ các biến môi trường `TEST_DB_WORKER_INTERVIEW_URL`, `TEST_DB_WORKER_SEALED_URL` (role `worker_app`), `TEST_DB_API_INTERVIEW_URL`, `TEST_DB_API_SEALED_URL` (role `api_app`); thiếu biến thì test bỏ qua.
+- Kết nối `sealed` bằng role `interviewer_app` phải bị từ chối (`permission denied for database "sealed"`), ví dụ `docker compose exec postgres psql -U interviewer_app -d sealed` rồi nhập mật khẩu của `interviewer_app`.
+- Trong container `interviewer`, biến `SEALED_DATABASE_URL` phải không tồn tại (`docker compose exec interviewer printenv SEALED_DATABASE_URL` không in ra gì).
+- Hai kiểm tra này nên có trong test tích hợp (11.2). Với PostgreSQL của compose đang chạy, `uv run pytest -m db -o addopts=""` chạy các test lưu trữ và test role (có cả kiểm `interviewer_app` bị từ chối khi vào `sealed`). Test đọc URL từ các biến môi trường `TEST_DB_WORKER_INTERVIEW_URL`, `TEST_DB_WORKER_SEALED_URL` (role `evaluator_app`), `TEST_DB_API_INTERVIEW_URL`, `TEST_DB_API_SEALED_URL` (role `interviewer_app`); thiếu biến thì test bỏ qua.
 
 ### 10.7. Giới hạn của bản local
 
@@ -859,27 +887,27 @@ Các điểm sau khác với phần mô tả ở trên (code là nguồn sự th
 
 - **Khóa lạc quan thay `SELECT ... FOR UPDATE`** (5.1, 7.6, 7.7): bảng `sessions` có cột `version`; `update`, `complete_with_report`, `add_feedback` kiểm `version` và trả `SessionConflictError(concurrent_update)` khi lệch. Không giữ transaction trong lúc gọi LLM/STT. Đổi trạng thái và thêm job vẫn nằm trong cùng một transaction.
 - **Migration bằng file SQL** (`migrations/`, `scripts.migrate`) thay cho `02_schema_interview.sql`/`03_schema_sealed.sql` (10.5).
-- **Cổng `SealedStore`** nằm trong `src/adapters/sealed_store.py` (cùng `PostgresSealedStore` và bản giả), không ở `src/ports/`, vì cổng dùng kiểu `SealedRubric` mà `src/ports/` không được import. Model response công khai của `api` nằm ở `src/api/schemas.py`, không ở `schemas/public.py`.
-- **`api` mở `127.0.0.1:8000`** tới khi có frontend (10.2); nhánh web-ui đóng lại.
-- **Hạn của rubric**: lúc lập kế hoạch rubric hết hạn sau `session_ttl + interview_time_limit + 1 giờ`, chấm xong thì đặt lại `session_ttl`. Vòng dọn mỗi giờ còn quét rubric mồ côi (không còn phiên ở `interview`). Phiên `ready` để quá khoảng 23 giờ rồi mới bắt đầu có thể không chấm được (`failed/rubric_missing`); chấp nhận ca hiếm này để giữ lời hứa xóa sau 24 giờ.
+- **Cổng `SealedStore`** nằm trong `src/adapters/sealed_store.py` (cùng `PostgresSealedStore` và bản giả), không ở `src/ports/`, vì cổng dùng kiểu `SealedRubric` mà `src/ports/` không được import. Model response công khai của `interviewer` nằm ở `src/api/schemas.py`, không ở `schemas/public.py`.
+- **`interviewer` mở `127.0.0.1:8000`** tới khi có frontend (10.2); nhánh web-ui đóng lại.
+- **Hạn của rubric**: lúc lập kế hoạch rubric hết hạn sau `session_ttl + interview_time_limit + 1 giờ` (`interview_time_limit` tính là 0 khi không đặt trần), chấm xong thì đặt lại `session_ttl`. Vòng dọn mỗi giờ còn quét rubric mồ côi (không còn phiên ở `interview`). Phiên `ready` để quá khoảng 23 giờ rồi mới bắt đầu có thể không chấm được (`failed/rubric_missing`); chấp nhận ca hiếm này để giữ lời hứa xóa sau 24 giờ.
 - **Tắt access log của uvicorn** (`--no-access-log`, vì nó ghi IP); middleware tự ghi một dòng JSON mỗi request với `request_id`, route (mẫu, không phải path thô), `status`, `latency_ms`.
-- **Healthcheck của `worker`** dựa trên file: `WORKER_LIVENESS_FILE` (compose đặt `/tmp/worker_alive`) được một tác vụ nền chạm mỗi 10 giây; healthcheck kiểm file mới hơn 60 giây (vòng sự kiện kẹt thì file cũ đi). `start_period` 600 giây vì lần đầu worker tải model embedding. Worker có `mem_limit: 6g`.
-- **Container `read_only: true`** với `tmpfs /tmp`, chạy bằng user uid 10001, image không chứa `.env`, `data/`, `tests/`. Cache model embedding của `worker` nằm ở named volume `fastembed_cache` (ghi được, quyền uid 10001 lấy từ image) nên không còn phụ thuộc quyền thư mục trên máy.
-- **`TRUSTED_PROXY_HOPS` mặc định 0** (config, compose và `.env.example`): `api` đang mở thẳng ra `127.0.0.1` nên header `X-Forwarded-For` do client tự điền, không được tin khi giới hạn tần suất theo IP. Đặt 1 khi có reverse proxy phía trước (nhánh web-ui, nginx). uvicorn chạy với `--no-proxy-headers` để chính uvicorn cũng không thay IP kết nối bằng `X-Forwarded-For` (mặc định uvicorn tin header này khi kết nối đến từ 127.0.0.1, nên chạy `uv run uvicorn` trực tiếp trên máy sẽ lách được giới hạn).
+- **Healthcheck của `evaluator`** dựa trên file: `WORKER_LIVENESS_FILE` (compose đặt `/tmp/worker_alive`) được một tác vụ nền chạm mỗi 10 giây; healthcheck kiểm file mới hơn 60 giây (vòng sự kiện kẹt thì file cũ đi). `start_period` 600 giây vì lần đầu worker tải model embedding. Worker có `mem_limit: 3g` (đã hạ từ `6g` sau khi chuyển sang `Xenova/bge-m3` INT8 ~570 MB).
+- **Container `read_only: true`** với `tmpfs /tmp`, chạy bằng user uid 10001, image không chứa `.env`, `data/`, `tests/`. Cache model embedding của `evaluator` nằm ở named volume `fastembed_cache` (ghi được, quyền uid 10001 lấy từ image) nên không còn phụ thuộc quyền thư mục trên máy.
+- **`TRUSTED_PROXY_HOPS` mặc định 0** (config, compose và `.env.example`): `interviewer` đang mở thẳng ra `127.0.0.1` nên header `X-Forwarded-For` do client tự điền, không được tin khi giới hạn tần suất theo IP. Đặt 1 khi có reverse proxy phía trước (nhánh web-ui, nginx). uvicorn chạy với `--no-proxy-headers` để chính uvicorn cũng không thay IP kết nối bằng `X-Forwarded-For` (mặc định uvicorn tin header này khi kết nối đến từ 127.0.0.1, nên chạy `uv run uvicorn` trực tiếp trên máy sẽ lách được giới hạn).
 - **Log của uvicorn đi qua handler JSON**: `configure_logging` gỡ handler riêng của `uvicorn`, `uvicorn.error` để chúng dùng handler JSON của root (traceback bị lọc bỏ), và tắt hẳn `uvicorn.access` (access log ghi path kèm query). JSON lồng quá sâu gửi vào `/answers` trả 422 `json_invalid` như body JSON sai.
 - **`plan_id` gắn kế hoạch với rubric**: mỗi lần chạy job `plan` sinh một `plan_id`, ghi vào cả `PublicInterviewPlan` (chỉ là id) và `SealedRubric`. Job bị lấy lại có thể làm hai lần chạy `plan` song song; lần chạy chậm đọc lại phiên trước khi ghi rubric, và chỉ xóa rubric mang đúng `plan_id` của nó (`delete_rubric(..., only_plan_id=...)`). `handle_score` từ chối khi `plan_id` của rubric lệch phiên (`failed/rubric_mismatch`). Từ vòng sửa 2 rubric lưu theo khóa `(session_id, plan_id)` (migration `sealed/002`), xem mục "Rubric theo từng `plan_id`" bên dưới. Tồn đọng đã biết: `_RELEASE_SQL` và heartbeat của hàng đợi chưa kiểm `locked_by` (cần đổi chữ ký cổng `TaskQueue`); dữ liệu phiên vẫn an toàn nhờ CAS `version` và `plan_id`.
-- **Migration qua một đường** (vòng sửa 2): image chứa `migrations/` và `scripts/_common.py` (root sở hữu, chỉ đọc); service `migrate` chạy `scripts.migrate` bằng `postgres` (không phải `api_app`/`worker_app`); `docker/postgres/init/` chỉ tạo role và database. Thư mục migration thiếu hoặc không có `.sql` thì `scripts.migrate` báo lỗi (`migrations_directory_missing`/`migrations_empty`), không còn báo "đã mới nhất". Service `migrate` nhận `POSTGRES_PASSWORD` (superuser) nên chỉ nó và `postgres` có biến này.
+- **Migration qua một đường** (vòng sửa 2): image chứa `migrations/` và `scripts/_common.py` (root sở hữu, chỉ đọc); service `migrate` chạy `scripts.migrate` bằng `postgres` (không phải `interviewer_app`/`evaluator_app`); `docker/postgres/init/` chỉ tạo role và database. Thư mục migration thiếu hoặc không có `.sql` thì `scripts.migrate` báo lỗi (`migrations_directory_missing`/`migrations_empty`), không còn báo "đã mới nhất". Service `migrate` nhận `DB_ADMIN_PASSWORD` (superuser) nên chỉ nó và `postgres` có biến này.
 - **Audio chỉ nhận WAV PCM 16-bit mono** (vòng sửa 2): `src/intake/voice.py` đọc header RIFF/WAVE trong RAM, tính thời lượng `data_bytes / (rate * 2)` và từ chối đoạn ngoài `[STT_MIN_DURATION_SECONDS, STT_MAX_DURATION_SECONDS]` TRƯỚC khi gọi STT (`audio_unsupported_format` 415, `audio_invalid`, `audio_too_short`, `audio_too_long` 400); không tin `Content-Type`. Header khai ít hơn dữ liệu thật (quá 4 KB thừa) hoặc nhiều hơn dữ liệu thật bị coi là file hỏng. `STT_MAX_AUDIO_BYTES` mặc định 5 MB. Frontend sẽ mã hóa WAV sau VAD. Groq vẫn kiểm lại `duration` trả về. Lệnh `:audio` của `scripts/run_interview.py` vẫn nhận định dạng khác (`require_wav=False`, chỉ để chạy thử).
 - **Trần chi phí theo phiên** (vòng sửa 2): cột `answer_attempts` và `stt_seconds_used` của bảng `sessions` (migration `interview/002`). Mỗi `POST /answers` qua xác thực tăng `answer_attempts` TRƯỚC khi gọi STT/LLM (thành công hay lỗi đều tính); vượt `MAX_ANSWER_ATTEMPTS_PER_SESSION` (40) thì 429 `answer_attempts_exceeded`. Mỗi audio hợp lệ cộng thời lượng vào `stt_seconds_used`; vượt `STT_SECONDS_BUDGET_PER_SESSION` (1200) thì 429 `stt_budget_exceeded`, vẫn gõ văn bản được. Hai bộ đếm cập nhật bằng câu lệnh riêng, không đổi `version`.
 - **Rubric theo từng `plan_id`** (vòng sửa 2; thay đoạn `plan_id` ở trên về phần cửa sổ hẹp): migration `sealed/002` đổi khóa chính `rubrics` thành `(session_id, plan_id)`; `put_rubric` chỉ ghi dòng của `plan_id` mình, `get_rubric(session_id, plan_id=...)` lấy đúng dòng của kế hoạch phiên. Worker thua cuộc chỉ xóa dòng của mình; worker thắng xóa các `plan_id` khác của phiên sau khi cập nhật phiên thành công (`delete_other_plans`). Xóa phiên và purge xóa mọi dòng. Dòng cũ không có `plan_id` nhận `plan_id = ''` (chỉ khớp phiên cũng không có `plan_id`, hết hạn như cũ). Cửa sổ hẹp ở mục trên không còn: hai lần lập kế hoạch không ghi đè rubric của nhau.
-- **Worker và event loop** (vòng sửa 2): `find_leaks` (có embedder) chạy qua `asyncio.to_thread`; `FastEmbedEmbeddingClient._load_model` có khóa (không nạp đúp); worker nạp thử embedder lúc khởi động (lỗi thì thoát mã 1); `api` chạy đọc CV (PyMuPDF), ẩn PII form và ẩn PII câu trả lời ở thread riêng.
+- **Worker và event loop** (vòng sửa 2): `find_leaks` (có embedder) chạy qua `asyncio.to_thread`; `FastEmbedEmbeddingClient._load_model` có khóa (không nạp đúp); worker nạp thử embedder lúc khởi động (lỗi thì thoát mã 1); `interviewer` chạy đọc CV (PyMuPDF, python-docx, pylatexenc), ẩn PII form và ẩn PII câu trả lời ở thread riêng.
 - **Worker nạp thêm dữ liệu** (vòng sửa 2): `project_probing_patterns.json` (mount chỉ đọc; thiếu file thì cảnh báo và chạy với `None`) truyền vào `build_interview_plan`; `bank_version` (ngày dựng index và băm nguồn, lấy từ manifest của index RAG) truyền vào `evaluate_session`.
 - **Độ bền job** (vòng sửa 2): job `score` gặp `LLMOutputError` chỉ được thử lại ở tầng job đúng 1 lần (chờ một nhịp `WORKER_BACKOFF_BASE_SECONDS`); các loại job và lỗi khác giữ nguyên. Trong lúc chạy job worker gia hạn `locked_at` mỗi `WORKER_JOB_STALE_SECONDS / 3` giây (`TaskQueue.heartbeat`), nên `requeue_stale` chỉ lấy job đã mất heartbeat.
-- **Phòng chờ nguyên tử và muối IP** (vòng sửa 2): `SessionStore.create(..., max_active_sessions=, active_since=)` đếm phiên đang hoạt động và chèn phiên trong cùng transaction có `pg_advisory_xact_lock`, nên burst đồng thời không vượt trần (kiểm sớm ở route vẫn còn để đỡ tốn tài nguyên). `IP_HASH_SALT` bắt buộc trong compose (`${IP_HASH_SALT:?...}`); ngoài compose ở development, `api` sinh muối ngẫu nhiên và ghi cảnh báo `ip_hash_salt_random` một lần. Ẩn PII câu trả lời giữ nguyên tên trong `plan.stage_plan.skills` và `plan.glossary`.
+- **Phòng chờ nguyên tử và muối IP** (vòng sửa 2): `SessionStore.create(..., max_active_sessions=, active_since=)` đếm phiên đang hoạt động và chèn phiên trong cùng transaction có `pg_advisory_xact_lock`, nên burst đồng thời không vượt trần (kiểm sớm ở route vẫn còn để đỡ tốn tài nguyên). `RATE_LIMIT_IP_SALT` bắt buộc trong compose (`${RATE_LIMIT_IP_SALT:?...}`); ngoài compose ở development, `interviewer` sinh muối ngẫu nhiên và ghi cảnh báo `rate_limit_ip_salt_random` một lần. Ẩn PII câu trả lời giữ nguyên tên trong `plan.stage_plan.skills` và `plan.glossary`.
 - **Docker và CI** (vòng sửa 2): `UV_COMPILE_BYTECODE=1` và cache uv khi build; các luật buổi phỏng vấn và cấu hình LLM gom bằng anchor YAML. CI có service `postgres:17.12` (xác thực `trust`, mật khẩu role ngẫu nhiên sinh lúc chạy), chạy `docker/postgres/init/01_*.sh`, `scripts.migrate` và `pytest -m db`, kèm job `docker build` không đẩy lên registry.
 - **Mọi lỗi xác thực phiên** (thiếu hoặc sai cookie, id lệch đường dẫn, phiên không tồn tại hay hết hạn) đều trả 401 `session_unauthorized` cùng một thông báo, để không lộ phiên nào đang tồn tại.
-- **Chống bot chưa có**: `BOT_CHECK_ENABLED=true` làm `api` không khởi động (14).
-- **Một image dùng chung** cho `api` và `worker` (kèm `fastembed` dù `api` không nạp); tách nhóm dependency để sau (14).
+- **Chống bot chưa có**: `BOT_CHECK_ENABLED=true` làm `interviewer` không khởi động (14).
+- **Một image dùng chung** cho `interviewer` và `evaluator` (kèm `fastembed` dù `interviewer` không nạp); tách nhóm dependency để sau (14).
 
 
 ## 11. CI và phát hành
@@ -899,10 +927,10 @@ Khi đã chốt cloud, push vào `develop` deploy **staging** và tag `v*` deplo
 **Kiểm tra (mọi PR):**
 - `secret-scan`: gitleaks (đã có).
 - `backend`: `uv sync --frozen`, `ruff check`, `ruff format --check`, `pytest -m "not integration"` (gồm test ranh giới import, test OpenAPI không có field rubric, unit test `scoring.py`, test regex PII, test luật dừng với `FakeLLM`), `pip-audit`.
-- `integration`: dựng PostgreSQL (service container) bằng đúng script khởi tạo ở 10.5, chạy `pytest -m integration`: test adapter `SessionStore`/`SealedStore`/`TaskQueue` (gồm lấy job bằng `SKIP LOCKED` với hai worker, thử lại, dọn hết hạn) và test quyền (`api_app` không kết nối được `sealed`).
+- `integration`: dựng PostgreSQL (service container) bằng đúng script khởi tạo ở 10.5, chạy `pytest -m integration`: test adapter `SessionStore`/`SealedStore`/`TaskQueue` (gồm lấy job bằng `SKIP LOCKED` với hai worker, thử lại, dọn hết hạn) và test quyền (`interviewer_app` không kết nối được `sealed`).
 - `frontend`: `npm ci`, lint, kiểm tra kiểu, Vitest, build.
-- `docker`: build ảnh `api`, `worker`, `frontend` và quét bằng Trivy (không push); kiểm tra `docker compose config`.
-- `compose-smoke` (đề xuất): `docker compose up -d` với `FakeLLM`/`FakeSTT`, chờ khỏe, gọi `GET /healthz` và kiểm tra `api` không đọc được `sealed`.
+- `docker`: build ảnh `interviewer`, `evaluator`, `frontend` và quét bằng Trivy (không push); kiểm tra `docker compose config`.
+- `compose-smoke` (đề xuất): `docker compose up -d` với `FakeLLM`/`FakeSTT`, chờ khỏe, gọi `GET /healthz` và kiểm tra `interviewer` không đọc được `sealed`.
 - `infra`: `terraform fmt`, `validate`, `plan` — chỉ khi đã có thư mục `infra/` (sau khi chốt cloud).
 
 ### 11.3. CD để sau
@@ -917,7 +945,7 @@ Deploy staging và production, rollback, và đăng nhập CI vào cloud đều 
 
 Mỗi dòng log là JSON. Các trường được phép: `severity`, `event`, `request_id`, `session_id`, `route`, `status`, `latency_ms`, `call` (tên lời gọi LLM/STT), `model`, `input_tokens`, `output_tokens`, `cached_tokens`, `error_code`, `stage`.
 
-**Không bao giờ log:** JD, Pitch, CV, transcript, câu hỏi, rubric, token phiên, IP gốc, chuỗi kết nối database.
+**Không bao giờ log:** JD, CV (kể cả tên file), transcript, câu hỏi, rubric, token phiên, IP gốc, chuỗi kết nối database.
 
 Công cụ tracing LLM thường lưu nguyên prompt, nên chỉ dùng khi chạy local với dữ liệu giả.
 
@@ -938,12 +966,12 @@ Local chưa có hệ thống cảnh báo: xem log và truy vấn `jobs` bằng t
 
 | Cảnh báo | Ngưỡng đề xuất |
 | --- | --- |
-| Tỉ lệ 5xx của `api` | trên 2% trong 5 phút |
+| Tỉ lệ 5xx của `interviewer` | trên 2% trong 5 phút |
 | Độ trễ mỗi lượt p95 | trên 15 giây trong 10 phút |
 | Provider trả 429 hoặc 5xx | trên 10 lần trong 5 phút |
 | Phòng chờ từ chối liên tục | trên 0 trong 15 phút (dấu hiệu thiếu năng lực) |
 | Job `plan` hoặc `score` thất bại hẳn (`jobs.status = 'failed'`) | bất kỳ |
-| Job `queued` tồn lâu (hàng đợi đứng, `worker` chết hoặc quá tải) | trên 5 phút |
+| Job `queued` tồn lâu (hàng đợi đứng, `evaluator` chết hoặc quá tải) | trên 5 phút |
 | Job dọn dữ liệu không chạy: còn dòng có `expires_at` quá hạn hơn 2 giờ | bất kỳ (đây là cơ chế duy nhất giữ lời hứa xóa sau 24 giờ) |
 | Kiểm tra sức khỏe `/healthz` và trang chủ | lỗi 2 lần liên tiếp |
 | Ngân sách (chỉ cloud) | 50%, 90%, 100% |
@@ -958,9 +986,9 @@ Local chưa có hệ thống cảnh báo: xem log và truy vấn `jobs` bằng t
 | Bản mới gây lỗi | 5xx tăng ngay sau deploy | Quay lại ảnh bản trước (local: checkout tag cũ rồi `docker compose up --build`; cloud: 13.4) | Sửa trên nhánh `feature/*`, phát hành bản vá |
 | Nghi rò rubric | Leakage eval fail hoặc người dùng phản ánh | Đặt `accept_new_sessions = false` | Điều tra, thêm test cho đường rò, chạy lại eval rồi mới mở lại |
 | Lộ khóa API | gitleaks báo, hoặc provider báo dùng bất thường | Thu hồi khóa ở provider, tạo khóa mới, cập nhật `.env` (local) hoặc secret manager của cloud, khởi động lại dịch vụ | Xóa khóa khỏi lịch sử git nếu đã commit |
-| Lộ mật khẩu database | gitleaks báo, hoặc có kết nối lạ | Đổi mật khẩu role (`ALTER ROLE ... PASSWORD`), cập nhật `.env` hoặc secret, khởi động lại `api` và `worker` | Kiểm tra log kết nối; nếu là `worker_app` thì coi như rubric đang chấm có thể đã lộ |
-| `worker` lỗi hàng loạt | Job `failed` liên tục, job `queued` tồn | Dừng `worker` (`docker compose stop worker`); job vẫn nằm trong bảng `jobs` | Sửa lỗi, bật lại `worker`; các job đang chờ vẫn còn |
-| Job dọn dữ liệu không chạy | Có dòng quá `expires_at` hơn 2 giờ | Kiểm tra log `worker`; chạy tay `DELETE ... WHERE expires_at < now()` trên cả hai database bằng role có quyền | Sửa nguyên nhân; thêm kiểm tra vào cảnh báo (12.3) |
+| Lộ mật khẩu database | gitleaks báo, hoặc có kết nối lạ | Đổi mật khẩu role (`ALTER ROLE ... PASSWORD`), cập nhật `.env` hoặc secret, khởi động lại `interviewer` và `evaluator` | Kiểm tra log kết nối; nếu là `evaluator_app` thì coi như rubric đang chấm có thể đã lộ |
+| `evaluator` lỗi hàng loạt | Job `failed` liên tục, job `queued` tồn | Dừng `evaluator` (`docker compose stop evaluator`); job vẫn nằm trong bảng `jobs` | Sửa lỗi, bật lại `evaluator`; các job đang chờ vẫn còn |
+| Job dọn dữ liệu không chạy | Có dòng quá `expires_at` hơn 2 giờ | Kiểm tra log `evaluator`; chạy tay `DELETE ... WHERE expires_at < now()` trên cả hai database bằng role có quyền | Sửa nguyên nhân; thêm kiểm tra vào cảnh báo (12.3) |
 
 ## 13. Deploy lên cloud (chưa chốt AWS hay GCP)
 
@@ -970,21 +998,21 @@ Mục này gom mọi thứ phụ thuộc cloud. Chưa chốt AWS hay GCP, nên �
 
 - **Chỉ deploy khi bản local chạy ổn:** một buổi phỏng vấn trọn vẹn, `leakage_test` đạt, test cô lập database đạt (10.6, 11.2).
 - **Không đổi code agent hay API.** Agent và API không import SDK của cloud; chọn cloud nào thì chỉ thêm adapter (ví dụ hàng đợi của cloud) và viết hạ tầng.
-- **Cô lập rubric giữ nguyên:** hai database và hai role như local, `REVOKE CONNECT ... FROM PUBLIC`; thêm lớp: mỗi dịch vụ chỉ đọc được secret của mình, tức `SEALED_DATABASE_URL` chỉ có quyền đọc cho danh tính của `worker`.
+- **Cô lập rubric giữ nguyên:** hai database và hai role như local, `REVOKE CONNECT ... FROM PUBLIC`; thêm lớp: mỗi dịch vụ chỉ đọc được secret của mình, tức `SEALED_DATABASE_URL` chỉ có quyền đọc cho danh tính của `evaluator`.
 - **PostgreSQL managed:** đặt trong mạng riêng, không có địa chỉ công khai, bắt buộc TLS, chạy đúng script khởi tạo như 10.5 (bằng role chủ sở hữu, do người dùng chạy một lần), tắt hoặc rút ngắn sao lưu tự động dưới 24 giờ (hoặc ghi rõ trong chính sách quyền riêng tư, 5.2).
-- **`worker` chạy liên tục** nếu giữ hàng đợi PostgreSQL (13.3), nên không scale về 0.
+- **`evaluator` chạy liên tục** nếu giữ hàng đợi PostgreSQL (13.3), nên không scale về 0.
 - **Hạ tầng dựng bằng Terraform; người dùng tự chạy `terraform apply`**, vì lệnh này tạo tài nguyên thật và phát sinh chi phí. Terraform chỉ tạo "vỏ" secret; giá trị do người dùng tự thêm, nên không nằm trong state hay repo.
 
 ### 13.2. Bảng đối chiếu GCP và AWS
 
 | Thành phần | GCP | AWS | Ghi chú |
 | --- | --- | --- | --- |
-| Chạy container `api` | Cloud Run | ECS Fargate hoặc App Runner | `api` là dịch vụ HTTP |
-| Chạy container `worker` (vòng lặp liên tục, không có cổng) | Cloud Run (cần CPU luôn cấp phát và ít nhất một bản sao; kiểm tra lại loại phù hợp) | ECS Fargate service (App Runner đòi cổng HTTP nên kém hợp) | Cần từ 4 GiB RAM. Kiểm tra lại khả năng từng dịch vụ trước khi chốt |
+| Chạy container `interviewer` | Cloud Run | ECS Fargate hoặc App Runner | `interviewer` là dịch vụ HTTP |
+| Chạy container `evaluator` (vòng lặp liên tục, không có cổng) | Cloud Run (cần CPU luôn cấp phát và ít nhất một bản sao; kiểm tra lại loại phù hợp) | ECS Fargate service (App Runner đòi cổng HTTP nên kém hợp) | Cần từ 4 GiB RAM. Kiểm tra lại khả năng từng dịch vụ trước khi chốt |
 | PostgreSQL | Cloud SQL for PostgreSQL | RDS for PostgreSQL (hoặc Aurora PostgreSQL) | Cùng phiên bản major với local; hai database, hai role |
-| Mạng riêng tới database | VPC, Cloud SQL private IP, connector hoặc Auth Proxy | VPC, subnet riêng, security group chỉ cho `api` và `worker` | Không có địa chỉ công khai |
+| Mạng riêng tới database | VPC, Cloud SQL private IP, connector hoặc Auth Proxy | VPC, subnet riêng, security group chỉ cho `interviewer` và `evaluator` | Không có địa chỉ công khai |
 | Hàng đợi | Giữ bảng `jobs`; hoặc Cloud Tasks | Giữ bảng `jobs`; hoặc SQS | Điểm còn mở, 13.3 |
-| Lịch chạy job dọn | Vòng lặp trong `worker`; hoặc Cloud Scheduler | Vòng lặp trong `worker`; hoặc EventBridge Scheduler | Mặc định là vòng lặp trong `worker` |
+| Lịch chạy job dọn | Vòng lặp trong `evaluator`; hoặc Cloud Scheduler | Vòng lặp trong `evaluator`; hoặc EventBridge Scheduler | Mặc định là vòng lặp trong `evaluator` |
 | Secrets | Secret Manager | AWS Secrets Manager | Mỗi dịch vụ chỉ đọc secret của mình |
 | Hosting frontend | Firebase Hosting (CDN, rewrite `/api/**`), hoặc Cloud Storage + Cloud CDN | S3 + CloudFront | Giới hạn thời gian request khác nhau, xem 13.4 |
 | WAF và biên mạng | Cloud Armor + External Application Load Balancer | AWS WAF (gắn CloudFront hoặc ALB) | 13.5 |
@@ -1000,10 +1028,10 @@ Mục này gom mọi thứ phụ thuộc cloud. Chưa chốt AWS hay GCP, nên �
 
 | Phương án | Ưu | Nhược |
 | --- | --- | --- |
-| **A. Giữ bảng `jobs` trong PostgreSQL** | Không có adapter mới; giống hệt local; thêm job nằm cùng transaction với đổi trạng thái; chạy được trên cả hai cloud | `worker` phải chạy liên tục (chi phí cố định, không scale về 0); phải tự lo thử lại và job treo (đã có ở 6.2) |
-| **B. Adapter Cloud Tasks (GCP) hoặc SQS (AWS)** | `worker` có thể scale về 0 khi không có việc; thử lại và giới hạn song song do dịch vụ lo | Thêm adapter và IAM; Cloud Tasks đẩy việc bằng HTTP nên `worker` phải có endpoint kèm xác thực OIDC (khác bản local), SQS thì `worker` vẫn phải poll; mất tính nguyên tử "đổi trạng thái + thêm việc" (cần mẫu outbox hoặc chấp nhận có thể mất việc rồi bù bằng quét) |
+| **A. Giữ bảng `jobs` trong PostgreSQL** | Không có adapter mới; giống hệt local; thêm job nằm cùng transaction với đổi trạng thái; chạy được trên cả hai cloud | `evaluator` phải chạy liên tục (chi phí cố định, không scale về 0); phải tự lo thử lại và job treo (đã có ở 6.2) |
+| **B. Adapter Cloud Tasks (GCP) hoặc SQS (AWS)** | `evaluator` có thể scale về 0 khi không có việc; thử lại và giới hạn song song do dịch vụ lo | Thêm adapter và IAM; Cloud Tasks đẩy việc bằng HTTP nên `evaluator` phải có endpoint kèm xác thực OIDC (khác bản local), SQS thì `evaluator` vẫn phải poll; mất tính nguyên tử "đổi trạng thái + thêm việc" (cần mẫu outbox hoặc chấp nhận có thể mất việc rồi bù bằng quét) |
 
-Đề xuất: bắt đầu bằng phương án A cho MVP, chuyển sang B nếu chi phí chạy `worker` liên tục không chấp nhận được. Chưa chốt.
+Đề xuất: bắt đầu bằng phương án A cho MVP, chuyển sang B nếu chi phí chạy `evaluator` liên tục không chấp nhận được. Chưa chốt.
 
 ### 13.4. Phương án GCP (rút gọn từ bản 2026-11-05)
 
@@ -1011,9 +1039,9 @@ Mục này gom mọi thứ phụ thuộc cloud. Chưa chốt AWS hay GCP, nên �
 
 **Chạy container (Cloud Run), cấu hình ban đầu đề xuất:**
 
-| | `api` | `worker` |
+| | `interviewer` | `evaluator` |
 | --- | --- | --- |
-| CPU / RAM | 1 vCPU / 2 GiB (Presidio + spaCy + `underthesea`) | từ 4 GiB RAM (nạp `bge-m3`), 2 vCPU đề xuất |
+| CPU / RAM | 1 vCPU / 1–2 GiB | 2–3 GiB RAM (nạp `Xenova/bge-m3` INT8 ~570 MB), 2 vCPU đề xuất |
 | Concurrency | 20 | 10 |
 | Số bản sao tối thiểu | 0 ở staging; chuyển 1 khi có người dùng thật | 1 (nếu giữ hàng đợi PostgreSQL, cần CPU luôn cấp phát) |
 | Số bản sao tối đa | 3 (trần chi phí, chỉnh theo ngân sách) | 2 |
@@ -1021,10 +1049,10 @@ Mục này gom mọi thứ phụ thuộc cloud. Chưa chốt AWS hay GCP, nên �
 | Ingress | `all` (giai đoạn 1), `internal-and-cloud-load-balancing` (giai đoạn 2) | `internal` |
 | Khởi động | CPU boost bật; nạp model nặng một lần lúc khởi động | Nạp index RAG và model một lần lúc khởi động |
 
-**Cloud SQL for PostgreSQL.** Private IP, kết nối bằng Cloud SQL connector hoặc Auth Proxy, tắt sao lưu tự động (hoặc rút ngắn), hai database `interview` và `sealed`, hai user `api_app` và `worker_app`. Chuỗi kết nối nằm trong Secret Manager: `api-sa` chỉ có `secretAccessor` trên secret của `SESSION_DATABASE_URL` (role `api_app`); chỉ `worker-sa` đọc được secret của `SEALED_DATABASE_URL`.
+**Cloud SQL for PostgreSQL.** Private IP, kết nối bằng Cloud SQL connector hoặc Auth Proxy, tắt sao lưu tự động (hoặc rút ngắn), hai database `interview` và `sealed`, hai user `interviewer_app` và `evaluator_app`. Chuỗi kết nối nằm trong Secret Manager: `api-sa` chỉ có `secretAccessor` trên secret của `SESSION_DATABASE_URL` (role `interviewer_app`); chỉ `worker-sa` đọc được secret của `SEALED_DATABASE_URL`.
 
 **Hosting frontend và CDN (Firebase Hosting).**
-- Rewrite `/api/**` sang Cloud Run `api`; request qua rewrite bị cắt ở 60 giây (lý do việc chạy lâu phải đi nền); Hosting chỉ chuyển tiếp cookie tên `__session` xuống backend (vì thế tên cookie giữ nguyên ở mọi môi trường).
+- Rewrite `/api/**` sang Cloud Run `interviewer`; request qua rewrite bị cắt ở 60 giây (lý do việc chạy lâu phải đi nền); Hosting chỉ chuyển tiếp cookie tên `__session` xuống backend (vì thế tên cookie giữ nguyên ở mọi môi trường).
 - Header bảo mật khai trong `firebase.json` (tương đương `nginx.conf` ở local), thêm `Strict-Transport-Security`.
 - Chống bot: Firebase App Check + reCAPTCHA Enterprise, token gửi trong header khi tạo phiên.
 - Cần kiểm tra region `asia-southeast1` có hỗ trợ rewrite Firebase → Cloud Run.
@@ -1035,7 +1063,7 @@ Mục này gom mọi thứ phụ thuộc cloud. Chưa chốt AWS hay GCP, nên �
 | --- | --- |
 | `api-sa` | Kết nối Cloud SQL (client); đọc secret LLM/STT và `SESSION_DATABASE_URL`; (nếu chọn Cloud Tasks) tạo task và `actAs` trên `tasks-invoker-sa` |
 | `worker-sa` | Kết nối Cloud SQL; đọc secret LLM, `SESSION_DATABASE_URL`, `SEALED_DATABASE_URL` |
-| `tasks-invoker-sa` | Chỉ khi chọn Cloud Tasks: quyền `run.invoker` trên `worker` |
+| `tasks-invoker-sa` | Chỉ khi chọn Cloud Tasks: quyền `run.invoker` trên `evaluator` |
 | `deployer-staging-sa` | Deploy staging; chỉ dùng được khi Workload Identity Federation xác nhận request đến từ nhánh `develop` của đúng repo |
 | `deployer-prod-sa` | Deploy production; chỉ dùng được khi request đến từ tag `v*` của đúng repo |
 
@@ -1044,13 +1072,13 @@ Không service account nào có file khóa JSON. Workload Identity Federation ch
 **Terraform** (khi chọn GCP): `infra/bootstrap/` (chạy tay một lần: bucket state, Artifact Registry, WIF pool), `infra/modules/` (`cloud_run_service`, `cloud_sql`, `iam`, `secrets`, `firebase`, `monitoring`, `budget`, `edge`, và `tasks_and_scheduler` nếu chọn phương án B), `infra/envs/{staging,prod}/`. Quy trình: bootstrap tay; mỗi PR sửa `infra/` chạy `terraform fmt -check`, `validate`, `plan` (đăng kết quả lên tóm tắt job); **người dùng tự chạy `terraform apply`**, staging trước, production sau; `.gitignore` thêm `.terraform/`, `*.tfstate*`, `*.tfvars` nhạy cảm.
 
 **CD (GitHub Actions):**
-- *Staging (push vào `develop`):* đăng nhập qua WIF bằng `deployer-staging-sa`; build ảnh, push Artifact Registry, tag bằng commit SHA; `gcloud run deploy` cho `api` và `worker` theo digest; `firebase deploy --only hosting` lên site staging; smoke test (`GET /healthz`, tải trang chủ, gọi một endpoint đọc).
+- *Staging (push vào `develop`):* đăng nhập qua WIF bằng `deployer-staging-sa`; build ảnh, push Artifact Registry, tag bằng commit SHA; `gcloud run deploy` cho `interviewer` và `evaluator` theo digest; `firebase deploy --only hosting` lên site staging; smoke test (`GET /healthz`, tải trang chủ, gọi một endpoint đọc).
 - *Production (tag `v*`):* kiểm tra commit của tag nằm trên `main`; đăng nhập bằng `deployer-prod-sa`; build và push ảnh theo số phiên bản; deploy revision mới với `--no-traffic` và smoke test qua URL của tag; chuyển 100% traffic (giai đoạn sau: canary 10% rồi 100%); deploy Hosting production; tạo GitHub Release.
-- *Rollback:* `gcloud run services update-traffic api --to-revisions=<revision-cũ>=100` (tương tự `worker`), mất vài giây; frontend rollback trong console Firebase Hosting. Migration schema phải tương thích ngược một phiên bản (11.3).
+- *Rollback:* `gcloud run services update-traffic interviewer --to-revisions=<revision-cũ>=100` (tương tự `evaluator`), mất vài giây; frontend rollback trong console Firebase Hosting. Migration schema phải tương thích ngược một phiên bản (11.3).
 
 ### 13.5. Biên mạng giai đoạn 2: load balancer + WAF
 
-**Lỗ hổng của giai đoạn 1:** để CDN của cloud chuyển được request tới `api`, dịch vụ `api` phải cho truy cập ẩn danh. Ai biết địa chỉ trực tiếp của dịch vụ thì gọi thẳng được, bỏ qua tầng CDN. Lúc này chỉ còn chống bot và rate limit trong ứng dụng chặn kiểu gọi đó.
+**Lỗ hổng của giai đoạn 1:** để CDN của cloud chuyển được request tới `interviewer`, dịch vụ `interviewer` phải cho truy cập ẩn danh. Ai biết địa chỉ trực tiếp của dịch vụ thì gọi thẳng được, bỏ qua tầng CDN. Lúc này chỉ còn chống bot và rate limit trong ứng dụng chặn kiểu gọi đó.
 
 **Giai đoạn 2 thay đổi (GCP, tương tự trên AWS):**
 - API chạy qua tên miền riêng `api.<domain>` → load balancer → dịch vụ chạy container. GCP: External Application Load Balancer + serverless NEG → Cloud Run; ingress của Cloud Run đổi thành `internal-and-cloud-load-balancing`. AWS: ALB hoặc CloudFront trước ECS, security group chỉ nhận từ đó.
@@ -1077,8 +1105,8 @@ Các con số dưới đây chỉ là hướng ước tính; **phải kiểm gi�
 | Chạy local | Không tốn tiền hạ tầng | Chỉ tốn chi phí LLM và STT |
 | LLM + STT | **Phần lớn chi phí** | TECHNICAL_DESIGN ước tính khoảng 1–2 USD mỗi buổi với phương án Claude. Đo lại bằng log token khi đã chọn provider |
 | PostgreSQL managed (Cloud SQL hoặc RDS) | **Phí cố định hàng tháng**, tính cả khi không có người dùng | Khác Firestore (chỉ tính theo lượng dùng, có hạn mức miễn phí). Chọn cỡ instance nhỏ nhất cho MVP; staging có thể dừng ngoài giờ nếu dịch vụ cho phép |
-| Container `api` | Có thể scale về 0, trả theo dùng | Có khởi động lạnh vài giây |
-| Container `worker` | Phí cố định nếu giữ hàng đợi PostgreSQL (chạy liên tục, từ 4 GiB RAM) | Phương án B (13.3) cho phép scale về 0 |
+| Container `interviewer` | Có thể scale về 0, trả theo dùng | Có khởi động lạnh vài giây |
+| Container `evaluator` | Phí cố định nếu giữ hàng đợi PostgreSQL (chạy liên tục, từ 4 GiB RAM) | Phương án B (13.3) cho phép scale về 0 |
 | Hosting frontend, secrets, registry, log | Thường nhỏ | Kiểm hạn mức miễn phí hiện hành |
 | Load balancer + WAF (giai đoạn 2) | Đáng kể (cũ ước vài chục USD mỗi tháng) | Chỉ bật khi có người dùng thật |
 
@@ -1086,24 +1114,25 @@ Các con số dưới đây chỉ là hướng ước tính; **phải kiểm gi�
 
 ### 13.8. Phương án AWS (phác, chưa thiết kế chi tiết)
 
-Giữ nguyên kiến trúc ở mục 3 và nguyên tắc ở 13.1. Thành phần đề xuất theo bảng 13.2: ECS Fargate cho `api` và `worker` (hai service, `worker` không có load balancer), RDS for PostgreSQL trong subnet riêng (security group chỉ nhận từ hai service), AWS Secrets Manager (`SEALED_DATABASE_URL` chỉ có trong task role của `worker`), S3 + CloudFront cho frontend với đường `/api/**` chuyển tới ALB của `api`, AWS WAF, ECR, GitHub OIDC + IAM role cho CD, CloudWatch cho log và cảnh báo, region `ap-southeast-1`. Việc cần làm khi chọn AWS: viết `infra/` Terraform cho AWS, cấu hình CD (staging, production, rollback bằng cách đổi task definition), quyết định hàng đợi (13.3), và kiểm lại chi tiết từng dịch vụ.
+Giữ nguyên kiến trúc ở mục 3 và nguyên tắc ở 13.1. Thành phần đề xuất theo bảng 13.2: ECS Fargate cho `interviewer` và `evaluator` (hai service, `evaluator` không có load balancer), RDS for PostgreSQL trong subnet riêng (security group chỉ nhận từ hai service), AWS Secrets Manager (`SEALED_DATABASE_URL` chỉ có trong task role của `evaluator`), S3 + CloudFront cho frontend với đường `/api/**` chuyển tới ALB của `interviewer`, AWS WAF, ECR, GitHub OIDC + IAM role cho CD, CloudWatch cho log và cảnh báo, region `ap-southeast-1`. Việc cần làm khi chọn AWS: viết `infra/` Terraform cho AWS, cấu hình CD (staging, production, rollback bằng cách đổi task definition), quyết định hàng đợi (13.3), và kiểm lại chi tiết từng dịch vụ.
 
 ## 14. Điểm còn mở
 
 | Việc | Ảnh hưởng tới |
 | --- | --- |
 | **Chọn cloud: AWS hay GCP** | Toàn bộ mục 13, adapter, Terraform, chi phí |
-| **Chọn hàng đợi trên cloud:** giữ bảng PostgreSQL hay Cloud Tasks / SQS | 13.3; `worker` chạy liên tục hay scale về 0, chi phí cố định |
+| **Chọn hàng đợi trên cloud:** giữ bảng PostgreSQL hay Cloud Tasks / SQS | 13.3; `evaluator` chạy liên tục hay scale về 0, chi phí cố định |
 | **Terraform cho cloud được chọn** (chưa có thư mục `infra/`) | 13.4 hoặc 13.8, CI job `infra` |
-| Kiểm lại lựa chọn LLM (Gemini) và STT (Groq Whisper) bằng mini-eval và STT benchmark (embedding đã chốt: `BAAI/bge-m3` qua `fastembed` local) | Adapter trong `adapters/`, chi phí, hạn mức (9.2), điều khoản dữ liệu (8.4) |
-| Kích thước ảnh `worker` và nơi lưu index, model cho CI và cloud (model embedding `BAAI/bge-m3` ~2,3 GB, `worker` cần ≥ 4 GiB RAM, nạp model mất khoảng 25 giây trên CPU; `data/vector_db/` và `ocr_markdown/` bị gitignore nên CI không dựng được index, local dùng volume, cloud cần bucket private hoặc cách khác); tách nhóm dependency theo dịch vụ để ảnh `api` không kéo `fastembed` | Giai đoạn 4, mục 10.4 và 11.2 |
-| Công cụ migration schema PostgreSQL (ví dụ Alembic hay file SQL đánh số) và ai chạy migration trên cloud (role chủ sở hữu, không phải `api_app` hay `worker_app`) | 10.5, 11.3 |
+| Kiểm lại lựa chọn LLM (Gemini) và STT (Groq Whisper) bằng mini-eval và STT benchmark (embedding đã chốt: `Xenova/bge-m3` INT8 qua `fastembed` local) | Adapter trong `adapters/`, chi phí, hạn mức (9.2), điều khoản dữ liệu (8.4) |
+| Kích thước ảnh `evaluator` và nơi lưu index, model cho CI và cloud (model embedding `Xenova/bge-m3` INT8 ~570 MB, `evaluator` cần ~2–3 GiB RAM, nạp model mất ~5–6 giây trên CPU; `data/vector_db/` và `ocr_markdown/` bị gitignore nên CI không dựng được index, local dùng volume, cloud đóng gói vào image private hoặc bucket private); tách nhóm dependency theo dịch vụ để ảnh `interviewer` không kéo `fastembed` | Giai đoạn 4, mục 10.4 và 11.2 |
+| Công cụ migration schema PostgreSQL (ví dụ Alembic hay file SQL đánh số) và ai chạy migration trên cloud (role chủ sở hữu, không phải `interviewer_app` hay `evaluator_app`) | 10.5, 11.3 |
 | Dịch vụ chống bot khi tạo phiên (reCAPTCHA, App Check, WAF CAPTCHA…); local tắt | 7.4, 13.2 |
 | Sao lưu của PostgreSQL managed: tắt được hay phải giữ ngắn hơn 24 giờ, và cách ghi vào chính sách quyền riêng tư | 5.2, 13.1 |
-| Cách chạy `worker` liên tục trên cloud (có cần cổng `/healthz` cho nền tảng không) | 13.2 |
+| Cách chạy `evaluator` liên tục trên cloud (có cần cổng `/healthz` cho nền tảng không) | 13.2 |
 | Connection pooler cho PostgreSQL (PgBouncer hoặc proxy của cloud) khi chạy nhiều bản sao | 9.1 |
 | Bản quyền nguồn thứ 4 ("All rights reserved"): nội dung trích nằm trong index private, không public | Giai đoạn 4 |
-| Giấy phép PyMuPDF là AGPL-3.0; người dùng đã chấp nhận. Dịch vụ web đọc CV trong `api` có thể chịu điều khoản mạng của AGPL; phương án thay là `pypdf` (BSD) | Giai đoạn 3 (CV parser) |
+| Giấy phép `python-docx` và `pylatexenc` đều là MIT (python-docx kéo thêm `lxml`, BSD) | Giai đoạn 3 (CV parser) |
+| Giấy phép PyMuPDF là AGPL-3.0; người dùng đã chấp nhận. Dịch vụ web đọc CV trong `interviewer` có thể chịu điều khoản mạng của AGPL; phương án thay là `pypdf` (BSD) | Giai đoạn 3 (CV parser) |
 | Kết quả STT benchmark: có cần bật `term_corrections` không | 7.7, TECHNICAL_DESIGN Bước 5 |
 | Nội dung 5–10 JD mẫu | Form nhập liệu, bộ eval |
 | Tên miền (chỉ khi deploy) | 13.2, 13.5 |

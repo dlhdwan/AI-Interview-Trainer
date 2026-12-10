@@ -26,9 +26,8 @@ def trim_glossary(terms_or_text: str, *, max_tokens: int) -> str:
 
 
 def build_stt_glossary(candidate: CandidateInput, *, max_tokens: int) -> str:
-    """Dựng glossary theo ưu tiên: skills, rồi thuật ngữ trong Pitch, cv_projects, JD."""
+    """Dựng glossary theo ưu tiên: skills, rồi thuật ngữ trong cv_projects, JD."""
     ordered: list[str] = [skill for skill in candidate.skills if "[" not in skill]
-    ordered.extend(find_tech_terms(candidate.project_pitch))
     ordered.extend(find_tech_terms("\n".join(candidate.cv_projects)))
     ordered.extend(find_tech_terms(candidate.jd_text))
 

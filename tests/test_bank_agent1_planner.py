@@ -16,6 +16,7 @@ from src.agent1_evaluator.leak_guard import find_leaks
 from src.agent1_evaluator.needs import NeedsResult
 from src.agent1_evaluator.planner import (
     BankSearcher,
+    _seed_question,
     build_interview_plan,
     is_reusable,
     plan_topics,
@@ -102,12 +103,12 @@ def _make_candidate(**overrides: object) -> CandidateInput:
             "Tuyển thực tập sinh AI/ML: ZXQ-JD-MARKER nắm vững kiểm soát data leakage khi "
             "tiền xử lý dữ liệu, biết xây dựng pipeline RAG và xử lý mất cân bằng lớp."
         ),
-        "project_pitch": (
-            "ZXQ-PITCH-MARKER em xây dựng hệ thống phân loại đánh giá khách hàng bằng PyTorch "
-            "và pipeline RAG tìm kiếm tài liệu kỹ thuật."
-        ),
         "skills": ["PyTorch", "RAG"],
-        "cv_projects": ["Dự án phân tích cảm xúc trên bình luận tiếng Việt."],
+        "cv_projects": [
+            "ZXQ-PROJECT-MARKER em xây dựng hệ thống phân loại đánh giá khách hàng bằng PyTorch "
+            "và pipeline RAG tìm kiếm tài liệu kỹ thuật.",
+            "Dự án phân tích cảm xúc trên bình luận tiếng Việt.",
+        ],
         "technical_language": "vi",
     }
     payload.update(overrides)
@@ -1395,7 +1396,7 @@ def test_build_interview_plan_compatible_with_isolated_session_state() -> None:
 
 
 def test_build_interview_plan_logs_no_sensitive_markers(caplog: pytest.LogCaptureFixture) -> None:
-    """T6.9: Log toàn luồng build_interview_plan không chứa dấu vết JD, pitch hay rubric."""
+    """T6.9: Log toàn luồng build_interview_plan không chứa dấu vết JD, dự án CV hay rubric."""
     candidate = _make_candidate()
     draft = _valid_planning_draft()
     draft.topics[0].probe_hints = ["HINT-MARKER-ALPHA kiểm tra cách đánh giá"]
@@ -1432,7 +1433,7 @@ def test_build_interview_plan_logs_no_sensitive_markers(caplog: pytest.LogCaptur
     log_dump = caplog.text + "\n" + "\n".join(record.getMessage() for record in caplog.records)
     for marker in (
         "ZXQ-JD-MARKER",
-        "ZXQ-PITCH-MARKER",
+        "ZXQ-PROJECT-MARKER",
         "KEY-MARKER-ALPHA",
         "TRAP-MARKER-ALPHA",
         "TRUTH-MARKER-ALPHA",
@@ -2072,3 +2073,163 @@ def test_reuse_vietnamese_session_uses_vietnamese_bank_question_as_seed() -> Non
     tech_rubric = result.rubric.rubric_for(tech_topic.topic_id)
     assert tech_rubric.provenance == "reviewed"
     assert tech_rubric.source_question_id == "ml_split_01"
+
+
+def test_seed_question_respects_stage_language_for_scenario_and_technical() -> None:
+    """_seed_question chỉ dùng câu kho tiếng Việt khi ngôn ngữ của giai đoạn chủ đề là 'vi'."""
+    bank_q = "Khi mô hình ngoài thực tế bị trôi phân phối dữ liệu thì bạn xử lý ra sao?"
+    llm_seed = "How would you handle data drift after deploying a model?"
+    reuse_hit = _make_concept_hit(
+        concept_id="scen_drift_01",
+        question=bank_q,
+        reviewed=True,
+        cosine=0.9,
+    )
+    draft_scen = TopicDraft(
+        need_ids=["R3"],
+        name="Xử lý sự cố dữ liệu thực tế",
+        stage="scenario",
+        difficulty_tier="advanced",
+        reuse_question_id="scen_drift_01",
+        seed_question=llm_seed,
+    )
+    draft_tech = TopicDraft(
+        need_ids=["R1"],
+        name="Kiểm soát rò rỉ dữ liệu",
+        stage="technical",
+        difficulty_tier="fundamental",
+        reuse_question_id="scen_drift_01",
+        seed_question=llm_seed,
+    )
+
+    assert _seed_question(draft_scen, reuse_hit, "vi", "en") == llm_seed
+    assert _seed_question(draft_scen, reuse_hit, "en", "vi") == bank_q
+    assert _seed_question(draft_tech, reuse_hit, "vi", "en") == bank_q
+    assert _seed_question(draft_tech, reuse_hit, "en", "vi") == llm_seed
+    assert _seed_question(draft_scen, None, "en", "vi") == llm_seed
+
+
+def test_build_interview_plan_scenario_reuse_follows_hr_language_and_prompt_mentions_both() -> None:
+    """Chủ đề scenario dùng lại câu kho theo hr_language và prompt nêu cả hai ngôn ngữ."""
+    bank_q_vi = "Khi mô hình ngoài thực tế bị trôi phân phối dữ liệu thì bạn xử lý ra sao?"
+    llm_seed_en = "How would you detect and mitigate data drift in production?"
+    same_topic_hit = _make_concept_hit(
+        concept_id="ml_drift_01",
+        topic="ML_Fundamentals",
+        question=bank_q_vi,
+        reviewed=True,
+        cosine=0.88,
+    )
+
+    def _build_draft() -> PlanningDraft:
+        return PlanningDraft(
+            stage_goals=_valid_stage_goals(),
+            projects=["Hệ thống phân loại đánh giá khách hàng"],
+            inferred_skills=["PyTorch", "RAG"],
+            glossary=["PyTorch", "RAG"],
+            topics=[
+                TopicDraft(
+                    need_ids=["P1", "R2"],
+                    name="Thiết kế pipeline dự án phân loại",
+                    stage="project_deep_dive",
+                    difficulty_tier="fundamental",
+                    seed_question="Bạn đã chia dữ liệu và kiểm thử pipeline trong dự án ra sao?",
+                    probe_hints=["Đào sâu cách chia tập dữ liệu"],
+                ),
+                TopicDraft(
+                    need_ids=["S1"],
+                    name="Thực hành PyTorch và gỡ lỗi huấn luyện",
+                    stage="skills",
+                    difficulty_tier="fundamental",
+                    probe_hints=["Hỏi cách theo dõi loss và kiểm tra quá khớp"],
+                ),
+                TopicDraft(
+                    need_ids=["R1", "R2"],
+                    name="Kiểm soát chất lượng dữ liệu và RAG",
+                    stage="technical",
+                    difficulty_tier="fundamental",
+                    seed_question="Làm sao tránh rò rỉ dữ liệu khi tiền xử lý tập huấn luyện?",
+                    probe_hints=["Kiểm tra hiểu biết về thứ tự xử lý dữ liệu"],
+                ),
+                TopicDraft(
+                    need_ids=["R3"],
+                    name="Xử lý sự cố dữ liệu thực tế",
+                    stage="scenario",
+                    difficulty_tier="advanced",
+                    reuse_question_id="ml_drift_01",
+                    seed_question=llm_seed_en,
+                    probe_hints=["Đổi ràng buộc sang dữ liệu nhiễu và tài nguyên hạn chế"],
+                ),
+            ],
+        )
+
+    llm_en_hr = FakeLLM(
+        structured_responses={
+            NeedsExtraction: [_build_extraction_for_e2e()],
+            PlanningDraft: [_build_draft()],
+            TopicRubricDraft: [_clean_rubric_draft(f"T{i}") for i in range(1, 4)],
+            ProductThinkingRubric: [_clean_product_thinking()],
+        }
+    )
+    res_en_hr = asyncio.run(
+        build_interview_plan(
+            "sess-scen-hr-en",
+            _make_candidate(technical_language="vi", hr_language="en"),
+            llm=llm_en_hr,
+            retriever=_FakeBankSearcher({"R3": [same_topic_hit]}),
+            settings=Settings(_env_file=None, planner_reuse_min_cosine=0.5),
+        )
+    )
+    assert res_en_hr.plan.technical_language == "vi"
+    assert res_en_hr.plan.hr_language == "en"
+    scen_en = next(t for t in res_en_hr.plan.topics if t.stage == "scenario")
+    assert scen_en.seed_question == llm_seed_en
+    assert scen_en.seed_question != bank_q_vi
+    assert res_en_hr.rubric.rubric_for(scen_en.topic_id).provenance == "reviewed"
+    assert res_en_hr.rubric.rubric_for(scen_en.topic_id).source_question_id == "ml_drift_01"
+
+    plan_call_en = next(c for c in llm_en_hr.calls if c.output_type is PlanningDraft)
+    prompt_en = "\n".join([plan_call_en.system, *(m.content for m in plan_call_en.messages)])
+    assert "Ngôn ngữ phần HR (giai đoạn intro_project và scenario): tiếng Anh." in prompt_en
+    assert (
+        "Ngôn ngữ kỹ thuật (giai đoạn project_deep_dive, skills, technical, jd_gap): tiếng Việt."
+        in prompt_en
+    )
+    for secret_marker in (
+        "KEY-SEALED-ALPHA",
+        "TRAP-SEALED-ALPHA",
+        "TRUTH-SEALED-ALPHA",
+        "BODY-SEALED-ALPHA",
+    ):
+        assert secret_marker not in prompt_en
+
+    llm_vi_hr = FakeLLM(
+        structured_responses={
+            NeedsExtraction: [_build_extraction_for_e2e()],
+            PlanningDraft: [_build_draft()],
+            TopicRubricDraft: [_clean_rubric_draft(f"T{i}") for i in range(1, 4)],
+            ProductThinkingRubric: [_clean_product_thinking()],
+        }
+    )
+    res_vi_hr = asyncio.run(
+        build_interview_plan(
+            "sess-scen-hr-vi",
+            _make_candidate(technical_language="en", hr_language="vi"),
+            llm=llm_vi_hr,
+            retriever=_FakeBankSearcher({"R3": [same_topic_hit]}),
+            settings=Settings(_env_file=None, planner_reuse_min_cosine=0.5),
+        )
+    )
+    assert res_vi_hr.plan.technical_language == "en"
+    assert res_vi_hr.plan.hr_language == "vi"
+    scen_vi = next(t for t in res_vi_hr.plan.topics if t.stage == "scenario")
+    assert scen_vi.seed_question == bank_q_vi
+    assert res_vi_hr.rubric.rubric_for(scen_vi.topic_id).provenance == "reviewed"
+
+    plan_call_vi = next(c for c in llm_vi_hr.calls if c.output_type is PlanningDraft)
+    prompt_vi = "\n".join([plan_call_vi.system, *(m.content for m in plan_call_vi.messages)])
+    assert "Ngôn ngữ phần HR (giai đoạn intro_project và scenario): tiếng Việt." in prompt_vi
+    assert (
+        "Ngôn ngữ kỹ thuật (giai đoạn project_deep_dive, skills, technical, jd_gap): tiếng Anh."
+        in prompt_vi
+    )

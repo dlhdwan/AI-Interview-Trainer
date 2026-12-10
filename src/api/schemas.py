@@ -1,7 +1,7 @@
 """Model công khai của API: mọi model `extra="forbid"`, không chứa trường nào của rubric.
 
 Báo cáo cuối buổi dùng thẳng `EvaluationReport` (`src.schemas.report`). Các model ở đây chỉ dùng cho
-`api`, nên nằm trong `src/api/` thay vì `src/schemas/public.py`.
+`interviewer`, nên nằm trong `src/api/` thay vì `src/schemas/public.py`.
 """
 
 from datetime import datetime
@@ -40,12 +40,13 @@ class SessionView(_ApiModel):
     session_id: str
     status: SessionStatus
     technical_language: Language
+    hr_language: Language
     stage: Stage | None
     stage_index: int | None
     main_questions_asked: int
     max_main_questions: int
     started_at: datetime | None
-    time_limit_seconds: int
+    time_limit_seconds: int | None
     current_question: QuestionView | None
     failure_code: str | None
 
@@ -90,6 +91,15 @@ class HealthResponse(_ApiModel):
     """Phản hồi của `/healthz`."""
 
     status: Literal["ok"]
+
+
+class PublicAppConfig(_ApiModel):
+    """Cấu hình công khai cho giao diện (chế độ BYOK, STT mặc định, giới hạn thời gian)."""
+
+    byok_enabled: bool
+    server_llm_configured: bool
+    server_stt_configured: bool
+    time_limit_seconds: int | None
 
 
 class ErrorDetail(_ApiModel):

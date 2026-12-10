@@ -20,9 +20,8 @@ export function PrivacyPage() {
           <span>1. Dữ liệu chúng tôi thu thập</span>
         </h2>
         <p className="text-ink-muted">
-          Chỉ hai mục bắt buộc là Mô tả công việc (JD) và Giới thiệu dự án (Project Pitch). Danh
-          sách kỹ năng (Skills) và tệp CV PDF là tùy chọn. Nếu tải lên CV, hệ thống chỉ trích xuất
-          tên dự án và kỹ năng cần thiết cho buổi phỏng vấn.
+          Hai mục bắt buộc là Mô tả công việc (JD) và CV (PDF, Word .docx hoặc LaTeX .tex). Từ CV,
+          hệ thống chỉ trích xuất các dự án kỹ thuật và kỹ năng cần thiết cho buổi phỏng vấn.
         </p>
       </section>
 
@@ -45,7 +44,7 @@ export function PrivacyPage() {
           <span>3. Xử lý CV và âm thanh hoàn toàn trong bộ nhớ</span>
         </h2>
         <p className="text-ink-muted">
-          Tệp CV PDF và bản ghi âm WAV của bạn chỉ nằm trong bộ nhớ RAM trong lúc trích xuất hoặc
+          Tệp CV (PDF, DOCX hoặc TEX) và bản ghi âm WAV của bạn chỉ nằm trong bộ nhớ RAM trong lúc trích xuất hoặc
           nhận dạng giọng nói rồi được giải phóng ngay, không ghi thành tệp trên đĩa máy chủ và
           không lưu trữ lâu dài. Trên trình duyệt, hệ thống cũng không ghi nội dung JD, CV,
           transcript hay báo cáo vào bộ nhớ trình duyệt.

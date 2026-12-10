@@ -23,9 +23,11 @@ from tests.test_store_contract import (
     check_delete_with_purge_job,
     check_existing_session_ids,
     check_get_and_get_report_return_none_when_expired,
+    check_hr_language_round_trip,
     check_increment_rate_limit,
     check_mark_failed,
     check_purge_expired,
+    check_release_rate_limit,
     check_task_queue_lifecycle,
     check_turns_round_trip,
     check_update_optimistic_lock_and_not_found,
@@ -34,6 +36,7 @@ from tests.test_store_contract import (
     make_session_record,
 )
 
+from scripts._fake_interview import SAMPLE_CV_PROJECT, SAMPLE_CV_SKILLS, SAMPLE_CV_TEX
 from src.adapters.fake_llm import FakeLLM
 from src.adapters.postgres_common import open_pool
 from src.adapters.postgres_session_store import PostgresSessionStore
@@ -44,6 +47,7 @@ from src.api.main import create_app
 from src.api.routes import sessions as sessions_route
 from src.core.config import Settings
 from src.core.errors import SessionConflictError
+from src.intake.cv_extractor import CvExtraction
 from src.interview_flow import FlowLimits
 from src.ports.task_queue import Job, JobRequest
 
@@ -51,7 +55,7 @@ pytestmark = pytest.mark.db
 
 
 def _require_worker_interview_url() -> SecretStr:
-    """Đọc URL kết nối database interview của worker_app hoặc bỏ qua nếu chưa đặt."""
+    """Đọc URL kết nối database interview của evaluator_app hoặc bỏ qua nếu chưa đặt."""
     raw = os.environ.get("TEST_DB_WORKER_INTERVIEW_URL", "").strip()
     if not raw:
         pytest.skip("Chưa đặt biến môi trường TEST_DB_WORKER_INTERVIEW_URL.")
@@ -125,9 +129,11 @@ async def _with_postgres_stores(
         check_delete_with_purge_job,
         check_count_active,
         check_increment_rate_limit,
+        check_release_rate_limit,
         check_add_feedback,
         check_purge_expired,
         check_existing_session_ids,
+        check_hr_language_round_trip,
         check_task_queue_lifecycle,
     ],
 )
@@ -321,11 +327,16 @@ def test_db_create_session_burst_never_exceeds_max_active_sessions(
             _env_file=None,
             allowed_origins=["http://localhost:8080"],
             cookie_secure=False,
-            ip_hash_salt=SecretStr("x" * 16),
+            rate_limit_ip_salt=SecretStr("x" * 16),
             embedding_provider="fake",
             sessions_per_ip_per_hour=50,
         )
-        llm = FakeLLM()
+        llm = FakeLLM(
+            structured_responses={
+                CvExtraction: [CvExtraction(projects=[SAMPLE_CV_PROJECT], skills=SAMPLE_CV_SKILLS)]
+                * 10
+            }
+        )
         deps = ApiDeps(
             settings=cfg,
             sessions=store,
@@ -346,11 +357,6 @@ def test_db_create_session_burst_never_exceeds_max_active_sessions(
                     "Tuyển thực tập sinh AI/ML: nắm vững kiểm soát data leakage, "
                     "PyTorch và pipeline RAG."
                 ),
-                "project_pitch": (
-                    "Em xây dựng hệ thống phân loại đánh giá sản phẩm bằng PyTorch "
-                    "và truy xuất tài liệu RAG."
-                ),
-                "skills": "PyTorch, RAG",
                 "technical_language": "vi",
                 "consent": "true",
             }
@@ -364,6 +370,7 @@ def test_db_create_session_burst_never_exceeds_max_active_sessions(
                         client.post(
                             "/api/v1/sessions",
                             data=payload,
+                            files={"cv": ("cv.tex", SAMPLE_CV_TEX, "text/plain")},
                             headers={"Origin": "http://localhost:8080"},
                         )
                         for _ in range(8)

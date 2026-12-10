@@ -1,5 +1,5 @@
-# Một image dùng chung cho `api` và `worker` (compose chỉ định lệnh chạy).
-# Không đóng `.env`, `data/` hay index RAG vào image: index mount chỉ-đọc cho `worker`.
+# Một image dùng chung cho `interviewer` và `evaluator` (compose chỉ định lệnh chạy).
+# Không đóng `.env`, `data/` hay index RAG vào image: index mount chỉ-đọc cho `evaluator`.
 
 # --- Stage build: cài dependency sản phẩm (không có nhóm dev) vào /app/.venv ---
 FROM python:3.12-slim AS build

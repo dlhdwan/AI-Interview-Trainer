@@ -30,6 +30,7 @@ from src.api.deps import ApiDeps  # noqa: E402
 from src.api.main import create_app  # noqa: E402
 from src.core.config import Settings  # noqa: E402
 from src.core.errors import ExternalProviderError, SessionConflictError  # noqa: E402
+from src.intake.cv_extractor import CvExtraction  # noqa: E402
 from src.intake.glossary import trim_glossary  # noqa: E402
 from src.intake.pipeline import redact_answer  # noqa: E402
 from src.interview_flow import FlowLimits  # noqa: E402
@@ -39,9 +40,16 @@ from src.schemas.public import IsolatedInterviewSessionState, PublicInterviewPla
 
 ALLOWED_ORIGIN = "http://localhost:8080"
 _VALID_JD = "Tuyển thực tập sinh AI/ML: nắm vững kiểm soát data leakage, PyTorch và pipeline RAG."
-_VALID_PITCH = (
-    "Em xây dựng hệ thống phân loại đánh giá sản phẩm bằng PyTorch và truy xuất tài liệu RAG."
-)
+_VALID_CV_TEX: bytes = (
+    "\\documentclass{article}\n"
+    "\\begin{document}\n"
+    "\\section*{Projects}\n"
+    "Em xây dựng hệ thống phân loại đánh giá sản phẩm bằng PyTorch "
+    "và truy xuất tài liệu RAG với đánh giá trên tập kiểm thử độc lập.\n"
+    "\\section*{Skills}\n"
+    "PyTorch, RAG, Python, FastAPI\n"
+    "\\end{document}\n"
+).encode()
 
 
 class _FakeClock:
@@ -115,7 +123,7 @@ def _make_settings(**overrides: Any) -> Settings:
         "_env_file": None,
         "allowed_origins": [ALLOWED_ORIGIN],
         "cookie_secure": False,
-        "ip_hash_salt": SecretStr("x" * 16),
+        "rate_limit_ip_salt": SecretStr("x" * 16),
         "embedding_provider": "fake",
         "sessions_per_ip_per_hour": 20,
     }
@@ -135,10 +143,19 @@ def _decision(action: str, *, question: str = "", probe_type: str | None = None)
     )
 
 
+def _sample_cv_extraction() -> CvExtraction:
+    """Kết quả trích CV giả hợp lệ để tạo phiên qua HTTP."""
+    return CvExtraction(
+        projects=["Hệ thống phân loại đánh giá sản phẩm bằng PyTorch và RAG."],
+        skills=["PyTorch", "RAG"],
+    )
+
+
 def _default_llm() -> FakeLLM:
-    """FakeLLM sẵn 3 quyết định và 3 câu hỏi ép phòng hờ đổi giai đoạn."""
+    """FakeLLM sẵn CvExtraction, 3 quyết định và 3 câu hỏi ép phòng hờ đổi giai đoạn."""
     return FakeLLM(
         structured_responses={
+            CvExtraction: [_sample_cv_extraction() for _ in range(5)],
             InterviewerDecision: [
                 _decision("end_stage"),
                 _decision(
@@ -217,11 +234,10 @@ def _start_interview(
         "/api/v1/sessions",
         data={
             "jd": _VALID_JD,
-            "project_pitch": _VALID_PITCH,
-            "skills": "PyTorch, RAG",
             "technical_language": "vi",
             "consent": "true",
         },
+        files={"cv": ("cv.tex", _VALID_CV_TEX, "text/plain")},
         headers={"Origin": ALLOWED_ORIGIN},
     )
     assert res.status_code == 202
@@ -455,7 +471,8 @@ def test_answer_llm_provider_error_returns_503_and_keeps_state_unchanged() -> No
     """Lỗi ExternalProviderError từ LLM trả 503 và giữ nguyên version cùng lượt đang chờ."""
     failing_llm = FakeLLM(
         structured_responses={
-            InterviewerDecision: [ExternalProviderError("upstream prompt canary error")]
+            CvExtraction: [_sample_cv_extraction()],
+            InterviewerDecision: [ExternalProviderError("upstream prompt canary error")],
         }
     )
     app, store, queue, _, _, clk, _ = _build_api(llm=failing_llm)
@@ -487,7 +504,10 @@ def test_answer_llm_provider_error_returns_503_and_keeps_state_unchanged() -> No
 
 def test_answer_ending_interview_moves_to_scoring_and_enqueues_score() -> None:
     """Khi lượt trả lời dẫn tới kết thúc (vượt time_limit), API chuyển scoring và thêm job score."""
-    app, store, queue, _, _, clk, cfg = _build_api()
+    app, store, queue, _, _, clk, cfg = _build_api(
+        settings=_make_settings(interview_time_limit_minutes=30)
+    )
+    assert cfg.interview_time_limit_minutes == 30
 
     with TestClient(app) as client:
         sid, turn_id, _ = _start_interview(client, store, queue, clk)
@@ -599,6 +619,7 @@ def test_answer_audio_rejects_invalid_and_non_wav_even_with_wav_content_type(
 
     with TestClient(app) as client:
         sid, turn_id, _ = _start_interview(client, store, queue, clk)
+        calls_before = len(llm.calls)
         clk.advance(seconds=3)
         res = client.post(
             f"/api/v1/sessions/{sid}/answers",
@@ -613,7 +634,7 @@ def test_answer_audio_rejects_invalid_and_non_wav_even_with_wav_content_type(
     assert res.status_code in (400, 415)
     assert res.json()["error"]["code"] != ""
     assert len(fake_stt.calls) == 0
-    assert len(llm.calls) == 0
+    assert len(llm.calls) == calls_before
 
 
 def test_answer_attempts_limit_returns_429_and_counts_errors_including_400() -> None:
@@ -624,6 +645,7 @@ def test_answer_attempts_limit_returns_429_and_counts_errors_including_400() -> 
 
     with TestClient(app) as client:
         sid, turn_1, _ = _start_interview(client, store, queue, clk)
+        calls_before = len(llm.calls)
 
         # Lần 1: text quá dài -> 400 (vẫn tăng bộ đếm = 1).
         r1 = client.post(
@@ -632,7 +654,7 @@ def test_answer_attempts_limit_returns_429_and_counts_errors_including_400() -> 
             headers={"Origin": ALLOWED_ORIGIN},
         )
         assert r1.status_code == 400
-        assert len(llm.calls) == 0
+        assert len(llm.calls) == calls_before
 
         # Lần 2: WebM giả mạo audio/wav -> 400/415 (vẫn tăng bộ đếm = 2, không gọi STT).
         r2 = client.post(
@@ -646,7 +668,7 @@ def test_answer_attempts_limit_returns_429_and_counts_errors_including_400() -> 
         )
         assert r2.status_code in (400, 415)
         assert len(fake_stt.calls) == 0
-        assert len(llm.calls) == 0
+        assert len(llm.calls) == calls_before
 
         # Lần 3: text hợp lệ -> 200 (chạm trần = 3).
         r3 = client.post(

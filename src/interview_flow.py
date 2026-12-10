@@ -33,9 +33,9 @@ from src.schemas.public import (
 logger = logging.getLogger(__name__)
 
 STAGE_ORDER: Final[tuple[Stage, ...]] = get_args(Stage)
-# Chỉ giai đoạn 1 (giới thiệu + trình bày dự án) luôn hỏi bằng tiếng Anh, bất kể công tắc ngôn ngữ
-# kỹ thuật. Từ giai đoạn 2 (đào sâu dự án) trở đi theo công tắc.
-ENGLISH_ONLY_STAGES: Final[frozenset[Stage]] = frozenset({"intro_project"})
+# Phần HR (giới thiệu + dự án, tình huống) hỏi theo `hr_language`; các giai đoạn còn lại (đào sâu
+# dự án, skills, technical, jd_gap) hỏi theo `technical_language`. Hai công tắc độc lập nhau.
+HR_STAGES: Final[frozenset[Stage]] = frozenset({"intro_project", "scenario"})
 
 ProposedAction = Literal["probe", "next_main", "end_stage"]
 EndReason = Literal["time_limit", "main_question_limit", "enough_signal", "all_stages_done"]
@@ -53,14 +53,14 @@ class FlowLimits(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     max_main_questions: int = Field(ge=1)
-    time_limit: timedelta
+    time_limit: timedelta | None = None
     max_probes_per_main: int = Field(ge=0, le=MAX_PROBES_PER_MAIN_QUESTION)
     stage_main_budgets: dict[Stage, int]
 
     @model_validator(mode="after")
     def _check_time_and_budgets(self) -> Self:
-        """Thời gian dương; ngân sách đủ 6 giai đoạn, mỗi giai đoạn ít nhất 1 câu chính."""
-        if self.time_limit <= timedelta(0):
+        """Thời gian (nếu đặt) phải dương; ngân sách đủ 6 giai đoạn, mỗi giai đoạn ít nhất 1 câu."""
+        if self.time_limit is not None and self.time_limit <= timedelta(0):
             raise ValueError("time_limit phải lớn hơn 0.")
         if set(self.stage_main_budgets) != set(STAGE_ORDER):
             raise ValueError("stage_main_budgets phải có đủ 6 giai đoạn.")
@@ -74,7 +74,11 @@ class FlowLimits(BaseModel):
         cfg = settings if settings is not None else get_settings()
         return cls(
             max_main_questions=cfg.max_main_questions,
-            time_limit=timedelta(minutes=cfg.interview_time_limit_minutes),
+            time_limit=(
+                None
+                if cfg.interview_time_limit_minutes is None
+                else timedelta(minutes=cfg.interview_time_limit_minutes)
+            ),
             max_probes_per_main=cfg.max_probes_per_question,
             stage_main_budgets={
                 stage: getattr(cfg, f"stage_budget_{stage}") for stage in STAGE_ORDER
@@ -178,6 +182,8 @@ def _check_state_matches_plan(
     """State và kế hoạch phải cùng ngôn ngữ, cùng tập chủ đề và cùng tập yêu cầu JD."""
     if state.technical_language != plan.technical_language:
         raise InterviewFlowError("State và kế hoạch khác ngôn ngữ kỹ thuật.")
+    if state.hr_language != plan.hr_language:
+        raise InterviewFlowError("State và kế hoạch khác ngôn ngữ phần HR.")
     if {item.topic_id for item in state.topic_progress} != {t.topic_id for t in plan.topics}:
         raise InterviewFlowError("Tập chủ đề của state lệch với kế hoạch.")
     if {item.jd_requirement_id for item in state.jd_coverage} != {
@@ -204,9 +210,11 @@ def _validate_state(data: dict[str, object]) -> IsolatedInterviewSessionState:
 # --- Hàm truy vấn thuần ---
 
 
-def language_for_stage(stage: Stage, technical_language: Language) -> Language:
-    """Giai đoạn 1 luôn tiếng Anh; từ giai đoạn 2 theo công tắc ngôn ngữ kỹ thuật."""
-    return "en" if stage in ENGLISH_ONLY_STAGES else technical_language
+def language_for_stage(
+    stage: Stage, technical_language: Language, hr_language: Language
+) -> Language:
+    """Giai đoạn HR (1 và 6) theo `hr_language`; giai đoạn 2-5 theo `technical_language`."""
+    return hr_language if stage in HR_STAGES else technical_language
 
 
 def next_stage(stage: Stage) -> Stage | None:
@@ -291,7 +299,7 @@ def start_interview(
     decision = NextMainDecision(
         stage=STAGE_ORDER[0],
         main_question_index=1,
-        language=language_for_stage(STAGE_ORDER[0], state.technical_language),
+        language=language_for_stage(STAGE_ORDER[0], state.technical_language, state.hr_language),
         seed_question=plan.stage_plan.goal_for(STAGE_ORDER[0]).seed_question,
         open_topic_ids=unclear_topic_ids(state, plan, STAGE_ORDER[0]),
         target_jd_requirement_ids=[],
@@ -413,7 +421,11 @@ def _check_end_conditions(
     probe_allowed: bool,
 ) -> EndDecision | None:
     """Kiểm trần thời gian, trần tổng câu chính và đủ tín hiệu theo thứ tự ưu tiên."""
-    if state.started_at is not None and now - state.started_at >= limits.time_limit:
+    if (
+        limits.time_limit is not None
+        and state.started_at is not None
+        and now - state.started_at >= limits.time_limit
+    ):
         return EndDecision(reason="time_limit")
     if state.main_questions_asked >= limits.max_main_questions and not probe_allowed:
         return EndDecision(reason="main_question_limit")
@@ -430,7 +442,7 @@ def _build_probe(state: IsolatedInterviewSessionState, probe_type: ProbeType) ->
         topic_id=last.topic_id,
         main_question_index=last.main_question_index,
         probe_type=probe_type,
-        language=language_for_stage(last.stage, state.technical_language),
+        language=language_for_stage(last.stage, state.technical_language, state.hr_language),
     )
 
 
@@ -481,7 +493,7 @@ def _build_next_main(
     return NextMainDecision(
         stage=stage,
         main_question_index=state.main_questions_asked + 1,
-        language=language_for_stage(stage, state.technical_language),
+        language=language_for_stage(stage, state.technical_language, state.hr_language),
         open_topic_ids=unclear_topic_ids(state, plan, stage),
         target_jd_requirement_ids=_target_jd_ids(state, stage),
     )
@@ -500,7 +512,7 @@ def _build_stage_change(
         to_stage=to_stage,
         skipped_stages=skipped,
         main_question_index=state.main_questions_asked + 1,
-        language=language_for_stage(to_stage, state.technical_language),
+        language=language_for_stage(to_stage, state.technical_language, state.hr_language),
         seed_question=plan.stage_plan.goal_for(to_stage).seed_question,
         open_topic_ids=unclear_topic_ids(state, plan, to_stage),
         target_jd_requirement_ids=_target_jd_ids(state, to_stage),

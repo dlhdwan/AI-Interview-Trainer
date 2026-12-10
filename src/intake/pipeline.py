@@ -1,5 +1,6 @@
 """Luồng nhập liệu hợp nhất: kiểm tra, ẩn PII, trích CV rồi dựng `CandidateInput`.
 
+Đầu vào ứng viên chỉ gồm JD và CV (PDF, DOCX hoặc LaTeX); dự án và kỹ năng lấy hết từ CV.
 Đây là cửa duy nhất của dữ liệu người dùng. Chỉ log một sự kiện `intake` với độ trễ;
 không log số lần ẩn hay bất kỳ nội dung nào.
 """
@@ -15,12 +16,12 @@ from typing import Final
 from pydantic import ValidationError
 
 from src.core.config import Settings
-from src.core.errors import ConfigurationError, InputValidationError
+from src.core.errors import CvInputError, InputValidationError
 from src.core.logging import get_logger
 from src.intake.cv_extractor import extract_cv_profile
 from src.intake.cv_parser import extract_cv_text
-from src.intake.pii_redactor import PiiLabel, PiiRedactor, get_default_redactor, has_only_labels
-from src.intake.validators import check_answer, check_text_field, parse_skills
+from src.intake.pii_redactor import PiiLabel, PiiRedactor, get_default_redactor
+from src.intake.validators import check_answer, check_text_field
 from src.ports.llm import LLMClient
 from src.schemas.public import CandidateInput, Language
 
@@ -28,7 +29,10 @@ logger: logging.Logger = get_logger(__name__)
 
 _MAX_SKILLS: Final = 30
 _MAX_SKILLS_CHARS: Final = 1000  # khớp CandidateInput
-_RAW_SKILLS_FACTOR: Final = 2  # văn bản thô có thể dài hơn bản ghép bằng ", "
+_CV_REQUIRED_MESSAGE: Final = "Bạn cần tải lên CV (PDF, Word .docx hoặc LaTeX .tex)."
+_NO_PROJECTS_MESSAGE: Final = (
+    "Không tìm thấy dự án kỹ thuật nào trong CV, hãy bổ sung mục Projects rồi gửi lại."
+)
 
 
 @dataclass(frozen=True)
@@ -37,25 +41,19 @@ class IntakeResult:
 
     candidate: CandidateInput
     redaction_counts: Mapping[PiiLabel, int]  # tổng mọi ô, chỉ để hiển thị cục bộ, không log
-    cv_used: bool
 
 
-def _merge_skills(user_skills: list[str], cv_skills: list[str], *, max_chars: int) -> list[str]:
-    """Skills người dùng đứng trước, rồi skill từ CV; khử trùng, cắt theo số mục và tổng ký tự."""
-    merged = list(user_skills)
-    seen = {skill.casefold() for skill in merged}
-    total = len(", ".join(merged))
-    for skill in cv_skills:
-        key = skill.casefold()
-        if key in seen:
-            continue
-        added = len(skill) + (2 if merged else 0)
-        if len(merged) >= _MAX_SKILLS or total + added > max_chars:
-            continue
-        seen.add(key)
-        merged.append(skill)
+def _cap_skills(skills: list[str]) -> list[str]:
+    """Cắt skill từ CV theo số mục và tổng ký tự (ghép bằng ', ') mà `CandidateInput` cho phép."""
+    kept: list[str] = []
+    total = 0
+    for skill in skills:
+        added = len(skill) + (2 if kept else 0)
+        if len(kept) >= _MAX_SKILLS or total + added > _MAX_SKILLS_CHARS:
+            break
+        kept.append(skill)
         total += added
-    return merged
+    return kept
 
 
 def _failed_fields(exc: ValidationError) -> str:
@@ -67,18 +65,18 @@ def _failed_fields(exc: ValidationError) -> str:
 def _build_candidate(
     *,
     jd: str,
-    pitch: str,
     skills: list[str],
     cv_projects: list[str],
     technical_language: Language,
+    hr_language: Language,
 ) -> CandidateInput:
     try:
         return CandidateInput(
             jd_text=jd,
-            project_pitch=pitch,
             skills=skills,
             cv_projects=cv_projects,
             technical_language=technical_language,
+            hr_language=hr_language,
         )
     except ValidationError as exc:
         raise InputValidationError(
@@ -87,127 +85,98 @@ def _build_candidate(
 
 
 @dataclass(frozen=True)
-class _TextStage:
-    """Kết quả bước kiểm tra và ẩn PII các ô văn bản (jd, pitch, skills)."""
+class _RedactedInputs:
+    """JD và text CV đã kiểm tra, đã ẩn PII; `active` là bộ ẩn PII dùng lại cho đầu ra LLM."""
 
     jd: str
-    pitch: str
-    user_skills: list[str]
-    skills_cap: int
+    cv_text: str
     active: PiiRedactor
     counts: Counter[PiiLabel]
 
 
-def _redact_text_fields(
+def _read_and_redact(
     *,
     jd_text: str,
-    project_pitch: str,
-    skills_text: str | None,
+    cv_bytes: bytes,
+    cv_filename: str | None,
     settings: Settings,
     redactor: PiiRedactor | None,
-) -> _TextStage:
-    """Kiểm độ dài rồi ẩn PII jd, pitch, skills (đồng bộ, CPU: nơi gọi chạy ở thread riêng)."""
+) -> _RedactedInputs:
+    """Kiểm JD, đọc text CV rồi ẩn PII cả hai (đồng bộ, CPU: nơi gọi chạy ở thread riêng)."""
     # Kiểm độ dài thô trước khi chạy regex để chặn đầu vào khổng lồ.
     jd_raw = check_text_field(
         "jd", jd_text, min_chars=settings.jd_min_chars, max_chars=settings.jd_max_chars
     )
-    pitch_raw = check_text_field(
-        "project_pitch",
-        project_pitch,
-        min_chars=settings.pitch_min_chars,
-        max_chars=settings.pitch_max_chars,
+    cv_raw = extract_cv_text(
+        cv_bytes,
+        max_bytes=settings.cv_max_bytes,
+        max_pages=settings.cv_max_pages,
+        max_chars=settings.cv_text_max_chars,
+        min_text_chars=settings.cv_min_text_chars,
+        filename=cv_filename,
+        docx_max_unpacked_bytes=settings.cv_docx_max_unpacked_bytes,
+        docx_max_entries=settings.cv_docx_max_entries,
     )
-    skills_raw = check_text_field(
-        "skills",
-        skills_text,
-        min_chars=0,
-        max_chars=settings.skills_max_chars * _RAW_SKILLS_FACTOR,
-    )
-
-    skills_cap = min(settings.skills_max_chars, _MAX_SKILLS_CHARS)
-    counts: Counter[PiiLabel] = Counter()
-    base = redactor or get_default_redactor()
-    skills_result = base.redact(skills_raw)
-    counts.update(skills_result.counts)
-    # Skill chỉ còn nhãn sau khi ẩn (`[NAME]`...) là rác: bỏ, không cho vào protected_terms.
-    user_skills = [
-        skill
-        for skill in parse_skills(skills_result.text, max_total_chars=skills_cap)
-        if not has_only_labels(skill)
-    ]
-    active = redactor or (PiiRedactor(protected_terms=user_skills) if user_skills else base)
-
+    active = redactor or get_default_redactor()
     jd_result = active.redact(jd_raw)
-    pitch_result = active.redact(pitch_raw)
-    counts.update(jd_result.counts)
-    counts.update(pitch_result.counts)
-    return _TextStage(
-        jd=jd_result.text,
-        pitch=pitch_result.text,
-        user_skills=user_skills,
-        skills_cap=skills_cap,
-        active=active,
-        counts=counts,
+    # Ẩn PII làm JD ngắn đi (số điện thoại → [PHONE]) hoặc dài ra (email → [EMAIL]): kiểm lại
+    # độ dài ở đây, TRƯỚC khi gọi LLM, để không tốn lượt LLM rồi mới hỏng ở `CandidateInput`.
+    jd_redacted = check_text_field(
+        "jd", jd_result.text, min_chars=settings.jd_min_chars, max_chars=settings.jd_max_chars
     )
+    cv_result = active.redact(cv_raw, source="cv")
+    counts: Counter[PiiLabel] = Counter()
+    counts.update(jd_result.counts)
+    counts.update(cv_result.counts)
+    return _RedactedInputs(jd=jd_redacted, cv_text=cv_result.text, active=active, counts=counts)
 
 
 async def build_candidate_input(
     *,
     jd_text: str,
-    project_pitch: str,
-    skills_text: str | None,
-    cv_pdf: bytes | None,
+    cv_bytes: bytes | None,
     technical_language: Language,
     settings: Settings,
-    llm: LLMClient | None = None,
+    llm: LLMClient,
+    hr_language: Language = "en",
+    cv_filename: str | None = None,
     redactor: PiiRedactor | None = None,
 ) -> IntakeResult:
-    """Kiểm tra và ẩn PII toàn bộ đầu vào ứng viên, trả `CandidateInput` an toàn cho Agent 1."""
-    started = time.perf_counter()
-    if cv_pdf is not None and llm is None:
-        raise ConfigurationError("Cần cấu hình LLM (vai extractor) để đọc CV.")
+    """Kiểm tra và ẩn PII JD + CV, trích dự án/kỹ năng từ CV, trả `CandidateInput` cho Agent 1.
 
-    # Regex ẩn PII và đọc PDF là việc CPU đồng bộ: chạy ở thread riêng để không chặn event loop.
+    Thứ tự bắt buộc: đọc text CV, ẩn PII, rồi mới gọi LLM vai extractor, sau đó hậu kiểm.
+    CV thiếu, không đọc được hoặc không có dự án thì raise `CvInputError` (HTTP 422, ứng viên
+    gửi lại được); lỗi LLM tạm thời vẫn là `ExternalProviderError`.
+    """
+    started = time.perf_counter()
+    if not cv_bytes:
+        raise CvInputError(_CV_REQUIRED_MESSAGE, code="cv_required")
+
+    # Regex ẩn PII và đọc file CV là việc CPU đồng bộ: chạy ở thread riêng để không chặn event loop.
     stage = await asyncio.to_thread(
-        _redact_text_fields,
+        _read_and_redact,
         jd_text=jd_text,
-        project_pitch=project_pitch,
-        skills_text=skills_text,
+        cv_bytes=cv_bytes,
+        cv_filename=cv_filename,
         settings=settings,
         redactor=redactor,
     )
-    active, counts = stage.active, stage.counts
-
-    cv_projects: list[str] = []
-    cv_skills: list[str] = []
-    if cv_pdf is not None and llm is not None:
-        cv_text = await asyncio.to_thread(
-            extract_cv_text,
-            cv_pdf,
-            max_bytes=settings.cv_max_bytes,
-            max_pages=settings.cv_max_pages,
-            max_chars=settings.cv_text_max_chars,
-            min_text_chars=settings.cv_min_text_chars,
-        )
-        cv_result = await asyncio.to_thread(active.redact, cv_text, source="cv")
-        counts.update(cv_result.counts)
-        profile = await extract_cv_profile(cv_result.text, llm, redactor=active)
-        cv_projects, cv_skills = profile.projects, profile.skills
+    profile = await extract_cv_profile(stage.cv_text, llm, redactor=stage.active)
+    if not profile.projects:
+        raise CvInputError(_NO_PROJECTS_MESSAGE, code="cv_no_projects")
 
     candidate = _build_candidate(
         jd=stage.jd,
-        pitch=stage.pitch,
-        skills=_merge_skills(stage.user_skills, cv_skills, max_chars=stage.skills_cap),
-        cv_projects=cv_projects,
+        skills=_cap_skills(profile.skills),
+        cv_projects=profile.projects,
         technical_language=technical_language,
+        hr_language=hr_language,
     )
     logger.info(
         "intake",
         extra={"event": "intake", "latency_ms": int((time.perf_counter() - started) * 1000)},
     )
-    return IntakeResult(
-        candidate=candidate, redaction_counts=dict(counts), cv_used=cv_pdf is not None
-    )
+    return IntakeResult(candidate=candidate, redaction_counts=dict(stage.counts))
 
 
 def redact_answer(text: str, *, settings: Settings, redactor: PiiRedactor | None = None) -> str:

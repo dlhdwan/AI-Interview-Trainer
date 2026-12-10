@@ -3,7 +3,7 @@
 Đầu vào `CandidateInput` được giả định ĐÃ ẩn PII (việc của task `intake`); module này không
 tự ẩn. Một lời gọi LLM (vai `extractor`) tách nhu cầu kèm truy vấn song ngữ, sau đó code hậu
 kiểm: loại nhu cầu có bằng chứng bịa, gộp trùng, giới hạn số yêu cầu JD và đánh số lại.
-Log chỉ ghi số đếm, model và token; không ghi JD, pitch, skills, CV hay đầu ra LLM.
+Log chỉ ghi số đếm, model và token; không ghi JD, skills, CV hay đầu ra LLM.
 """
 
 import logging
@@ -63,7 +63,7 @@ def evidence_supported(evidence: str, source_text: str, *, min_ratio: float) -> 
 
 def _source_text(candidate: CandidateInput, source: str) -> str:
     """Văn bản nguồn dùng để đối chiếu bằng chứng theo loại nhu cầu."""
-    profile = [candidate.project_pitch, *candidate.cv_projects]
+    profile = list(candidate.cv_projects)
     if source == "jd":
         return candidate.jd_text
     if source == "project":

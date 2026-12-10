@@ -40,12 +40,13 @@ export interface SessionView {
   session_id: string;
   status: SessionStatus;
   technical_language: Language;
+  hr_language: Language;
   stage: Stage | null;
   stage_index: number | null;
   main_questions_asked: number;
   max_main_questions: number;
   started_at: string | null;
-  time_limit_seconds: number;
+  time_limit_seconds: number | null;
   current_question: QuestionView | null;
   failure_code: string | null;
 }
@@ -179,11 +180,19 @@ export interface EvaluationReport {
   versions: ReportVersions;
 }
 
+export interface PublicAppConfig {
+  byok_enabled: boolean;
+  server_llm_configured: boolean;
+  server_stt_configured: boolean;
+  time_limit_seconds: number | null;
+}
+
 export interface CreateSessionInput {
   jd: string;
-  projectPitch: string;
-  skills?: string;
-  cv?: File | null;
+  cv: File;
   technicalLanguage: Language;
+  hrLanguage: Language;
   consent: boolean;
+  llmApiKey?: string;
+  sttApiKey?: string;
 }

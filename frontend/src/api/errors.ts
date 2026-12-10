@@ -38,10 +38,9 @@ export function parseRetryAfter(value: string | null): number | undefined {
 
 const LOC_FIELD_LABELS: Record<string, string> = {
   jd: "Mô tả công việc (JD)",
-  project_pitch: "Giới thiệu dự án (Project Pitch)",
-  skills: "Kỹ năng (Skills)",
   cv: "Tệp CV",
   technical_language: "Ngôn ngữ kỹ thuật",
+  hr_language: "Ngôn ngữ phần HR",
   consent: "Đồng ý xử lý dữ liệu",
   turn_id: "Mã lượt câu hỏi",
   "x-turn-id": "Mã lượt câu hỏi",
@@ -78,19 +77,24 @@ const VALIDATION_CODE_MESSAGES: Record<string, string> = {
   jd_empty: "Mô tả công việc (JD) không được để trống.",
   jd_too_short: "Mô tả công việc (JD) quá ngắn (cần ít nhất 50 ký tự).",
   jd_too_long: "Mô tả công việc (JD) vượt quá 10.000 ký tự.",
-  project_pitch_empty: "Giới thiệu dự án (Project Pitch) không được để trống.",
-  project_pitch_too_short: "Giới thiệu dự án (Project Pitch) quá ngắn (cần ít nhất 50 ký tự).",
-  project_pitch_too_long: "Giới thiệu dự án (Project Pitch) vượt quá 5.000 ký tự.",
-  skills_too_long: "Danh sách kỹ năng (Skills) vượt quá giới hạn độ dài.",
-  skills_too_many: "Danh sách kỹ năng (Skills) vượt quá 30 mục.",
-  skills_item_long: "Một mục trong Skills dài quá 60 ký tự.",
   technical_language_invalid: "Ngôn ngữ kỹ thuật chỉ hỗ trợ Tiếng Việt hoặc Tiếng Anh.",
+  hr_language_invalid: "Ngôn ngữ phần HR chỉ hỗ trợ Tiếng Việt hoặc Tiếng Anh.",
   consent_required: "Bạn cần tích đồng ý xử lý dữ liệu để bắt đầu.",
-  cv_invalid: "Tệp CV không hợp lệ (chỉ nhận PDF tối đa 5 MB).",
+  cv_required: "Bạn cần tải lên CV (PDF, Word .docx hoặc LaTeX .tex).",
+  cv_unsupported_format:
+    "Định dạng CV không được hỗ trợ. Hãy gửi PDF có lớp chữ, Word .docx hoặc LaTeX .tex.",
+  cv_legacy_doc:
+    "Tệp Word .doc đời cũ (hoặc tệp Word đặt mật khẩu) không đọc được. Hãy lưu lại thành .docx hoặc xuất ra PDF rồi gửi lại.",
+  cv_too_large: "Tệp CV quá lớn (tối đa 5 MB). Hãy giảm dung lượng rồi gửi lại.",
+  cv_too_many_pages: "CV vượt quá 10 trang cho phép. Hãy rút gọn CV rồi gửi lại.",
+  cv_unreadable:
+    "Không đọc được tệp CV (tệp hỏng, không đúng định dạng hoặc quá lớn khi giải nén). Hãy xuất lại tệp rồi gửi lại.",
   cv_encrypted: "Tệp CV đang đặt mật khẩu, vui lòng gỡ mật khẩu rồi tải lại.",
-  cv_too_many_pages: "Tệp CV vượt quá 10 trang cho phép.",
-  cv_unreadable: "Không đọc được tệp CV (PDF bị hỏng).",
-  cv_no_text_layer: "Tệp CV là bản scan hoặc không có chữ. Vui lòng nhập tay Skills và Project Pitch.",
+  cv_no_text_layer:
+    "Tệp PDF là bản scan, không có lớp chữ. Hãy xuất lại CV thành PDF có chữ chọn được, hoặc gửi Word .docx hoặc LaTeX .tex.",
+  cv_empty: "CV không có nội dung chữ để đọc. Hãy kiểm tra tệp rồi gửi lại.",
+  cv_no_projects:
+    "Không tìm thấy dự án kỹ thuật nào trong CV, hãy bổ sung mục Projects rồi gửi lại.",
   answer_empty: "Câu trả lời không được để trống.",
   answer_too_long: "Câu trả lời vượt quá 4.000 ký tự.",
   audio_invalid: "Bản ghi âm WAV bị hỏng hoặc không đầy đủ, vui lòng thu lại.",
@@ -98,6 +102,8 @@ const VALIDATION_CODE_MESSAGES: Record<string, string> = {
   audio_too_long: "Đoạn ghi âm vượt quá thời lượng cho phép, hãy trả lời ngắn gọn hơn.",
   multipart_invalid: "Dữ liệu biểu mẫu gửi lên không hợp lệ, vui lòng kiểm tra lại.",
   intake_invalid: "Dữ liệu đầu vào không hợp lệ, vui lòng kiểm tra lại các ô nhập.",
+  llm_api_key_required: "Vui lòng nhập khóa API Gemini của bạn để bắt đầu.",
+  api_key_invalid: "Khóa API không đúng định dạng (không chứa khoảng trắng hay ký tự lạ).",
 };
 
 function formatRetrySuffix(retryAfter?: number): string {
@@ -119,6 +125,12 @@ export function errorMessageVi(err: unknown): string {
   }
 
   if (err.status === 401) {
+    if (err.code === "llm_auth_error") {
+      return "Khóa API Gemini không hợp lệ hoặc đã bị từ chối. Vui lòng kiểm tra lại khóa API của bạn.";
+    }
+    if (err.code === "stt_auth_error") {
+      return "Khóa API Groq không hợp lệ hoặc đã bị từ chối. Vui lòng kiểm tra lại hoặc chuyển sang trả lời bằng văn bản.";
+    }
     return "Phiên làm việc không hợp lệ hoặc đã hết hạn. Vui lòng tạo phiên mới.";
   }
 
@@ -217,6 +229,11 @@ const FAILURE_CODE_MESSAGES: Record<string, string> = {
   rubric_missing: "Không tìm thấy bộ tiêu chí đánh giá của phiên này (có thể đã hết hạn).",
   rubric_mismatch: "Bộ tiêu chí đánh giá không khớp với kế hoạch buổi phỏng vấn.",
   llm_invalid_output: "Mô hình AI trả về dữ liệu không đúng cấu trúc sau nhiều lần thử lại.",
+  llm_auth_error: "Khóa API Gemini của bạn không hợp lệ hoặc đã bị từ chối trong lúc xử lý phiên.",
+  llm_api_key_missing: "Phiên thiếu khóa API Gemini để lập kế hoạch hoặc chấm điểm.",
+  byok_key_decrypt_failed: "Không giải mã được khóa API của phiên. Vui lòng tạo phiên mới.",
+  byok_key_invalid: "Dữ liệu khóa API của phiên bị hỏng. Vui lòng tạo phiên mới.",
+  byok_key_missing: "Máy chủ chưa cấu hình khóa mã hóa cho chế độ tự nhập khóa API. Vui lòng báo quản trị viên.",
   external_provider_error: "Nhà cung cấp AI gặp sự cố tạm thời trong lúc xử lý phiên.",
   storage_unavailable: "Không truy cập được kho lưu trữ khi xử lý phiên.",
 };
