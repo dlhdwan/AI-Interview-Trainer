@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 import pytest
 
+from src.intake.cv_parser import extract_cv_text
 from src.intake.pii_redactor import (
     PiiRedactor,
     PiiSpan,
@@ -804,3 +805,142 @@ def test_redact_valid_birth_years_still_redacted(raw: str) -> None:
     assert result.counts.get("DOB", 0) == 1
     assert "2003" not in result.text
     assert redactor.redact(result.text).text == result.text
+
+
+def test_redact_cv_reference_section_hides_referee_and_preserves_other_sections() -> None:
+    """Mục người giới thiệu trong CV bị che tên và SĐT nhưng giữ nguyên Projects và Skills."""
+    cv_text = (
+        "Projects\n"
+        "Hệ thống RAG tìm kiếm tài liệu bằng FastAPI.\n\n"
+        "Người giới thiệu\n"
+        "Michael Anderson, giảng viên hướng dẫn đồ án.\n"
+        "0912 345 678\n\n"
+        "Skills\n"
+        "Python, PyTorch"
+    )
+    redactor = PiiRedactor()
+    result = redactor.redact(cv_text, source="cv")
+
+    assert "Michael Anderson" not in result.text
+    for digit_chunk in ("0912", "345", "678"):
+        assert digit_chunk not in result.text
+    assert "[NAME]" in result.text
+    assert "[PHONE]" in result.text
+    assert "Hệ thống RAG tìm kiếm tài liệu bằng FastAPI." in result.text
+    assert "Python, PyTorch" in result.text
+    assert redactor.redact(result.text, source="cv").text == result.text
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "§ NGƯỜI GIỚI THIỆU",
+        "## References",
+        "**Referees:**",
+    ],
+)
+def test_redact_cv_reference_section_recognizes_decorated_headings(heading: str) -> None:
+    """Nhận diện tiêu đề mục người tham chiếu dạng LaTeX, Markdown và chữ đậm có dấu hai chấm."""
+    cv_text = (
+        "Projects\n"
+        "Xây dựng pipeline RAG bằng PyTorch.\n\n"
+        f"{heading}\n"
+        "Michael Anderson, Senior Researcher"
+    )
+    result = PiiRedactor().redact(cv_text, source="cv")
+
+    assert "Michael Anderson" not in result.text
+    assert "[NAME]" in result.text
+    assert "Xây dựng pipeline RAG bằng PyTorch." in result.text
+
+
+def test_redact_cv_reference_inline_hides_value_and_keeps_label() -> None:
+    """Dòng `References: ...` che phần sau dấu hai chấm thành `[NAME]` và giữ lại nhãn."""
+    raw = "References: John Carter, Senior Engineer at Example Corp"
+    result = PiiRedactor().redact(raw, source="cv")
+
+    assert result.text == "References: [NAME]"
+    assert result.counts.get("NAME", 0) == 1
+
+
+def test_redact_cv_preserves_about_me_and_references_available_phrase() -> None:
+    """Không che mục `Giới thiệu bản thân` hay dòng `References available upon request`."""
+    redactor = PiiRedactor()
+
+    about_text = (
+        "Giới thiệu bản thân\nEm thích xây dựng hệ thống tìm kiếm tài liệu bằng PyTorch và FAISS."
+    )
+    about_result = redactor.redact(about_text, source="cv")
+    assert about_result.text == about_text
+    assert about_result.total == 0
+
+    ref_note_text = (
+        "Projects\n"
+        "Xây dựng hệ thống hỏi đáp tài liệu bằng RAG.\n\n"
+        "References available upon request"
+    )
+    ref_note_result = redactor.redact(ref_note_text, source="cv")
+    assert ref_note_result.text == ref_note_text
+    assert ref_note_result.total == 0
+
+
+@pytest.mark.parametrize("source", ["free_text", "answer"])
+def test_redact_reference_section_rule_applies_only_to_cv_source(
+    source: RedactionSource,
+) -> None:
+    """Luật che mục người tham chiếu không áp dụng cho `free_text` hay `answer`."""
+    raw = "Người giới thiệu\nMichael Anderson, giảng viên hướng dẫn đồ án."
+    result = PiiRedactor().redact(raw, source=source)
+
+    assert "Michael Anderson" in result.text
+    assert result.total == 0
+
+
+def test_extract_cv_tex_and_redact_hides_reference_section_name() -> None:
+    """End-to-end nhỏ: trích CV `.tex` có mục người giới thiệu rồi ẩn PII bằng `source='cv'`."""
+    tex_bytes = (
+        "\\documentclass{article}\n"
+        "\\begin{document}\n"
+        "\\section*{Projects}\n"
+        "Hệ thống hỏi đáp tài liệu kỹ thuật sử dụng mô hình embedding và tìm kiếm từ khóa "
+        "kết hợp để nâng cao độ chính xác truy hồi trên tập đánh giá riêng.\n"
+        "\\section*{Skills}\n"
+        "Python, PyTorch, FastAPI, Docker\n"
+        "\\section*{Người giới thiệu}\n"
+        "Michael Anderson, giảng viên hướng dẫn đồ án.\n"
+        "\\end{document}\n"
+    ).encode()
+
+    extracted = extract_cv_text(
+        tex_bytes,
+        max_bytes=1024 * 1024,
+        max_pages=10,
+        max_chars=20_000,
+        min_text_chars=50,
+        filename="cv.tex",
+    )
+    redacted = redact_text(extracted, source="cv")
+
+    assert "Michael Anderson" not in redacted
+    assert "[NAME]" in redacted
+    assert "PyTorch" in redacted
+    assert "FastAPI" in redacted
+
+
+def test_redact_cv_reference_section_stops_at_unlisted_heading() -> None:
+    """Mục tham chiếu dừng ở dòng có dáng tiêu đề dù không có trong lexicon, không che dự án."""
+    cv = (
+        "References\n"
+        "John Carter\n"
+        "Senior Engineer, Example Corp\n"
+        "Technical Projects\n"
+        "Built a RAG pipeline with FastAPI and PyTorch\n"
+        "§ HOẠT ĐỘNG KHÁC\n"
+        "Tình nguyện viên dạy lập trình\n"
+    )
+    out = redact_text(cv, source="cv")
+    assert "John Carter" not in out
+    assert "Example Corp" not in out
+    assert "Technical Projects" in out
+    assert "Built a RAG pipeline with FastAPI and PyTorch" in out
+    assert "Tình nguyện viên dạy lập trình" in out
