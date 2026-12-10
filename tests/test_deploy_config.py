@@ -243,11 +243,12 @@ def _parse_env_example(path: Path) -> tuple[dict[str, str], set[str]]:
 
 
 def _is_secret_env_key(key: str) -> bool:
-    """Xác định tên biến có thuộc nhóm mật khẩu, khóa API hoặc salt/secret hay không."""
+    """Xác định tên biến có thuộc nhóm mật khẩu, khóa API, khóa mã hóa hoặc salt/secret."""
     upper = key.upper()
     return (
         "PASSWORD" in upper
         or upper.endswith("_API_KEY")
+        or upper.endswith("_ENCRYPTION_KEY")
         or upper == "RATE_LIMIT_IP_SALT"
         or upper.endswith("_SECRET")
         or upper.endswith("_TOKEN")
@@ -1013,3 +1014,108 @@ def test_ci_workflow_has_postgres_db_tests_and_docker_build() -> None:
     )
     assert "docker build" in combined_runs
     assert "docker push" not in combined_runs
+
+
+def test_byok_env_example_and_compose_encryption_key_interpolation() -> None:
+    """.env.example để BYOK_ENCRYPTION_KEY rỗng/BYOK_ENABLED=false; compose chỉ nội suy biến."""
+    assert _is_secret_env_key("BYOK_ENCRYPTION_KEY") is True
+
+    assert ENV_EXAMPLE_PATH.is_file(), f"Thiếu file {ENV_EXAMPLE_PATH}"
+    active_vars, _ = _parse_env_example(ENV_EXAMPLE_PATH)
+    assert "BYOK_ENCRYPTION_KEY" in active_vars, ".env.example thiếu BYOK_ENCRYPTION_KEY"
+    assert active_vars["BYOK_ENCRYPTION_KEY"] == "", (
+        "BYOK_ENCRYPTION_KEY trong .env.example phải có giá trị rỗng"
+    )
+    assert active_vars.get("BYOK_ENABLED") == "false", (
+        "BYOK_ENABLED trong .env.example phải mặc định false"
+    )
+
+    compose = _load_compose()
+    key_ref_re = re.compile(r"^\$\{BYOK_ENCRYPTION_KEY(?:(?::\?|\?)[^}]*|(?::-|-))?\}$")
+    services_with_key: list[str] = []
+    for svc_name, svc_cfg in compose["services"].items():
+        if not isinstance(svc_cfg, dict):
+            continue
+        env_map = _normalize_env(svc_cfg.get("environment"))
+        if "BYOK_ENCRYPTION_KEY" not in env_map:
+            continue
+        services_with_key.append(svc_name)
+        val = env_map["BYOK_ENCRYPTION_KEY"]
+        assert val is not None and key_ref_re.fullmatch(val.strip()), (
+            f"{svc_name}.environment[BYOK_ENCRYPTION_KEY] phải là nội suy "
+            f"${{BYOK_ENCRYPTION_KEY...}}, nhận: {val!r}"
+        )
+
+    assert services_with_key, (
+        "docker-compose.yml phải truyền BYOK_ENCRYPTION_KEY vào ít nhất một service"
+    )
+
+
+def test_ci_workflow_has_frontend_job_and_docker_build() -> None:
+    """ci.yml có job frontend pin SHA 40 hex, chạy đủ lệnh npm và có docker build frontend."""
+    yaml = pytest.importorskip("yaml")
+    assert CI_WORKFLOW_PATH.is_file(), f"Thiếu file {CI_WORKFLOW_PATH}"
+    workflow = yaml.safe_load(CI_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    assert isinstance(workflow, dict)
+    jobs = workflow.get("jobs", {})
+    assert isinstance(jobs, dict)
+
+    assert "frontend" in jobs, "ci.yml thiếu job khóa 'frontend'"
+    frontend_job = jobs["frontend"]
+    assert isinstance(frontend_job, dict)
+
+    defaults = frontend_job.get("defaults")
+    default_run = defaults.get("run") if isinstance(defaults, dict) else None
+    default_wd = default_run.get("working-directory") if isinstance(default_run, dict) else None
+
+    sha_pin_re = re.compile(r"^[^@\s]+@[0-9a-fA-F]{40}$")
+    uses_refs: list[str] = []
+    frontend_runs: list[str] = []
+    for step in frontend_job.get("steps") or []:
+        if not isinstance(step, dict):
+            continue
+        uses_val = step.get("uses")
+        if isinstance(uses_val, str):
+            uses_refs.append(uses_val.strip())
+        run_val = step.get("run")
+        if isinstance(run_val, str):
+            step_wd = step.get("working-directory") or default_wd
+            norm_wd = (
+                step_wd.strip().removeprefix("./").rstrip("/") if isinstance(step_wd, str) else ""
+            )
+            if norm_wd == "frontend":
+                frontend_runs.append(run_val)
+
+    assert uses_refs, "Job frontend phải có ít nhất một bước uses"
+    for uses_ref in uses_refs:
+        assert sha_pin_re.fullmatch(uses_ref), (
+            f"uses trong job frontend phải pin theo SHA 40 hex: {uses_ref!r}"
+        )
+
+    combined_frontend_runs = "\n".join(frontend_runs)
+    required_cmds = (
+        "npm ci",
+        "npm run lint",
+        "npm run typecheck",
+        "npm test",
+        "npm run build",
+    )
+    for required_cmd in required_cmds:
+        assert re.search(rf"\b{re.escape(required_cmd)}\b", combined_frontend_runs), (
+            f"Job frontend thiếu bước chạy '{required_cmd}' với working-directory 'frontend'"
+        )
+
+    all_runs: list[str] = []
+    for job in jobs.values():
+        if not isinstance(job, dict):
+            continue
+        for step in job.get("steps") or []:
+            if isinstance(step, dict) and isinstance(step.get("run"), str):
+                all_runs.append(step["run"])
+    combined_all_runs = "\n".join(all_runs)
+    docker_frontend_re = re.compile(
+        r"docker\s+build\b[^\n]*(?:\s(?:\./)?frontend(?:/|\b)|-f\s+(?:\./)?frontend/Dockerfile\b)"
+    )
+    assert docker_frontend_re.search(combined_all_runs), (
+        "ci.yml phải có lệnh docker build trỏ tới frontend"
+    )
