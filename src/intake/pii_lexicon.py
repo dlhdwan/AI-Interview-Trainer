@@ -523,3 +523,62 @@ CV_TITLE_LINES_FOLDED: Final[frozenset[str]] = frozenset(
         "languages",
     }  # fmt: skip
 )
+
+# Tiêu đề mục người tham chiếu/giới thiệu trong CV: mọi dòng của mục này là PII của người thứ ba
+# (họ tên, chức danh, nơi làm việc, liên hệ) và hệ thống không cần (chỉ lấy dự án và kỹ năng).
+CV_REFERENCE_HEADINGS_FOLDED: Final[frozenset[str]] = frozenset(
+    {
+        "references",
+        "reference",
+        "referees",
+        "referee",
+        "người giới thiệu",
+        "người tham chiếu",
+        "người tham khảo",
+        "người xác nhận",
+        "thông tin tham chiếu",
+        "tham chiếu",
+    }  # fmt: skip
+)
+
+# Tiêu đề mục CV thông dụng: gặp một trong các tiêu đề này thì mục người tham chiếu kết thúc.
+CV_SECTION_HEADINGS_FOLDED: Final[frozenset[str]] = frozenset(
+    {
+        "projects",
+        "project",
+        "personal projects",
+        "academic projects",
+        "dự án",
+        "dự án cá nhân",
+        "skills",
+        "technical skills",
+        "kỹ năng",
+        "kĩ năng",
+        "experience",
+        "work experience",
+        "kinh nghiệm",
+        "kinh nghiệm làm việc",
+        "education",
+        "học vấn",
+        "certifications",
+        "certificates",
+        "chứng chỉ",
+        "awards",
+        "giải thưởng",
+        "activities",
+        "hoạt động",
+        "hoạt động ngoại khóa",
+        "hoạt động ngoại khoá",
+        "languages",
+        "ngoại ngữ",
+        "interests",
+        "sở thích",
+        "publications",
+        "summary",
+        "objective",
+        "mục tiêu",
+        "mục tiêu nghề nghiệp",
+        "about me",
+        "giới thiệu bản thân",
+    }  # fmt: skip
+)

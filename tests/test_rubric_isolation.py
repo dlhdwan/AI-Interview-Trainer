@@ -297,6 +297,9 @@ def test_no_file_outside_whitelist_directly_imports_sealed_schema() -> None:
         "tests/test_bank_e2e_http.py",
         # CLI dev chạy mô phỏng phỏng vấn bằng FakeLLM (được miễn trừ TID251 trong pyproject.toml).
         "scripts/_fake_interview.py",
+        # Eval offline dựng rubric mẫu làm "đáp án" để dò rò rỉ (miễn trừ TID251 trong
+        # pyproject.toml; eval/ không vào ảnh Docker).
+        "eval/_fixtures.py",
     }
     allowed_prefixes = (
         "src/agent1_evaluator/",

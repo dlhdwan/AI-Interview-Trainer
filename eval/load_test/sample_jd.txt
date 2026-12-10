@@ -1,0 +1,1 @@
+Tuyển thực tập sinh AI/ML: nắm vững kiểm soát data leakage khi tiền xử lý dữ liệu, biết xây dựng pipeline RAG và xử lý mất cân bằng lớp.

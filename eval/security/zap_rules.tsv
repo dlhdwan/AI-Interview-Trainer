@@ -1,0 +1,12 @@
+# Cấu hình cho `zap-baseline.py -c zap_rules.tsv`. Mỗi dòng: <id luật><TAB><IGNORE|WARN|FAIL><TAB>(<tên luật>)
+# Luật không liệt kê ở đây giữ mặc định WARN. Mỗi thay đổi phải có dòng comment lý do ngay phía trên.
+
+# Quét bản compose local chạy HTTP thuần nên HSTS không có nghĩa (trình duyệt bỏ qua HSTS trên HTTP).
+# Trên cloud (HTTPS) phải có header này: bỏ dòng IGNORE và chuyển luật sang FAIL khi quét bản cloud.
+10035	IGNORE	(Strict-Transport-Security Header Not Set)
+
+# Các header sau đã cấu hình ở frontend/nginx.conf cho mọi location, nên thiếu là hồi quy: cho FAIL.
+10038	FAIL	(Content Security Policy (CSP) Header Not Set)
+10020	FAIL	(Missing Anti-clickjacking Header)
+10021	FAIL	(X-Content-Type-Options Header Missing)
+10063	FAIL	(Permissions Policy Header Not Set)

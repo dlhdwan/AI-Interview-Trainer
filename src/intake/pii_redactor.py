@@ -29,6 +29,8 @@ from typing import Final, Literal, Protocol
 
 from src.intake.pii_lexicon import (
     ADMIN_WORDS,
+    CV_REFERENCE_HEADINGS_FOLDED,
+    CV_SECTION_HEADINGS_FOLDED,
     CV_TITLE_LINES_FOLDED,
     NAME_BREAK_WORDS_FOLDED,
     NAME_STOPWORDS_FOLDED,
@@ -224,6 +226,14 @@ _NAME_GAP_RE: Final = re.compile(r"[ \t]+")
 _NAME_NEWLINE_GAP_RE: Final = re.compile(r"[ \t]*\n[ \t]*")
 _NAME_MAX_WORDS_AFTER_BREAK: Final = 2
 _CV_HEAD_LINES: Final = 8
+# Ký tự trang trí quanh tiêu đề mục ("## References", "• Skills", "§ SKILLS" do bộ đọc LaTeX sinh).
+_CV_HEADING_TRIM: Final = " \t#*•·§-–—_=:：|"
+# "References: Nguyễn Văn A, ..." viết cùng dòng với tiêu đề.
+_CV_REFERENCE_INLINE_RE: Final = re.compile(
+    rf"^[ \t#*•·§]*(?:{_alternation(CV_REFERENCE_HEADINGS_FOLDED)})"
+    r"[ \t*]*[:：][ \t]*(?=\S)",
+    re.IGNORECASE,
+)
 _CV_NAME_WORD_RE: Final = re.compile(rf"(?:{_TITLE}|[{_UP}]{{2,}})")
 _SURNAMES_FOLDED: Final = VN_SURNAMES_UNAMBIGUOUS_FOLDED | VN_SURNAMES_NEED_MORE_FOLDED
 
@@ -544,12 +554,76 @@ def _cv_name_line_spans(text: str) -> list[PiiSpan]:
     return spans
 
 
+# Từ khóa (đã casefold) cho thấy một dòng ngắn là tiêu đề mục CV ("Technical Projects", "Dự án nổi
+# bật"): dùng để kết thúc mục người tham chiếu kể cả khi tiêu đề không có trong lexicon.
+_CV_HEADING_HINTS: Final[tuple[str, ...]] = (
+    "project", "dự án", "skill", "kỹ năng", "kĩ năng", "experience", "kinh nghiệm", "education",
+    "học vấn", "certif", "chứng chỉ", "award", "giải thưởng", "activit", "hoạt động", "language",
+    "ngoại ngữ", "publication", "interest", "sở thích", "summary", "objective", "mục tiêu",
+)  # fmt: skip
+_CV_HEADING_MAX_WORDS: Final = 6
+_CV_HEADING_MAX_CHARS: Final = 50
+
+
+def _looks_like_cv_heading(stripped: str, key: str) -> bool:
+    """Dòng có dáng tiêu đề mục: `§`/`#` đầu dòng, có trong lexicon, hoặc ngắn và có từ khóa mục."""
+    if stripped.startswith(("§", "#")):
+        return True
+    if key in CV_SECTION_HEADINGS_FOLDED or key in CV_TITLE_LINES_FOLDED:
+        return True
+    if len(key) > _CV_HEADING_MAX_CHARS or len(key.split()) > _CV_HEADING_MAX_WORDS:
+        return False
+    if stripped.rstrip().endswith((".", ",", ";")):
+        return False
+    return any(hint in key for hint in _CV_HEADING_HINTS)
+
+
+def _cv_heading_key(line: str) -> str:
+    """Khóa so khớp tiêu đề mục: bỏ ký tự trang trí hai đầu, casefold."""
+    return line.strip().strip(_CV_HEADING_TRIM).casefold()
+
+
+def _cv_reference_section_spans(text: str) -> list[PiiSpan]:
+    """Mục người tham chiếu/giới thiệu của CV: che mọi dòng của mục tới tiêu đề mục kế tiếp.
+
+    Tên người tham chiếu thường đứng trơn ("Michael Anderson, giảng viên hướng dẫn") nên bộ dò
+    tên theo cụm dẫn hoặc họ Việt không bắt được. Mục này không chứa thông tin hệ thống cần (chỉ
+    lấy dự án và kỹ năng), nên che cả dòng là an toàn. Gặp dòng có dáng tiêu đề mục thì dừng, để
+    không che nhầm phần dự án nằm sau mục này.
+    """
+    spans: list[PiiSpan] = []
+    offset = 0
+    inside = False
+    for line in text.split("\n"):
+        stripped = line.strip()
+        start = offset + (line.index(stripped) if stripped else 0)
+        offset += len(line) + 1
+        if not stripped:
+            continue
+        key = _cv_heading_key(stripped)
+        if key in CV_REFERENCE_HEADINGS_FOLDED:
+            inside = True
+            continue
+        inline = _CV_REFERENCE_INLINE_RE.match(stripped)
+        if inline is not None:
+            inside = True
+            spans.append(PiiSpan(start + inline.end(), start + len(stripped), "NAME"))
+            continue
+        if inside and _looks_like_cv_heading(stripped, key):
+            inside = False
+            continue
+        if inside:
+            spans.append(PiiSpan(start, start + len(stripped), "NAME"))
+    return spans
+
+
 def find_names(text: str, source: RedactionSource = "free_text") -> list[PiiSpan]:
     """Tên người: sau cụm dẫn, sau danh xưng, họ Việt + âm tiết, dòng họ tên đầu CV."""
     spans = _trigger_spans(text)
     spans += _surname_spans(text)
     if source == "cv":
         spans += _cv_name_line_spans(text)
+        spans += _cv_reference_section_spans(text)
     return spans
 
 

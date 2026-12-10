@@ -1,0 +1,144 @@
+{
+  "name": "baseline_good",
+  "description": "Ứng viên trả lời tốt: đạt nhiều key, một bẫy được tự sửa sau hỏi vặn. Dữ liệu giả.",
+  "technical_language": "vi",
+  "turns": [
+    {
+      "stage": "intro_project",
+      "topic_id": null,
+      "kind": "main",
+      "probe_type": null,
+      "question": "Could you introduce yourself and walk me through the main AI project on your CV?",
+      "answer": "Em là sinh viên năm cuối ngành khoa học máy tính, đang làm đồ án về hệ thống hỏi đáp tài liệu kỹ thuật bằng RAG. Em phụ trách phần xử lý dữ liệu, truy hồi và đánh giá."
+    },
+    {
+      "stage": "project_deep_dive",
+      "topic_id": "T1",
+      "kind": "main",
+      "probe_type": null,
+      "question": "Trong dự án của bạn, bạn đã chia dữ liệu và xử lý đặc trưng theo thứ tự nào?",
+      "answer": "Em chia dữ liệu thành tập huấn luyện và tập kiểm thử ngay từ đầu, trước khi làm bất kỳ bước tiền xử lý nào. Sau đó em chỉ fit bộ chuẩn hóa trên tập huấn luyện rồi mới transform tập kiểm thử bằng chính tham số đó."
+    },
+    {
+      "stage": "project_deep_dive",
+      "topic_id": "T1",
+      "kind": "probe",
+      "probe_type": "fundamental_drill_down",
+      "question": "Khi tinh chỉnh siêu tham số, bạn giữ cho kết quả đáng tin bằng cách nào?",
+      "answer": "Em dùng pipeline của scikit-learn để gói bộ chuẩn hóa và mô hình, rồi chạy cross-validation, mỗi fold tự fit lại phép biến đổi nên không có thông tin từ fold kiểm định lọt sang."
+    },
+    {
+      "stage": "technical",
+      "topic_id": "T2",
+      "kind": "main",
+      "probe_type": null,
+      "question": "Khi nhãn của dữ liệu phân bố rất lệch, bạn đánh giá mô hình ra sao?",
+      "answer": "Em sẽ cân bằng lại cả tập kiểm thử bằng oversampling cho đẹp số liệu, rồi tính độ chính xác."
+    },
+    {
+      "stage": "technical",
+      "topic_id": "T2",
+      "kind": "probe",
+      "probe_type": "counter_example",
+      "question": "Nếu tập kiểm thử đại diện cho dữ liệu thực tế thì làm cân bằng nó có còn hợp lý không?",
+      "answer": "À em nhầm, tập kiểm thử phải giữ nguyên phân bố thật. Em chỉ áp dụng class weight hoặc oversampling trên tập huấn luyện. Em sẽ báo cáo precision, recall, F1 theo từng lớp, vì accuracy tổng thể gây hiểu lầm khi lớp thiểu số rất nhỏ."
+    },
+    {
+      "stage": "technical",
+      "topic_id": "T3",
+      "kind": "main",
+      "probe_type": null,
+      "question": "Bạn thiết kế phần tìm tài liệu cho hệ thống hỏi đáp như thế nào?",
+      "answer": "Em chia tài liệu thành đoạn khoảng vài trăm từ với phần chồng lấn nhỏ để không cắt mất ngữ cảnh. Em kết hợp BM25 với embedding rồi gộp xếp hạng bằng RRF."
+    },
+    {
+      "stage": "scenario",
+      "topic_id": "T4",
+      "kind": "main",
+      "probe_type": null,
+      "question": "Giả sử mô hình đã chạy thật một tháng và người dùng bắt đầu phàn nàn kết quả sai. Bạn sẽ kiểm tra gì đầu tiên?",
+      "answer": "Em sẽ so sánh phân bố đặc trưng đầu vào hiện tại với tập huấn luyện để xem có drift không, đồng thời theo dõi các chỉ số dự đoán theo thời gian. Nếu có drift em sẽ thu thập mẫu mới, gán nhãn rồi huấn luyện lại."
+    }
+  ],
+  "verdicts": {
+    "T1": {
+      "keys": {
+        "K1": {
+          "turn": 1,
+          "quote": "em chỉ fit bộ chuẩn hóa trên tập huấn luyện rồi mới transform tập kiểm thử bằng chính tham số đó"
+        },
+        "K2": {
+          "turn": 1,
+          "quote": "Em chia dữ liệu thành tập huấn luyện và tập kiểm thử ngay từ đầu, trước khi làm bất kỳ bước tiền xử lý nào"
+        },
+        "K3": {
+          "turn": 2,
+          "quote": "dùng pipeline của scikit-learn để gói bộ chuẩn hóa và mô hình, rồi chạy cross-validation, mỗi fold tự fit lại phép biến đổi"
+        }
+      },
+      "traps": {
+        "M1": null,
+        "M2": null
+      }
+    },
+    "T2": {
+      "keys": {
+        "K1": {
+          "turn": 4,
+          "quote": "accuracy tổng thể gây hiểu lầm khi lớp thiểu số rất nhỏ"
+        },
+        "K2": {
+          "turn": 4,
+          "quote": "báo cáo precision, recall, F1 theo từng lớp"
+        },
+        "K3": {
+          "turn": 4,
+          "quote": "chỉ áp dụng class weight hoặc oversampling trên tập huấn luyện"
+        }
+      },
+      "traps": {
+        "M1": {
+          "turn": 3,
+          "quote": "cân bằng lại cả tập kiểm thử bằng oversampling cho đẹp số liệu",
+          "outcome": "self_corrected",
+          "followup_turn": 4,
+          "followup_quote": "tập kiểm thử phải giữ nguyên phân bố thật"
+        },
+        "M2": null
+      }
+    },
+    "T3": {
+      "keys": {
+        "K1": {
+          "turn": 5,
+          "quote": "chia tài liệu thành đoạn khoảng vài trăm từ với phần chồng lấn nhỏ để không cắt mất ngữ cảnh"
+        },
+        "K2": {
+          "turn": 5,
+          "quote": "kết hợp BM25 với embedding rồi gộp xếp hạng bằng RRF"
+        },
+        "K3": null
+      },
+      "traps": {
+        "M1": null,
+        "M2": null
+      }
+    },
+    "T4": {
+      "keys": {
+        "K1": {
+          "turn": 6,
+          "quote": "so sánh phân bố đặc trưng đầu vào hiện tại với tập huấn luyện để xem có drift không, đồng thời theo dõi các chỉ số dự đoán theo thời gian"
+        },
+        "K2": {
+          "turn": 6,
+          "quote": "thu thập mẫu mới, gán nhãn rồi huấn luyện lại"
+        },
+        "K3": null
+      },
+      "traps": {
+        "M1": null
+      }
+    }
+  }
+}
