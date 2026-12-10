@@ -4,3 +4,8 @@
 96be74391d75b52484254a041620eed82d70dec3:data/interview_bank/concept_questions.json:generic-api-key:1303
 1ba00fffbd3e16d392c06afd7fef7130e2148657:tests/test_bank_retriever.py:generic-api-key:743
 afd79323f00e65283e185c8d3f88d696b98527ca:tests/test_providers_stt.py:generic-api-key:364
+09c30f0a6ec86e1095bca207369df570831ed646:tests/test_byok.py:generic-api-key:235
+09c30f0a6ec86e1095bca207369df570831ed646:tests/test_byok.py:generic-api-key:247
+09c30f0a6ec86e1095bca207369df570831ed646:tests/test_byok.py:generic-api-key:545
+09c30f0a6ec86e1095bca207369df570831ed646:tests/test_byok.py:generic-api-key:663
+09c30f0a6ec86e1095bca207369df570831ed646:tests/test_byok.py:generic-api-key:679
