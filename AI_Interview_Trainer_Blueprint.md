@@ -58,7 +58,7 @@
 | 5 | **Kiểm tra độ phủ JD** | Chỉ hỏi thêm những yêu cầu JD mà các bước trước **chưa phủ**. Nếu đã phủ đủ thì bỏ qua. | Câu bổ sung theo mục JD còn thiếu |
 | 6 | **Tình huống** | Đặt tình huống thực tế (dữ liệu nhiễu, latency, chi phí, lỗi khi triển khai). | Seed do Agent 1 tạo |
 
-**Nguyên tắc dừng:** không cố định số câu. Buổi phỏng vấn kết thúc khi đủ tín hiệu (xem 5.4), có **trần cứng ~30 phút hoặc 8–10 câu chính**.
+**Nguyên tắc dừng:** không cố định số câu. Buổi phỏng vấn kết thúc khi đủ tín hiệu (xem 5.4), có **trần cứng 10 câu chính** (`MAX_MAIN_QUESTIONS`). Mặc định không đặt trần thời gian; người vận hành có thể bật bằng `INTERVIEW_TIME_LIMIT_MINUTES` (5–180 phút).
 
 ---
 
@@ -127,7 +127,7 @@ flowchart TD
         Tracker -->|"Chưa đủ: hỏi xoáy (tối đa 2 lượt/câu)<br/>hoặc hỏi thêm mục JD còn thiếu"| Agent2_Interview
     end
 
-    Tracker ==>|"Đủ tín hiệu hoặc chạm trần 30 phút / 8-10 câu<br/>Gửi Transcript (đã ẩn PII)"| Agent1_Eval
+    Tracker ==>|"Đủ tín hiệu hoặc chạm trần 10 câu chính<br/>(trần thời gian: tùy chọn)<br/>Gửi Transcript (đã ẩn PII)"| Agent1_Eval
 
     Agent1_Eval --> Output["Báo cáo Kết quả Chi tiết:<br/>1. Điểm theo chủ đề (Keys vs. Traps) & tổng hợp<br/>2. Điểm mạnh, Điểm yếu & Hướng cải thiện<br/>3. Product Thinking (mục riêng)<br/>4. Văn phong Phỏng vấn (STAR)"]
 ```
@@ -164,7 +164,7 @@ Agent 2 dùng `probe_hints` để biết nên đào chủ đề nào, nhưng kh�
 - Mỗi **chủ đề** có trạng thái **vững / yếu / chưa rõ**. Chủ đề **đủ tín hiệu** khi hỏi thêm cũng không đổi kết luận (ví dụ trả lời tốt sau một lượt hỏi vặn, hoặc đã rõ là yếu sau khi bị hỏi vặn). Chỉ chủ đề **chưa rõ** mới đáng hỏi tiếp.
 - Tối đa **2 lượt hỏi vặn** mỗi câu chính.
 - **Dừng khi:** các bước đã xong, mọi yêu cầu JD có ít nhất một câu được trả lời, và không còn chủ đề chưa rõ.
-- **Trần cứng:** ~30 phút hoặc 8–10 câu chính.
+- **Trần cứng:** 10 câu chính (`MAX_MAIN_QUESTIONS`). Trần thời gian tắt mặc định (`INTERVIEW_TIME_LIMIT_MINUTES` để trống); bật khi cần bằng biến môi trường, 5–180 phút.
 
 ### 5.5. Chấm điểm Tách bạch & Tổng hợp (Agent 1 — Pha 3)
 Agent 1 nhận Transcript, gán từng cặp hỏi–đáp (kể cả hỏi vặn) vào chủ đề rubric, rồi **chấm từng chủ đề riêng**, sau đó mới tổng hợp. Không chấm cả buổi trong một lần.
@@ -202,7 +202,7 @@ Chi tiết từng thành phần, thư viện và luồng chạy thật nằm ở
   - **Agent 1 (lập kế hoạch, chấm điểm):** model mạnh về đọc RAG context, sinh JSON Schema và suy luận chấm điểm.
   - **Agent 2:** model phản xạ hội thoại tự nhiên, nhanh, hỏi xoáy sắc bén.
   - **Trích xuất (CV, tách nhu cầu từ JD):** model nhỏ, rẻ, nếu đo thấy đủ chất lượng.
-- **Document Parsing & RAG:** **OCR / LLM Vision** cho 3 PDF dạng ảnh; `PyMuPDF` cho CV dạng PDF (mở từ bytes trong bộ nhớ), `python-docx` (MIT) cho CV `.docx`, `pylatexenc` (MIT) cho CV `.tex`, và `PyMuPDF` cho PDF thứ 4 có lớp văn bản; embedding chạy local bằng `fastembed` (ONNX Runtime, mặc định `BAAI/bge-m3`); RAG nhẹ bằng `numpy` (embedding) + `rank_bm25`, gộp bằng RRF, index đóng gói sẵn trong ảnh Docker. Thay cho FAISS/ChromaDB vì kho dưới 500 mẩu.
+- **Document Parsing & RAG:** **OCR / LLM Vision** cho 3 PDF dạng ảnh; `PyMuPDF` cho CV dạng PDF (mở từ bytes trong bộ nhớ), `python-docx` (MIT) cho CV `.docx`, `pylatexenc` (MIT) cho CV `.tex`, và `PyMuPDF` cho PDF thứ 4 có lớp văn bản; embedding chạy local bằng `fastembed` (ONNX Runtime, mặc định `Xenova/bge-m3` INT8 ~570 MB); RAG nhẹ bằng `numpy` (embedding) + `rank_bm25`, gộp bằng RRF, index đóng gói sẵn trong ảnh Docker. Thay cho FAISS/ChromaDB vì kho dưới 500 mẩu.
 - **Ẩn PII:** regex + Presidio (tiếng Anh) + `underthesea` (tiếng Việt), chạy local.
 - **Backend & Frontend:** **FastAPI** cho backend; **React 18 + Vite + TypeScript + Tailwind + Zustand** cho frontend. Các màn hình: nhập liệu (JD hoặc JD mẫu, CV bắt buộc, hai công tắc EN/VI cho phần HR và phần Technical, ô đồng ý), chuẩn bị, phỏng vấn (câu hỏi text, nút ghi âm, transcript xem nhanh), chấm điểm, báo cáo (kèm CSAT).
 
@@ -328,9 +328,10 @@ Mục tiêu từ đầu là một sản phẩm deploy cho người dùng thật.
 | **Đồng ý trước khi ghi âm** | Ô xác nhận bắt buộc ở màn hình nhập liệu, kèm trang chính sách quyền riêng tư nói rõ thu gì, gửi tới đâu, lưu bao lâu. Tuân thủ quy định bảo vệ dữ liệu cá nhân của Việt Nam (Nghị định 13/2023/NĐ-CP và văn bản cập nhật). |
 | **Phản hồi CSAT ẩn danh** | Điểm 1–5 và góp ý ngắn (đã ẩn PII) lưu riêng, **không gắn với phiên**, giữ 90 ngày để đo chất lượng sản phẩm. |
 | **Nút xóa dữ liệu** | UI có nút "Xóa dữ liệu của tôi ngay" xóa toàn bộ dữ liệu phiên. Báo cáo cuối buổi cho phép tải về để người dùng tự giữ. |
+| **Khóa API của người dùng (BYOK, tùy chọn)** | Bật bằng `BYOK_ENABLED=true`: người dùng tự nhập khóa Gemini (bắt buộc) và Groq (tùy chọn, để trả lời bằng giọng nói). Trình duyệt chỉ giữ khóa trong `sessionStorage` của tab và gửi qua header `X-LLM-Api-Key` / `X-STT-Api-Key`. Server chỉ lưu khóa Gemini dưới dạng bản mã AES-256-GCM (AAD = `session_id`) để `evaluator` dùng khi lập kế hoạch và chấm, rồi đặt về `NULL` ngay khi phiên `done` hoặc `failed`. Khóa Groq không lưu. Chi tiết ở `docs/deployment.md`. |
 | **Log sạch** | Không ghi nội dung JD/CV/transcript thô vào log; log chỉ chứa ID phiên và thông tin kỹ thuật (độ trễ, lỗi). |
 | **Nhà cung cấp LLM/STT** | Dùng các gói API có điều khoản **không dùng dữ liệu API để huấn luyện** (cần kiểm tra điều khoản của từng nhà cung cấp trước khi chọn). Chỉ gửi dữ liệu đã ẩn PII. |
 | **Không đưa dữ liệu người dùng vào repo/ảnh Docker** | `.gitignore` loại trừ mọi file mẫu chứa CV/JD thật; dùng dữ liệu giả cho test và `eval/sample_transcripts/`. |
 
 **Mẫu thông báo hiển thị trên UI (lúc build có thể chỉnh lại):**
-> *"Để buổi phỏng vấn sát với bạn nhất, hãy gửi JD và CV (CV là tùy chọn). Chúng mình sẽ tự động ẩn họ tên, email, số điện thoại, địa chỉ trước khi xử lý, không lưu file CV và không lưu âm thanh. Dữ liệu buổi phỏng vấn sẽ tự xóa sau 24 giờ, hoặc bạn có thể xóa ngay bất cứ lúc nào. Vui lòng không nhập thông tin nhạy cảm vào các ô nhập liệu."*
+> *"Để buổi phỏng vấn sát với bạn nhất, hãy gửi JD và CV. Chúng mình sẽ tự động ẩn họ tên, email, số điện thoại, địa chỉ trước khi xử lý, không lưu file CV và không lưu âm thanh. Dữ liệu buổi phỏng vấn sẽ tự xóa sau 24 giờ, hoặc bạn có thể xóa ngay bất cứ lúc nào. Vui lòng không nhập thông tin nhạy cảm vào các ô nhập liệu."*

@@ -4,7 +4,7 @@ Tài liệu dùng chung cho mọi công cụ AI (Claude Code, Antigravity...). T
 
 ## 1. Trạng thái dự án
 
-**Đã có:** khung `src/core` (cấu hình, lỗi, log), schema kho câu hỏi (`src/schemas/`), pipeline dữ liệu (`src/knowledge/`, `scripts/ocr_ingest.py`, `scripts/validate_bank.py`, `scripts/ingest_notes.py`), cổng và adapter embedding (`src/ports/embedding.py`, `src/adapters/`), bộ kiểm tra và dựng index RAG (`src/agent1_evaluator/bank_validation.py`, `bank_index.py`). **Chưa có:** agent, API, frontend, `infra/`, `eval/`, `Dockerfile`. Cấu trúc thư mục dự kiến ở mục 6.2 và thứ tự thực hiện ở mục 7 của `AI_Interview_Trainer_Blueprint.md`. Mục tiêu: sản phẩm deploy cho người dùng thật, ra MVP trước rồi cập nhật dần.
+**Đã có (MVP chạy local):** khung `src/core`, schema công khai/niêm phong (`src/schemas/`), pipeline dữ liệu và kho 64 câu đã duyệt, RAG index (`Xenova/bge-m3` INT8), Agent 1 (`src/agent1_evaluator/`: lập kế hoạch, rubric, chấm điểm, báo cáo), Agent 2 (`src/agent2_interviewer/`), `src/interview_flow.py`, `src/intake/` (đọc CV, ẩn PII), API FastAPI (`src/api/`), worker `evaluator` (`src/worker/`), PostgreSQL + migration, frontend React, `Dockerfile`, `docker-compose.yml`, CI (gitleaks, ruff, pytest, test PostgreSQL, pip-audit, frontend, docker build), chế độ BYOK tùy chọn. **Chưa có:** `eval/` (leakage, PII, prompt injection, scoring consistency, STT benchmark), `infra/` (Terraform), staging, load test, OWASP ZAP. Cấu trúc thư mục dự kiến ở mục 6.2 và thứ tự thực hiện ở mục 7 của `AI_Interview_Trainer_Blueprint.md`. Mục tiêu: sản phẩm deploy cho người dùng thật, ra MVP trước rồi cập nhật dần.
 
 - `docs/archive/AI_Interview_Trainer_Blueprint_v1_backup.md` là bản cũ, chỉ để tham khảo. Chỉ sửa `AI_Interview_Trainer_Blueprint.md`.
 
@@ -37,7 +37,7 @@ Trình mô phỏng phỏng vấn agentic RAG cho vị trí AI/ML intern/fresher.
 
 ### Quy tắc dừng
 
-Không cố định số câu. Dừng khi: mọi giai đoạn đã xong, mọi yêu cầu JD đã được hỏi **và có trả lời**, và không còn chủ đề "chưa rõ". Trần cứng: khoảng 30 phút hoặc 8–10 câu chính.
+Không cố định số câu. Dừng khi: mọi giai đoạn đã xong, mọi yêu cầu JD đã được hỏi **và có trả lời**, và không còn chủ đề "chưa rõ". Trần cứng: 10 câu chính (`MAX_MAIN_QUESTIONS`). Mặc định không có trần thời gian; bật bằng `INTERVIEW_TIME_LIMIT_MINUTES` (5–180 phút) nếu cần.
 
 ## 5. Ràng buộc dữ liệu
 
