@@ -7,12 +7,28 @@ export interface SessionFormValues {
   technicalLanguage: Language;
   hrLanguage: Language;
   consent: boolean;
+  llmApiKey?: string;
+  sttApiKey?: string;
+  requireLlmApiKey?: boolean;
 }
 
 export interface SessionFormErrors {
   jd?: string;
   cv?: string;
+  llmApiKey?: string;
+  sttApiKey?: string;
   consent?: string;
+}
+
+function validateApiKeyFormat(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  if (trimmed.length > 256 || /\s/.test(trimmed)) {
+    return "Khóa API không hợp lệ (không chứa khoảng trắng và tối đa 256 ký tự).";
+  }
+  return undefined;
 }
 
 /** Đuôi CV được nhận (backend vẫn nhận diện lại theo nội dung file, không tin đuôi). */
@@ -55,6 +71,22 @@ export function validateSessionForm(values: SessionFormValues): SessionFormError
     const cvError = validateCvFile(values.cv);
     if (cvError) {
       errors.cv = cvError;
+    }
+  }
+
+  if (values.requireLlmApiKey && !(values.llmApiKey ?? "").trim()) {
+    errors.llmApiKey = "Vui lòng nhập khóa API Gemini của bạn để bắt đầu.";
+  } else if (values.llmApiKey) {
+    const llmKeyErr = validateApiKeyFormat(values.llmApiKey);
+    if (llmKeyErr) {
+      errors.llmApiKey = llmKeyErr;
+    }
+  }
+
+  if (values.sttApiKey) {
+    const sttKeyErr = validateApiKeyFormat(values.sttApiKey);
+    if (sttKeyErr) {
+      errors.sttApiKey = sttKeyErr;
     }
   }
 

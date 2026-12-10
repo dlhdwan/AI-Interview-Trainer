@@ -27,8 +27,10 @@ import {
   STT_MAX_DURATION_SECONDS,
   STT_MIN_DURATION_SECONDS,
 } from "../../config/limits";
+import { useByokStore } from "../../store/byokStore";
 import { useSessionStore } from "../../store/sessionStore";
 import {
+  computeElapsedSeconds,
   computeOverdueSyncDelayMs,
   computeRemainingSeconds,
   decideOverdueSyncAction,
@@ -57,8 +59,13 @@ export function InterviewView({ session }: InterviewViewProps) {
   const applyAnswerResult = useSessionStore((state) => state.applyAnswerResult);
   const applyFinishResult = useSessionStore((state) => state.applyFinishResult);
   const transcriptHistory = useSessionStore((state) => state.transcriptHistory);
+  const sttApiKey = useByokStore((state) => state.sttApiKey);
+  const appConfig = useByokStore((state) => state.appConfig);
+  const setSttApiKey = useByokStore((state) => state.setSttApiKey);
 
-  const [mode, setMode] = useState<AnswerMode>("voice");
+  const needsGroqKeyForVoice = Boolean(appConfig?.byok_enabled) && !sttApiKey.trim();
+
+  const [mode, setMode] = useState<AnswerMode>(() => (needsGroqKeyForVoice ? "text" : "voice"));
   const [startingRecord, setStartingRecord] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
@@ -79,6 +86,9 @@ export function InterviewView({ session }: InterviewViewProps) {
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(() =>
     computeRemainingSeconds(session.started_at, session.time_limit_seconds),
   );
+  const [elapsedSeconds, setElapsedSeconds] = useState<number | null>(() =>
+    computeElapsedSeconds(session.started_at),
+  );
 
   const recorderRef = useRef<AudioRecorder | null>(null);
   const recordIntervalRef = useRef<number | null>(null);
@@ -94,14 +104,16 @@ export function InterviewView({ session }: InterviewViewProps) {
   const isTimeUp = remainingSeconds === 0;
   const busy = submitting || finishing || startingRecord;
 
-  // Đồng hồ đếm ngược thời lượng còn lại của buổi phỏng vấn.
+  // Đồng hồ đếm ngược (khi có giới hạn) hoặc đếm thời gian đã trôi qua (khi không giới hạn).
   useEffect(() => {
     setRemainingSeconds(computeRemainingSeconds(session.started_at, session.time_limit_seconds));
+    setElapsedSeconds(computeElapsedSeconds(session.started_at));
     if (!session.started_at) {
       return;
     }
     const timer = window.setInterval(() => {
       setRemainingSeconds(computeRemainingSeconds(session.started_at, session.time_limit_seconds));
+      setElapsedSeconds(computeElapsedSeconds(session.started_at));
     }, 1000);
     return () => window.clearInterval(timer);
   }, [session.started_at, session.time_limit_seconds]);
@@ -655,6 +667,19 @@ export function InterviewView({ session }: InterviewViewProps) {
                   {formatClock(remainingSeconds)}
                 </span>
               </div>
+            ) : elapsedSeconds !== null ? (
+              <div
+                aria-label="Thời gian đã phỏng vấn"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-canvas px-2.5 py-1.5 text-sm"
+              >
+                <Clock className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+                <span
+                  aria-live="off"
+                  className="font-heading font-semibold tabular-nums text-ink"
+                >
+                  {formatClock(elapsedSeconds)}
+                </span>
+              </div>
             ) : null}
 
             <button
@@ -833,7 +858,37 @@ export function InterviewView({ session }: InterviewViewProps) {
         </div>
 
         {mode === "voice" ? (
-          <div className="space-y-4">
+          needsGroqKeyForVoice ? (
+            <div className="space-y-3 rounded-xl border border-amber-border bg-amber-soft p-4 text-sm text-amber-ink">
+              <p className="font-semibold">
+                Cần khóa API Groq để bật ghi âm giọng nói (Whisper).
+              </p>
+              <p className="text-xs leading-relaxed">
+                Bạn có thể dán khóa Groq miễn phí ngay bên dưới để nói, hoặc chuyển sang trả lời
+                bằng văn bản mà không cần khóa Groq.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="password"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label="Groq API Key"
+                  value={sttApiKey}
+                  onChange={(e) => setSttApiKey(e.target.value)}
+                  placeholder="Dán Groq API Key (gsk_...)"
+                  className="min-h-[44px] flex-1 rounded-xl border border-amber-border bg-surface px-3.5 py-2 text-sm text-ink placeholder:text-ink-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                />
+                <button
+                  type="button"
+                  onClick={() => setMode("text")}
+                  className="inline-flex min-h-[44px] items-center rounded-xl border border-border-strong bg-surface px-4 py-2 text-xs font-semibold text-ink hover:bg-surface-subtle"
+                >
+                  Gõ văn bản thay thế
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-4">
             {isRecording ? (
               <div className="flex flex-col items-center gap-4 py-1 text-center">
                 <div className="flex flex-wrap items-center justify-center gap-3">
@@ -942,7 +997,8 @@ export function InterviewView({ session }: InterviewViewProps) {
                 </p>
               </div>
             )}
-          </div>
+            </div>
+          )
         ) : (
           <form onSubmit={handleSubmitText} className="space-y-3">
             <label htmlFor="text-answer-input" className="sr-only">

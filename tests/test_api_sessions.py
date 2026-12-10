@@ -518,7 +518,10 @@ def test_finish_session_enqueues_score_and_is_idempotent() -> None:
 
 def test_get_session_transitions_to_scoring_only_after_time_limit_plus_grace() -> None:
     """Phiên interviewing chỉ tự chuyển sang scoring khi vượt quá time_limit + answer_grace."""
-    app, store, queue, clk, cfg = _build_api()
+    app, store, queue, clk, cfg = _build_api(
+        settings=_make_settings(interview_time_limit_minutes=30)
+    )
+    assert cfg.interview_time_limit_minutes == 30
     plan = make_public_plan()
 
     with TestClient(app) as client:

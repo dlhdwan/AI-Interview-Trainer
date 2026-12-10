@@ -17,7 +17,7 @@ def test_settings_load_defaults_without_env_file() -> None:
     assert settings.default_hr_language == "en"
     assert settings.max_probes_per_question == 2
     assert settings.max_main_questions == 10
-    assert settings.interview_time_limit_minutes == 30
+    assert settings.interview_time_limit_minutes is None
     assert settings.session_ttl_hours == 24
     assert settings.llm_provider == "unconfigured"
     assert settings.llm_api_key is None
@@ -114,7 +114,7 @@ def test_settings_embedding_and_rag_defaults() -> None:
     settings = Settings(_env_file=None)
 
     assert settings.embedding_provider == "fastembed"
-    assert settings.embedding_model == "BAAI/bge-m3"
+    assert settings.embedding_model == "Xenova/bge-m3"
     assert settings.embedding_cache_dir is None
     assert settings.embedding_batch_size == 32
     assert settings.rag_section_min_chars == 80

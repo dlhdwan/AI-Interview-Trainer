@@ -69,10 +69,10 @@ export function HomePage() {
             <div className="space-y-1.5">
               <dt className="flex items-center gap-2 text-sm font-semibold text-ink">
                 <Clock className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-                <span>Tối đa 30 phút</span>
+                <span>Tối đa 10 câu chính</span>
               </dt>
               <dd className="text-sm leading-relaxed text-ink-muted">
-                Khoảng 8–10 câu chính, hỏi xoáy tối đa 2 lượt mỗi câu.
+                Hỏi xoáy tối đa 2 lượt mỗi câu, dừng sớm khi đã đủ tín hiệu.
               </dd>
             </div>
 

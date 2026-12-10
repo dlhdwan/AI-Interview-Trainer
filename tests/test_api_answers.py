@@ -504,7 +504,10 @@ def test_answer_llm_provider_error_returns_503_and_keeps_state_unchanged() -> No
 
 def test_answer_ending_interview_moves_to_scoring_and_enqueues_score() -> None:
     """Khi lượt trả lời dẫn tới kết thúc (vượt time_limit), API chuyển scoring và thêm job score."""
-    app, store, queue, _, _, clk, cfg = _build_api()
+    app, store, queue, _, _, clk, cfg = _build_api(
+        settings=_make_settings(interview_time_limit_minutes=30)
+    )
+    assert cfg.interview_time_limit_minutes == 30
 
     with TestClient(app) as client:
         sid, turn_id, _ = _start_interview(client, store, queue, clk)

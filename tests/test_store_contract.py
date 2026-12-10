@@ -548,12 +548,18 @@ async def check_get_and_get_report_return_none_when_expired(
     assert await store.get_report(unknown, now=BASE_NOW) is None
 
 
+# Bản mã giả (store không giải mã): kiểm cột `llm_api_key_enc` bị xóa khi phiên done/failed.
+_FAKE_KEY_ENC = "v1:contract-test-ciphertext"
+
+
 async def check_mark_failed(store: SessionStore, queue: TaskQueue) -> None:
     """mark_failed chỉ đổi trạng thái khi from_status khớp và trả bool tương ứng."""
     _ = queue
     sid = make_session_id("fail")
     await store.create(
-        make_session_record(sid, status="planning", now=BASE_NOW),
+        make_session_record(sid, status="planning", now=BASE_NOW).model_copy(
+            update={"llm_api_key_enc": _FAKE_KEY_ENC}
+        ),
         job=JobRequest(kind="plan", session_id=sid),
     )
 
@@ -565,6 +571,8 @@ async def check_mark_failed(store: SessionStore, queue: TaskQueue) -> None:
     assert unchanged is not None
     assert unchanged.status == "planning"
     assert unchanged.failure_code is None
+    # Bản mã khóa BYOK đi qua create/get nguyên vẹn (cột của migration 004).
+    assert unchanged.llm_api_key_enc == _FAKE_KEY_ENC
 
     matched = await store.mark_failed(
         sid, from_status="planning", failure_code="provider_failed", now=BASE_NOW
@@ -574,6 +582,7 @@ async def check_mark_failed(store: SessionStore, queue: TaskQueue) -> None:
     assert failed_record is not None
     assert failed_record.status == "failed"
     assert failed_record.failure_code == "provider_failed"
+    assert failed_record.llm_api_key_enc is None
 
     second_call = await store.mark_failed(
         sid, from_status="planning", failure_code="other_code", now=BASE_NOW
@@ -596,7 +605,9 @@ async def check_complete_with_report(store: SessionStore, queue: TaskQueue) -> N
     plan = make_public_plan()
     state = make_state_with_three_turns(sid, plan, now=BASE_NOW)
     await store.create(
-        make_session_record(sid, status="scoring", plan=plan, state=state, now=BASE_NOW),
+        make_session_record(sid, status="scoring", plan=plan, state=state, now=BASE_NOW).model_copy(
+            update={"llm_api_key_enc": _FAKE_KEY_ENC}
+        ),
         job=JobRequest(kind="score", session_id=sid),
     )
     assert await store.get_report(sid, now=BASE_NOW) is None
@@ -630,6 +641,7 @@ async def check_complete_with_report(store: SessionStore, queue: TaskQueue) -> N
     assert loaded.version == 1
     assert loaded.last_activity_at == t_done
     assert loaded.expires_at == new_exp
+    assert loaded.llm_api_key_enc is None
     assert await store.get_report(sid, now=t_done) == report
 
 

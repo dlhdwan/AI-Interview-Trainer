@@ -15,13 +15,28 @@ export function formatClock(totalSeconds: number): string {
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
 }
 
-/** Tính số giây còn lại, chặn trong khoảng [0, limitSeconds] kể cả khi đồng hồ client lệch. */
-export function computeRemainingSeconds(
+/** Tính số giây đã trôi qua kể từ lúc bắt đầu buổi phỏng vấn (dùng khi không giới hạn thời gian). */
+export function computeElapsedSeconds(
   startedAt: string | null,
-  limitSeconds: number,
   nowMs: number = Date.now(),
 ): number | null {
   if (!startedAt) {
+    return null;
+  }
+  const startMs = Date.parse(startedAt);
+  if (!Number.isFinite(startMs)) {
+    return null;
+  }
+  return Math.max(0, Math.floor((nowMs - startMs) / 1000));
+}
+
+/** Tính số giây còn lại, chặn trong khoảng [0, limitSeconds] (trả null nếu không đặt trần thời gian). */
+export function computeRemainingSeconds(
+  startedAt: string | null,
+  limitSeconds: number | null,
+  nowMs: number = Date.now(),
+): number | null {
+  if (!startedAt || limitSeconds === null) {
     return null;
   }
   const startMs = Date.parse(startedAt);
@@ -33,15 +48,15 @@ export function computeRemainingSeconds(
   return Math.min(safeLimit, Math.max(0, safeLimit - elapsed));
 }
 
-/** Tính độ trễ (ms) tới mốc hết giờ + thời gian ân hạn + biên an toàn, tối thiểu 1 giây. */
+/** Tính độ trễ (ms) tới mốc hết giờ + thời gian ân hạn + biên an toàn; null nếu không đặt trần. */
 export function computeOverdueSyncDelayMs(
   startedAt: string | null,
-  limitSeconds: number,
+  limitSeconds: number | null,
   graceSeconds: number,
   nowMs: number = Date.now(),
   bufferSeconds: number = OVERDUE_SYNC_BUFFER_SECONDS,
 ): number | null {
-  if (!startedAt) {
+  if (!startedAt || limitSeconds === null) {
     return null;
   }
   const startMs = Date.parse(startedAt);

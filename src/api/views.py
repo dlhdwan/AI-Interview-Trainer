@@ -49,7 +49,11 @@ def session_view(record: SessionRecord, settings: Settings) -> SessionView:
         main_questions_asked=state.main_questions_asked if state is not None else 0,
         max_main_questions=settings.max_main_questions,
         started_at=state.started_at if state is not None else None,
-        time_limit_seconds=settings.interview_time_limit_minutes * 60,
+        time_limit_seconds=(
+            None
+            if settings.interview_time_limit_minutes is None
+            else settings.interview_time_limit_minutes * 60
+        ),
         current_question=(
             question_view(waiting, record.technical_language, record.hr_language)
             if waiting

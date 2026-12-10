@@ -300,6 +300,7 @@ class InMemorySessionStore(SessionStore):
                     update={
                         "status": "failed",
                         "failure_code": failure_code,
+                        "llm_api_key_enc": None,
                         "version": current.version + 1,
                         "last_activity_at": now,
                     }
@@ -322,6 +323,7 @@ class InMemorySessionStore(SessionStore):
                 current.model_copy(
                     update={
                         "status": "done",
+                        "llm_api_key_enc": None,
                         "version": current.version + 1,
                         "last_activity_at": now,
                         "expires_at": expires_at,

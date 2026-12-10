@@ -1,11 +1,23 @@
-import { AlertCircle, FileText, Loader2, ShieldCheck, Upload, X } from "lucide-react";
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import {
+  AlertCircle,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  FileText,
+  KeyRound,
+  Loader2,
+  ShieldCheck,
+  Upload,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { createSession } from "../api/client";
+import { createSession, getPublicConfig } from "../api/client";
 import { errorMessageVi } from "../api/errors";
 import type { Language } from "../api/types";
 import { CV_MAX_BYTES, JD_MAX_CHARS, JD_MIN_CHARS } from "../config/limits";
 import { SAMPLE_JDS } from "../data/sampleJds";
+import { useByokStore } from "../store/byokStore";
 import { useSessionStore } from "../store/sessionStore";
 import {
   CV_ACCEPTED_EXTENSIONS,
@@ -18,6 +30,13 @@ import {
 export function NewSessionPage() {
   const navigate = useNavigate();
   const resetSession = useSessionStore((state) => state.resetSession);
+  const llmApiKey = useByokStore((state) => state.llmApiKey);
+  const sttApiKey = useByokStore((state) => state.sttApiKey);
+  const appConfig = useByokStore((state) => state.appConfig);
+  const setLlmApiKey = useByokStore((state) => state.setLlmApiKey);
+  const setSttApiKey = useByokStore((state) => state.setSttApiKey);
+  const setAppConfig = useByokStore((state) => state.setAppConfig);
+  const clearKeys = useByokStore((state) => state.clearKeys);
 
   const [jd, setJd] = useState("");
   const [cvFile, setCvFile] = useState<File | null>(null);
@@ -25,6 +44,8 @@ export function NewSessionPage() {
   const [hrLanguage, setHrLanguage] = useState<Language>("en");
   const [consent, setConsent] = useState(false);
   const [selectedSampleId, setSelectedSampleId] = useState("");
+  const [showLlmKey, setShowLlmKey] = useState(false);
+  const [showSttKey, setShowSttKey] = useState(false);
 
   const [errors, setErrors] = useState<SessionFormErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -32,8 +53,28 @@ export function NewSessionPage() {
 
   const jdRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const llmKeyRef = useRef<HTMLInputElement | null>(null);
+  const sttKeyRef = useRef<HTMLInputElement | null>(null);
   const consentRef = useRef<HTMLInputElement | null>(null);
   const submittingRef = useRef(false);
+
+  const byokRequired = Boolean(appConfig?.byok_enabled);
+
+  useEffect(() => {
+    let active = true;
+    void getPublicConfig()
+      .then((cfg) => {
+        if (active) {
+          setAppConfig(cfg);
+        }
+      })
+      .catch(() => {
+        // Bỏ qua nếu môi trường test không mock `/config`; giữ mặc định không bắt buộc BYOK.
+      });
+    return () => {
+      active = false;
+    };
+  }, [setAppConfig]);
 
   function applySample(sampleId: string) {
     setSelectedSampleId(sampleId);
@@ -81,6 +122,10 @@ export function NewSessionPage() {
       jdRef.current?.focus();
     } else if (validationErrors.cv) {
       fileInputRef.current?.focus();
+    } else if (validationErrors.llmApiKey) {
+      llmKeyRef.current?.focus();
+    } else if (validationErrors.sttApiKey) {
+      sttKeyRef.current?.focus();
     } else if (validationErrors.consent) {
       consentRef.current?.focus();
     }
@@ -99,6 +144,10 @@ export function NewSessionPage() {
       technicalLanguage,
       hrLanguage,
       consent,
+      // BYOK tắt thì server bỏ qua khóa: không kiểm, không gửi.
+      llmApiKey: byokRequired ? llmApiKey : "",
+      sttApiKey: byokRequired ? sttApiKey : "",
+      requireLlmApiKey: byokRequired,
     });
 
     if (hasFormErrors(validationErrors)) {
@@ -121,6 +170,8 @@ export function NewSessionPage() {
         technicalLanguage,
         hrLanguage,
         consent,
+        ...(byokRequired && llmApiKey.trim() ? { llmApiKey: llmApiKey.trim() } : {}),
+        ...(byokRequired && sttApiKey.trim() ? { sttApiKey: sttApiKey.trim() } : {}),
       });
       resetSession();
       navigate(`/s/${response.session_id}`);
@@ -344,6 +395,176 @@ export function NewSessionPage() {
             onChange={setTechnicalLanguage}
           />
         </div>
+
+        {/* Khóa API cá nhân (BYOK): chỉ hiện khi server bật BYOK; Gemini bắt buộc, Groq cho giọng nói */}
+        {byokRequired ? (
+          <div className="space-y-4 p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4 text-primary" aria-hidden="true" />
+                <h2 className="text-base font-semibold text-ink">
+                  Khóa API của bạn <span className="text-danger">*</span>
+                </h2>
+              </div>
+              {llmApiKey.trim() || sttApiKey.trim() ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearKeys();
+                    setErrors((prev) => ({ ...prev, llmApiKey: undefined, sttApiKey: undefined }));
+                  }}
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-border-strong bg-surface px-2.5 py-1 text-xs font-medium text-ink-muted hover:bg-surface-subtle hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Xóa khóa đã nhập</span>
+                </button>
+              ) : null}
+            </div>
+
+            <p className="text-xs leading-relaxed text-ink-muted">
+              Khuyên dùng đủ cả 2 khóa (<strong>Gemini</strong> + <strong>Groq</strong>) để phỏng vấn
+              bằng giọng nói mượt nhất và tối ưu hạn mức miễn phí. Khóa chỉ giữ trong tab hiện tại
+              (tự xóa khi đóng tab) và bản mã hóa cho chấm điểm được xóa ngay khi kết thúc phiên.
+            </p>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              {/* Gemini API Key */}
+              <div className="space-y-1.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <label htmlFor="llm-api-key-input" className="text-sm font-semibold text-ink">
+                    Gemini API Key <span className="text-danger">*</span>
+                  </label>
+                  <a
+                    href="https://aistudio.google.com/apikey"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                  >
+                    <span>Lấy khóa miễn phí</span>
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                </div>
+                <div className="relative">
+                  <input
+                    ref={llmKeyRef}
+                    id="llm-api-key-input"
+                    name="llm_api_key"
+                    type={showLlmKey ? "text" : "password"}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={llmApiKey}
+                    aria-invalid={Boolean(errors.llmApiKey)}
+                    onChange={(e) => {
+                      setLlmApiKey(e.target.value);
+                      if (errors.llmApiKey) {
+                        setErrors((prev) => ({ ...prev, llmApiKey: undefined }));
+                      }
+                    }}
+                    placeholder="AIza... (bắt buộc)"
+                    className={`min-h-[44px] w-full rounded-xl border bg-surface py-2 pl-3.5 pr-10 text-sm text-ink placeholder:text-ink-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
+                      errors.llmApiKey
+                        ? "border-danger focus-visible:ring-danger"
+                        : "border-border-strong focus-visible:ring-primary"
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    aria-label={showLlmKey ? "Ẩn Gemini API Key" : "Hiện Gemini API Key"}
+                    onClick={() => setShowLlmKey((prev) => !prev)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-ink-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    {showLlmKey ? (
+                      <EyeOff className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+                <p className="text-xs text-ink-muted">
+                  Dùng cho lập kế hoạch, phỏng vấn và chấm điểm.
+                </p>
+                {errors.llmApiKey ? (
+                  <p
+                    role="alert"
+                    className="flex items-start gap-1.5 text-xs font-medium text-danger"
+                  >
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{errors.llmApiKey}</span>
+                  </p>
+                ) : null}
+              </div>
+
+              {/* Groq API Key (tùy chọn, khuyến khích cho giọng nói) */}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+                  <label htmlFor="stt-api-key-input" className="text-sm font-semibold text-ink">
+                    Groq API Key{" "}
+                    <span className="ml-1 inline-flex rounded-md bg-sage-soft px-1.5 py-0.5 text-[11px] font-semibold text-sage-ink">
+                      Khuyên dùng cho giọng nói
+                    </span>
+                  </label>
+                  <a
+                    href="https://console.groq.com/keys"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                  >
+                    <span>Lấy khóa miễn phí</span>
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                </div>
+                <div className="relative">
+                  <input
+                    ref={sttKeyRef}
+                    id="stt-api-key-input"
+                    name="stt_api_key"
+                    type={showSttKey ? "text" : "password"}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={sttApiKey}
+                    aria-invalid={Boolean(errors.sttApiKey)}
+                    onChange={(e) => {
+                      setSttApiKey(e.target.value);
+                      if (errors.sttApiKey) {
+                        setErrors((prev) => ({ ...prev, sttApiKey: undefined }));
+                      }
+                    }}
+                    placeholder="gsk_... (bỏ trống để gõ văn bản)"
+                    className={`min-h-[44px] w-full rounded-xl border bg-surface py-2 pl-3.5 pr-10 text-sm text-ink placeholder:text-ink-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-1 ${
+                      errors.sttApiKey
+                        ? "border-danger focus-visible:ring-danger"
+                        : "border-border-strong focus-visible:ring-primary"
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    aria-label={showSttKey ? "Ẩn Groq API Key" : "Hiện Groq API Key"}
+                    onClick={() => setShowSttKey((prev) => !prev)}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-ink-muted hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                  >
+                    {showSttKey ? (
+                      <EyeOff className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+                <p className="text-xs text-ink-muted">
+                  Bật nhận dạng giọng nói Whisper siêu nhanh. Bỏ trống thì trả lời bằng văn bản.
+                </p>
+                {errors.sttApiKey ? (
+                  <p
+                    role="alert"
+                    className="flex items-start gap-1.5 text-xs font-medium text-danger"
+                  >
+                    <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{errors.sttApiKey}</span>
+                  </p>
+                ) : null}
+              </div>
+            </div>
+          </div>
+        ) : null}
 
         {/* Ô đồng ý & nút gửi */}
         <div className="space-y-5 p-5 sm:p-6">

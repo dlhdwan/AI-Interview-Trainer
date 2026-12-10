@@ -59,7 +59,8 @@ export function ReadyView({ session }: ReadyViewProps) {
     }
   }
 
-  const limitMinutes = Math.round(session.time_limit_seconds / 60);
+  const limitMinutes =
+    session.time_limit_seconds !== null ? Math.round(session.time_limit_seconds / 60) : null;
 
   return (
     <section className="mx-auto max-w-2xl space-y-6 rounded-2xl border border-border bg-surface p-6 sm:p-8">
@@ -72,8 +73,9 @@ export function ReadyView({ session }: ReadyViewProps) {
           Sẵn sàng bắt đầu phỏng vấn
         </h1>
         <p className="text-sm leading-relaxed text-ink-muted sm:text-base">
-          Cứ bình tĩnh trả lời như một buổi trao đổi kỹ thuật thông thường. Đồng hồ chỉ bắt đầu
-          tính giờ khi bạn bấm vào phòng phỏng vấn.
+          {limitMinutes !== null
+            ? "Cứ bình tĩnh trả lời như một buổi trao đổi kỹ thuật thông thường. Đồng hồ chỉ bắt đầu tính giờ khi bạn bấm vào phòng phỏng vấn."
+            : "Cứ bình tĩnh trả lời như một buổi trao đổi kỹ thuật thông thường. Phiên không giới hạn thời gian và sẽ dừng khi đủ số câu hoặc khi bạn bấm kết thúc."}
         </p>
       </div>
 
@@ -93,7 +95,7 @@ export function ReadyView({ session }: ReadyViewProps) {
         <div>
           <dt className="text-xs text-ink-muted">Thời lượng</dt>
           <dd className="mt-1 font-heading text-lg font-semibold tabular-nums text-ink">
-            {limitMinutes} phút
+            {limitMinutes !== null ? `${limitMinutes} phút` : "Không giới hạn"}
           </dd>
         </div>
       </dl>

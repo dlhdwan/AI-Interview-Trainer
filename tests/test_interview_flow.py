@@ -741,7 +741,7 @@ def test_flow_limits_from_settings_default(monkeypatch: pytest.MonkeyPatch) -> N
         get_settings.cache_clear()
 
     assert limits.max_main_questions == 10
-    assert limits.time_limit == timedelta(minutes=30)
+    assert limits.time_limit is None
     assert limits.max_probes_per_main == 2
     assert limits.stage_main_budgets == {
         "intro_project": 1,

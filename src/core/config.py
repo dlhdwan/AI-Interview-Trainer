@@ -66,7 +66,7 @@ class Settings(BaseSettings):
     # Embedding chạy local bằng fastembed (ONNX); "fake" chỉ dành cho test/dev
     embedding_provider: Literal["unconfigured", "fastembed", "fake"] = "fastembed"
     embedding_api_key: SecretStr | None = None
-    embedding_model: str = "BAAI/bge-m3"
+    embedding_model: str = "Xenova/bge-m3"
     embedding_cache_dir: Path | None = None
     embedding_batch_size: int = Field(default=32, ge=1, le=256)
 
@@ -115,7 +115,8 @@ class Settings(BaseSettings):
     # Số lần thử lại khi đầu ra của Agent 2 vi phạm ràng buộc ngữ nghĩa (câu hỏi rỗng, quá dài...).
     interviewer_semantic_retries: int = Field(default=1, ge=0, le=2)
     max_main_questions: int = Field(default=10, ge=1, le=15)
-    interview_time_limit_minutes: int = Field(default=30, ge=5, le=60)
+    # Trần thời gian buổi phỏng vấn (phút); `None` = không giới hạn (chỉ dừng theo số câu).
+    interview_time_limit_minutes: int | None = Field(default=None, ge=5, le=180)
     # Số câu chính tối đa của từng giai đoạn (không tính lượt hỏi vặn); trần tổng vẫn chặn.
     stage_budget_intro_project: int = Field(default=1, ge=1, le=5)
     stage_budget_project_deep_dive: int = Field(default=2, ge=1, le=5)
@@ -161,6 +162,10 @@ class Settings(BaseSettings):
     trusted_proxy_hops: int = Field(default=0, ge=0, le=3)
     # Dịch vụ chống bot chưa chốt: bật thì `interviewer` không khởi động.
     bot_check_enabled: bool = False
+    # BYOK (người dùng tự nhập khóa API Gemini bắt buộc + Groq tùy chọn cho giọng nói).
+    byok_enabled: bool = False
+    # Khóa bí mật dùng để mã hóa AES-256-GCM khóa LLM của user khi lưu tạm cho `evaluator`.
+    byok_encryption_key: SecretStr | None = None
     sessions_per_ip_per_hour: int = Field(default=3, ge=1)
     # Số lần mỗi giờ một IP được gửi lại sau lỗi đầu vào (CV hỏng, sai định dạng...) mà không
     # bị tính vào `sessions_per_ip_per_hour`. Quá mức này thì lỗi đầu vào cũng tính lượt.
@@ -190,6 +195,18 @@ class Settings(BaseSettings):
         extra="ignore",
         hide_input_in_errors=True,  # không để lộ giá trị (khóa API) trong lỗi cấu hình
     )
+
+    @field_validator("interview_time_limit_minutes", mode="before")
+    @classmethod
+    def _empty_time_limit_is_none(cls, value: object) -> object:
+        """Chuỗi rỗng, 'none' hoặc '0'/0 trong biến môi trường nghĩa là không giới hạn thời gian."""
+        if value is None or value == 0:
+            return None
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            if cleaned in {"", "none", "null", "0"}:
+                return None
+        return value
 
     @field_validator("allowed_origins", mode="before")
     @classmethod
@@ -224,6 +241,16 @@ class Settings(BaseSettings):
                 raise ValueError("rate_limit_ip_salt là bắt buộc ở môi trường production.")
             if not self.allowed_origins:
                 raise ValueError("allowed_origins không được rỗng ở môi trường production.")
+        if self.byok_enabled:
+            secret = (
+                self.byok_encryption_key.get_secret_value()
+                if self.byok_encryption_key is not None
+                else ""
+            )
+            if len(secret.encode("utf-8")) < 16:
+                raise ValueError(
+                    "byok_encryption_key (tối thiểu 16 ký tự) là bắt buộc khi bật byok_enabled."
+                )
         if self.jd_min_chars > self.jd_max_chars:
             raise ValueError("jd_min_chars không được lớn hơn jd_max_chars.")
         if self.rag_section_min_chars > self.rag_section_max_chars:

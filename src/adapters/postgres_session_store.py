@@ -51,17 +51,17 @@ _RUN_IMMEDIATELY = datetime(1970, 1, 1, tzinfo=UTC)
 _SESSION_COLUMNS = """
     session_id, status, token_hash, technical_language, hr_language, consent_at, candidate_input,
     plan, state, failure_code, feedback_submitted, version, answer_attempts, stt_seconds_used,
-    created_at, last_activity_at, expires_at
+    llm_api_key_enc, created_at, last_activity_at, expires_at
 """
 
 _INSERT_SESSION_SQL = """
 INSERT INTO sessions (session_id, status, token_hash, technical_language, hr_language,
                       consent_at, candidate_input, plan, state, failure_code, feedback_submitted,
-                      version, created_at, last_activity_at, expires_at)
+                      version, llm_api_key_enc, created_at, last_activity_at, expires_at)
 VALUES (%(session_id)s, %(status)s, %(token_hash)s, %(technical_language)s, %(hr_language)s,
         %(consent_at)s, %(candidate_input)s, %(plan)s, %(state)s, %(failure_code)s,
-        %(feedback_submitted)s, %(version)s, %(created_at)s, %(last_activity_at)s,
-        %(expires_at)s)
+        %(feedback_submitted)s, %(version)s, %(llm_api_key_enc)s, %(created_at)s,
+        %(last_activity_at)s, %(expires_at)s)
 """
 
 _UPDATE_SESSION_SQL = f"""
@@ -169,6 +169,7 @@ class PostgresSessionStore(SessionStore):
                 "version": row["version"],
                 "answer_attempts": row["answer_attempts"],
                 "stt_seconds_used": row["stt_seconds_used"],
+                "llm_api_key_enc": row["llm_api_key_enc"],
                 "created_at": row["created_at"],
                 "last_activity_at": row["last_activity_at"],
                 "expires_at": row["expires_at"],
@@ -219,6 +220,7 @@ class PostgresSessionStore(SessionStore):
             "failure_code": record.failure_code,
             "feedback_submitted": record.feedback_submitted,
             "version": record.version,
+            "llm_api_key_enc": record.llm_api_key_enc,
             "created_at": record.created_at,
             "last_activity_at": record.last_activity_at,
             "expires_at": record.expires_at,
@@ -307,7 +309,7 @@ class PostgresSessionStore(SessionStore):
         async with db_errors(), self._pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
                 "UPDATE sessions SET status = 'failed', failure_code = %s, "
-                "version = version + 1, last_activity_at = %s "
+                "llm_api_key_enc = NULL, version = version + 1, last_activity_at = %s "
                 "WHERE session_id = %s AND status = %s",
                 (failure_code, now, session_id, from_status),
             )
@@ -324,8 +326,8 @@ class PostgresSessionStore(SessionStore):
     ) -> None:
         async with db_errors(), self._pool.connection() as conn, conn.cursor() as cur:
             await cur.execute(
-                "UPDATE sessions SET status = 'done', version = version + 1, "
-                "last_activity_at = %s, expires_at = %s "
+                "UPDATE sessions SET status = 'done', llm_api_key_enc = NULL, "
+                "version = version + 1, last_activity_at = %s, expires_at = %s "
                 "WHERE session_id = %s AND version = %s",
                 (now, expires_at, session_id, expected_version),
             )

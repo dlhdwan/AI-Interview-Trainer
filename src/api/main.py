@@ -39,6 +39,12 @@ _ANSWER_BODY_SLACK: Final = 4096
 _WAITING_ROOM_RETRY_SECONDS: Final = 30
 
 _PROVIDER_MESSAGE: Final = "Dịch vụ AI tạm thời không phản hồi, vui lòng thử lại sau."
+_LLM_AUTH_MESSAGE: Final = (
+    "Khóa API Gemini không hợp lệ hoặc đã bị từ chối. Vui lòng kiểm tra lại khóa API của bạn."
+)
+_STT_AUTH_MESSAGE: Final = (
+    "Khóa API Groq không hợp lệ hoặc đã bị từ chối. Vui lòng kiểm tra lại hoặc gõ văn bản."
+)
 _GENERIC_SERVER_MESSAGE: Final = "Hệ thống đang gặp sự cố, vui lòng thử lại sau."
 _VALIDATION_MESSAGE: Final = "Dữ liệu gửi lên không hợp lệ."
 # Thông báo cố định cho từng mã lỗi 5xx: không bao giờ lấy `exc.message` của lỗi hệ thống.
@@ -82,6 +88,10 @@ async def _handle_app_error(request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, AppError)
     if isinstance(exc, ExternalProviderError):
         logger.error("provider_error", extra={"event": "provider_error", "error_code": exc.code})
+        if exc.code == "llm_auth_error":
+            return _error_response(401, "llm_auth_error", _LLM_AUTH_MESSAGE)
+        if exc.code == "stt_auth_error":
+            return _error_response(401, "stt_auth_error", _STT_AUTH_MESSAGE)
         return _error_response(503, "provider_unavailable", _PROVIDER_MESSAGE)
     headers = None
     if isinstance(exc, WaitingRoomFullError):
@@ -200,7 +210,13 @@ def create_app(deps: ApiDeps | None = None) -> FastAPI:
         allow_origins=settings.allowed_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "DELETE"],
-        allow_headers=["Content-Type", "X-Turn-Id", "X-Bot-Check-Token"],
+        allow_headers=[
+            "Content-Type",
+            "X-Turn-Id",
+            "X-Bot-Check-Token",
+            "X-LLM-Api-Key",
+            "X-STT-Api-Key",
+        ],
     )
     app.add_middleware(RequestContextMiddleware)
 

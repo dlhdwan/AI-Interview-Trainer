@@ -46,7 +46,7 @@ export interface SessionView {
   main_questions_asked: number;
   max_main_questions: number;
   started_at: string | null;
-  time_limit_seconds: number;
+  time_limit_seconds: number | null;
   current_question: QuestionView | null;
   failure_code: string | null;
 }
@@ -180,10 +180,19 @@ export interface EvaluationReport {
   versions: ReportVersions;
 }
 
+export interface PublicAppConfig {
+  byok_enabled: boolean;
+  server_llm_configured: boolean;
+  server_stt_configured: boolean;
+  time_limit_seconds: number | null;
+}
+
 export interface CreateSessionInput {
   jd: string;
   cv: File;
   technicalLanguage: Language;
   hrLanguage: Language;
   consent: boolean;
+  llmApiKey?: string;
+  sttApiKey?: string;
 }
