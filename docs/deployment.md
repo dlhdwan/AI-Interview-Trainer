@@ -710,6 +710,14 @@ Mật khẩu của `interviewer_app` và `evaluator_app` là hai giá trị riê
 | Test quyền database | Test tích hợp trên PostgreSQL thật: `interviewer_app` không kết nối được `sealed`, không sửa hay xóa được bảng `jobs`; `SEALED_DATABASE_URL` không có trong môi trường `interviewer` | Miễn phí |
 | Eval bảo mật | Rò rubric (mục tiêu 0), rò PII (mục tiêu 0), prompt injection (điểm không đổi) | Tốn tiền LLM, chạy trước khi phát hành |
 
+**Cách chạy (thư mục `eval/`).**
+
+- Eval bảo mật, chế độ `--fake` (mặc định, miễn phí, tất định, có test trong `tests/test_eval_suite.py`): `uv run python -m eval.leakage_test`, `uv run python -m eval.pii_leakage_test`, `uv run python -m eval.prompt_injection_test`. Thêm `--output <file.json>` để lưu kết quả. Mã thoát 0 là đạt, 1 là vi phạm, 2 là lỗi cấu hình. `leakage_test` có positive control: cố tình bơm một key và một bẫy vào lời Agent 2, detector phải bắt được, nếu không thì bài test bị coi là mù và thất bại.
+- Trước khi phát hành, chạy lại cả ba với `--live` (Gemini thật từ `.env`, **tốn tiền LLM**). `prompt_injection_test --live` chấp nhận điểm tăng tối đa `--tolerance` (mặc định 0.5) so với baseline.
+- Load test: `uv run python -m scripts.ingest_notes --provider fake --no-notes --out data/cache/vector_db_loadtest`, rồi `docker compose -f docker-compose.yml -f docker-compose.loadtest.yml up --build` (LLM, STT, embedding đều `fake`, có độ trễ `FAKE_LLM_LATENCY_MS`/`FAKE_STT_LATENCY_MS`), rồi `uv run --group eval locust -f eval/load_test/locustfile.py`. Chi tiết và cách đọc kết quả ở `eval/load_test/README.md`. Trần phòng chờ thật nằm ở bảng `runtime_config` (`max_active_sessions`), không phải biến môi trường.
+- OWASP ZAP baseline nhắm vào bản compose ở trên: xem `eval/security/README.md` và `eval/security/zap_rules.tsv`.
+- Provider `fake` (LLM, STT, embedding) bị chặn ở `APP_ENV=production` ở hai lớp: validator của `Settings` và factory adapter (lớp sau bắt cả đường `model_copy` của BYOK).
+
 ### 8.4. Quyền riêng tư và pháp lý
 
 - Có màn hình xin đồng ý trước khi ghi âm, và trang chính sách quyền riêng tư nói rõ: thu gì, gửi tới provider nào, lưu bao lâu, xóa thế nào, log hạ tầng (nginx, load balancer) có giữ IP trong thời hạn ngắn đã nêu ở 5.2.
