@@ -1,6 +1,6 @@
 # Kiến trúc triển khai và luồng hệ thống – AI Interview Trainer
 
-> Ngày viết: 2026-11-05, cập nhật 2026-11-26. Trạng thái: bản thiết kế, chưa có code agent và API. Mục tiêu: sản phẩm deploy cho người dùng thật, ra MVP trước rồi cập nhật dần. **Kiến trúc này chạy local trước bằng `docker compose`; phần deploy lên cloud đã chốt GCP (mục 13, Terraform ở `infra/`).**
+> Ngày viết: 2026-11-05, cập nhật 2026-12-13. Trạng thái: đã có code và đã deploy prod lên GCP. Mục tiêu: sản phẩm deploy cho người dùng thật, ra MVP trước rồi cập nhật dần. **Kiến trúc này chạy local trước bằng `docker compose`; phần deploy lên cloud đã chốt GCP (mục 13, Terraform ở `infra/`).**
 >
 > **Quan hệ với các tài liệu khác.** `AI_Interview_Trainer_Blueprint.md` vẫn là nguồn sự thật về việc sản phẩm *làm gì*. `docs/TECHNICAL_DESIGN.md` giải thích cơ chế GenAI bên trong từng bước. Tài liệu này mô tả hệ thống *chạy thật*: thành phần nào chạy ở đâu, dữ liệu đi qua những đâu, bảo mật, scale, cách chạy local và phương án deploy cloud. Blueprint và TECHNICAL_DESIGN đã được cập nhật cho khớp với tài liệu này.
 
