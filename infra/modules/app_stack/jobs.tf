@@ -73,10 +73,11 @@ resource "google_cloud_run_v2_job" "migrate" {
 resource "google_cloud_run_v2_job" "db_init" {
   count = var.deploy_workloads && var.enable_db_init_job ? 1 : 0
 
-  project             = var.project_id
-  location            = var.region
-  name                = "db-init"
-  deletion_protection = var.run_deletion_protection
+  project  = var.project_id
+  location = var.region
+  name     = "db-init"
+  # Job dùng một lần: phải xóa được khi đặt enable_db_init_job = false, kể cả ở prod.
+  deletion_protection = false
   labels              = local.labels
 
   template {
