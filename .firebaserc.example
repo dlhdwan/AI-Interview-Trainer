@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "staging": "example-project-id-staging",
+    "prod": "example-project-id"
+  }
+}

@@ -1,0 +1,35 @@
+# Sao chép thành terraform.tfvars (file này bị gitignore) rồi điền giá trị thật.
+# KHÔNG đặt bí mật ở đây: tfvars không chứa mật khẩu, khóa API hay URL database.
+project_id = "example-project-id-staging"
+region     = "asia-east1"
+
+# Pha 1: false. Đổi thành true SAU KHI đã thêm đủ secret version (infra/README.md, bước 7).
+deploy_workloads = false
+# Bật true cùng deploy_workloads để có job db-init; chạy xong đặt lại false.
+enable_db_init_job = false
+
+# Image trong Artifact Registry; nên ghim theo digest (sha256) thay vì tag.
+interviewer_image = "asia-east1-docker.pkg.dev/example-project-id-staging/interview-trainer/interviewer@sha256:REPLACE_ME"
+evaluator_image   = "asia-east1-docker.pkg.dev/example-project-id-staging/interview-trainer/evaluator@sha256:REPLACE_ME"
+
+# Chỉ điền nếu Artifact Registry nằm ở project khác (ví dụ project "ops" chạy bootstrap).
+# artifact_registry_project_id = "example-ops-project-id"
+
+# Tên model Gemini hiện hành (xem tài liệu Google): bắt buộc.
+agent1_model    = "REPLACE_WITH_GEMINI_MODEL"
+agent2_model    = "REPLACE_WITH_GEMINI_MODEL"
+extractor_model = "REPLACE_WITH_GEMINI_MODEL"
+
+# Khóa của server (ngoài BYOK): chỉ bật nếu muốn có khóa mặc định.
+enable_llm_api_key_secret = false
+enable_stt_api_key_secret = false
+
+# Mặc định https://<project_id>.web.app. Thêm .firebaseapp.com nếu dùng.
+# allowed_origins = ["https://example-project-id-staging.web.app"]
+
+# Đo thực tế rồi chỉnh (infra/README.md, mục "Kiểm tra IP client").
+trusted_proxy_hops = 2
+
+# Giờ mở cửa theo giờ Việt Nam; ngoài giờ database tắt. Đặt cả hai thành null để mở cả ngày.
+service_open_hour  = 8
+service_close_hour = 24

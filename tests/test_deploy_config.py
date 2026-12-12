@@ -6,6 +6,8 @@ import fnmatch
 import json
 import re
 import shlex
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -1119,3 +1121,474 @@ def test_ci_workflow_has_frontend_job_and_docker_build() -> None:
     assert docker_frontend_re.search(combined_all_runs), (
         "ci.yml phải có lệnh docker build trỏ tới frontend"
     )
+
+
+def _dockerfile_stages() -> dict[str, list[tuple[str, str]]]:
+    """Tách Dockerfile thành các stage đặt tên (`FROM ... AS tên`): tên -> danh sách chỉ thị."""
+    stages: dict[str, list[tuple[str, str]]] = {}
+    current: list[tuple[str, str]] | None = None
+    instructions = _parse_dockerfile_instructions(DOCKERFILE_PATH.read_text(encoding="utf-8"))
+    for instr, args in instructions:
+        if instr == "FROM":
+            match = re.search(r"\bAS\s+(\S+)\s*$", args, flags=re.IGNORECASE)
+            assert match, f"Mọi lệnh FROM phải đặt tên stage bằng AS: {args!r}"
+            current = []
+            stages[match.group(1)] = current
+        elif current is not None:
+            current.append((instr, args))
+    return stages
+
+
+def test_dockerfile_has_interviewer_and_evaluator_targets_with_separate_dependencies() -> None:
+    """Hai target runtime; chỉ nhánh build evaluator cài extra `evaluator`, cả hai bỏ nhóm dev."""
+    stages = _dockerfile_stages()
+    assert {"interviewer", "evaluator"} <= set(stages)
+
+    def sync_commands(stage: str) -> list[str]:
+        return [args for instr, args in stages[stage] if instr == "RUN" and "uv sync" in args]
+
+    interviewer_sync = sync_commands("build-interviewer")
+    evaluator_sync = sync_commands("build-evaluator")
+    assert interviewer_sync and evaluator_sync
+    for cmd in interviewer_sync + evaluator_sync:
+        assert "--frozen" in cmd and "--no-dev" in cmd
+    assert all("--extra evaluator" not in cmd for cmd in interviewer_sync), (
+        "Image interviewer không được cài extra evaluator (fastembed)"
+    )
+    assert any("--extra evaluator" in cmd for cmd in evaluator_sync)
+
+    for target, build_stage in (
+        ("interviewer", "build-interviewer"),
+        ("evaluator", "build-evaluator"),
+    ):
+        copies = [args for instr, args in stages[target] if instr == "COPY"]
+        assert copies and all(f"--from={build_stage}" in args for args in copies), (
+            f"Target {target} chỉ được lấy file từ stage {build_stage}"
+        )
+        users = [args for instr, args in stages[target] if instr == "USER"]
+        assert users and users[-1].split(":", 1)[0] == "10001", (
+            f"Target {target} phải chạy bằng uid 10001"
+        )
+        for instr, args in stages[target]:
+            if instr == "COPY":
+                chown_owner, paths = _extract_copy_chown_and_paths(args)
+                assert (
+                    chown_owner is None
+                    or _is_root_owner(chown_owner)
+                    or not (_targets_venv_or_src(paths) or _targets_scripts_or_migrations(paths))
+                ), f"Target {target} không được chown mã nguồn sang user chạy: {args}"
+
+
+def test_dockerfile_default_target_is_evaluator_last_stage() -> None:
+    """Stage cuối là `evaluator` (các test Dockerfile khác coi stage cuối là image chạy chính)."""
+    assert list(_dockerfile_stages())[-1] == "evaluator"
+
+
+def test_compose_builds_each_service_from_the_matching_dockerfile_target() -> None:
+    """`interviewer` và `migrate` dùng target interviewer, `evaluator` dùng target evaluator."""
+    services = _load_compose()["services"]
+    expected = {"interviewer": "interviewer", "migrate": "interviewer", "evaluator": "evaluator"}
+    for service, target in expected.items():
+        build = services[service].get("build")
+        assert isinstance(build, dict), f"{service}.build phải là mapping có target"
+        assert build.get("target") == target, f"{service} phải build target {target}"
+    assert services["interviewer"]["image"] == services["migrate"]["image"]
+    assert services["interviewer"]["image"] != services["evaluator"]["image"]
+
+
+def test_ci_docker_build_job_builds_three_images_and_checks_fastembed_absence() -> None:
+    """Job docker-build dựng 3 image và kiểm image interviewer không có fastembed."""
+    yaml = pytest.importorskip("yaml")
+    workflow = yaml.safe_load(CI_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["docker-build"]["steps"]
+    runs = "\n".join(step["run"] for step in steps if isinstance(step.get("run"), str))
+
+    assert re.search(r"docker\s+build\b[^\n]*--target\s+interviewer\b", runs)
+    assert re.search(r"docker\s+build\b[^\n]*--target\s+evaluator\b", runs)
+    assert re.search(r"docker\s+build\b[^\n]*\sfrontend\s*$", runs, flags=re.MULTILINE)
+    assert "docker push" not in runs
+    assert "find_spec('fastembed')" in runs, "CI phải kiểm image interviewer không có fastembed"
+
+
+def test_pyproject_keeps_fastembed_out_of_core_dependencies() -> None:
+    """fastembed nằm ở extra `evaluator` và nhóm `dev` (để pytest chạy), không ở dependency lõi."""
+    import tomllib
+
+    data = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    core = " ".join(data["project"]["dependencies"]).lower()
+    extra = " ".join(data["project"]["optional-dependencies"]["evaluator"]).lower()
+    dev = " ".join(data["dependency-groups"]["dev"]).lower()
+    assert "fastembed" not in core
+    assert "fastembed" in extra
+    assert "fastembed" in dev, "Nhóm dev phải kéo fastembed để `uv sync` mặc định chạy đủ test"
+    assert "httpx" in core, "adapter Cloud Tasks và Gemini dùng httpx nên phải ở dependency lõi"
+
+
+FIREBASE_JSON_PATH = PROJECT_ROOT / "firebase.json"
+NGINX_CONF_PATH = PROJECT_ROOT / "frontend" / "nginx.conf"
+GITIGNORE_PATH = PROJECT_ROOT / ".gitignore"
+INFRA_DIR = PROJECT_ROOT / "infra"
+APP_STACK_DIR = INFRA_DIR / "modules" / "app_stack"
+
+
+def _strip_hcl_comments(text: str) -> str:
+    """Loại bỏ chú thích HCL (#, //, /* */) ngoài chuỗi để kiểm tra tĩnh không dính nhầm comment."""
+    out: list[str] = []
+    i = 0
+    n = len(text)
+    in_string = False
+    while i < n:
+        ch = text[i]
+        if in_string:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_string = False
+            i += 1
+            continue
+        if ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "#" or (ch == "/" and i + 1 < n and text[i + 1] == "/"):
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
+            end = text.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _iter_tf_resources(
+    stripped_text: str, resource_type: str | None = None
+) -> list[tuple[str, str, str]]:
+    """Trích các block `resource "<loại>" "<tên>" { ... }` từ nội dung Terraform đã bỏ comment."""
+    results: list[tuple[str, str, str]] = []
+    header_re = re.compile(r'\bresource\s+"([^"]+)"\s+"([^"]+)"\s*\{')
+    for match in header_re.finditer(stripped_text):
+        res_type, res_name = match.group(1), match.group(2)
+        if resource_type is not None and res_type != resource_type:
+            continue
+        depth = 1
+        i = match.end()
+        n = len(stripped_text)
+        in_string = False
+        while i < n and depth > 0:
+            ch = stripped_text[i]
+            if in_string:
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == '"':
+                    in_string = False
+            elif ch == '"':
+                in_string = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            i += 1
+        body = stripped_text[match.end() : i - 1]
+        results.append((res_type, res_name, body))
+    return results
+
+
+def _read_tf_files(directory: Path) -> dict[Path, str]:
+    """Đọc toàn bộ file `.tf` dưới `directory` (sắp xếp theo đường dẫn)."""
+    tf_files = sorted(p for p in directory.rglob("*.tf") if ".terraform" not in p.parts)
+    assert tf_files, f"Không tìm thấy file .tf nào trong {directory}"
+    return {path: path.read_text(encoding="utf-8") for path in tf_files}
+
+
+def _find_resource(resources: list[tuple[str, str, str]], res_type: str, res_name: str) -> str:
+    """Tìm phần thân một block resource duy nhất theo loại và tên."""
+    matches = [
+        body for r_type, r_name, body in resources if r_type == res_type and r_name == res_name
+    ]
+    assert len(matches) == 1, (
+        f"Kỳ vọng đúng 1 resource {res_type}.{res_name}, tìm thấy {len(matches)}"
+    )
+    return matches[0]
+
+
+def test_firebase_hosting_rewrites_security_headers_and_no_real_project_id() -> None:
+    """firebase.json rewrite /api/** -> interviewer trước **, đủ header bảo mật, CSP khớp nginx."""
+    assert FIREBASE_JSON_PATH.is_file(), f"Thiếu file {FIREBASE_JSON_PATH}"
+    assert NGINX_CONF_PATH.is_file(), f"Thiếu file {NGINX_CONF_PATH}"
+
+    raw_firebase = FIREBASE_JSON_PATH.read_text(encoding="utf-8")
+    data = json.loads(raw_firebase)
+    hosting = data["hosting"]
+    assert hosting["public"] == "frontend/dist"
+
+    rewrites = hosting["rewrites"]
+    api_idx = next(
+        (i for i, item in enumerate(rewrites) if item.get("source") == "/api/**"),
+        None,
+    )
+    spa_idx = next(
+        (
+            i
+            for i, item in enumerate(rewrites)
+            if item.get("source") == "**" and item.get("destination") == "/index.html"
+        ),
+        None,
+    )
+    assert api_idx is not None, "firebase.json thiếu rewrite /api/**"
+    assert spa_idx is not None, "firebase.json thiếu rewrite ** -> /index.html"
+    assert api_idx < spa_idx, "Rewrite /api/** phải đứng trước **"
+    assert rewrites[api_idx]["run"] == {
+        "serviceId": "interviewer",
+        "region": "asia-east1",
+    }
+
+    nginx_text = NGINX_CONF_PATH.read_text(encoding="utf-8")
+    csp_match = re.search(r'add_header\s+Content-Security-Policy\s+"([^"]+)"', nginx_text)
+    assert csp_match is not None, "Không trích được Content-Security-Policy từ frontend/nginx.conf"
+    expected_csp = csp_match.group(1)
+
+    headers_rules = hosting["headers"]
+    global_rule = next((r for r in headers_rules if r.get("source") == "**"), None)
+    assert global_rule is not None, "firebase.json thiếu rule headers cho **"
+    global_headers = {h["key"]: h["value"] for h in global_rule["headers"]}
+
+    assert global_headers.get("Content-Security-Policy") == expected_csp
+    assert global_headers.get("X-Content-Type-Options") == "nosniff"
+    assert global_headers.get("X-Frame-Options") == "DENY"
+    assert global_headers.get("Referrer-Policy")
+    assert "microphone=(self)" in global_headers.get("Permissions-Policy", "")
+    assert "max-age=31536000" in global_headers.get("Strict-Transport-Security", "")
+
+    assets_rule = next((r for r in headers_rules if r.get("source") == "/assets/**"), None)
+    assert assets_rule is not None, "firebase.json thiếu rule headers cho /assets/**"
+    assets_headers = {h["key"]: h["value"] for h in assets_rule["headers"]}
+    assert "immutable" in assets_headers.get("Cache-Control", "")
+
+    assert "projectId" not in raw_firebase
+    for prefix in ("AIza", "gsk_", "sk-"):
+        assert prefix not in raw_firebase
+
+
+def test_terraform_app_stack_security_and_rubric_isolation() -> None:
+    """Kiểm tra tĩnh Terraform: cô lập rubric, IAM tối thiểu, Cloud SQL kín và scale về 0."""
+    app_stack_files = _read_tf_files(APP_STACK_DIR)
+    all_infra_files = _read_tf_files(INFRA_DIR)
+
+    app_resources: list[tuple[str, str, str]] = []
+    for raw in app_stack_files.values():
+        app_resources.extend(_iter_tf_resources(_strip_hcl_comments(raw)))
+
+    infra_resources: list[tuple[str, str, str]] = []
+    for raw in all_infra_files.values():
+        infra_resources.extend(_iter_tf_resources(_strip_hcl_comments(raw)))
+
+    # (a) interviewer-sa không được đọc secret sealed.
+    for res_type, res_name, body in app_resources:
+        if res_type != "google_secret_manager_secret_iam_member":
+            continue
+        member_match = re.search(r"\bmember\s*=\s*(.+)", body)
+        secret_match = re.search(r"\bsecret_id\s*=\s*(.+)", body)
+        if member_match and "interviewer" in member_match.group(1) and secret_match:
+            assert "sealed" not in secret_match.group(1).lower(), (
+                f"{res_type}.{res_name} cấp secret chứa 'sealed' cho interviewer"
+            )
+
+    secrets_tf = _strip_hcl_comments((APP_STACK_DIR / "secrets.tf").read_text(encoding="utf-8"))
+    interviewer_secrets_match = re.search(
+        r"\binterviewer_secrets\s*=\s*(.+?)\bevaluator_secrets\b",
+        secrets_tf,
+        flags=re.DOTALL,
+    )
+    assert interviewer_secrets_match is not None
+    interviewer_secret_ids = re.findall(r'"([^"]+)"', interviewer_secrets_match.group(1))
+    assert interviewer_secret_ids, "Phải khai báo danh sách secret cho interviewer"
+    for secret_id in interviewer_secret_ids:
+        assert "sealed" not in secret_id.lower()
+        assert secret_id != "evaluator-session-database-url"
+
+    # (b) Không cấp secretAccessor, owner hay editor ở mức project (và không có owner/editor ở IAM).
+    forbidden_project_roles = (
+        "roles/secretmanager.secretAccessor",
+        "roles/owner",
+        "roles/editor",
+    )
+    for res_type, res_name, body in infra_resources:
+        if res_type in {"google_project_iam_member", "google_project_iam_binding"}:
+            for role in forbidden_project_roles:
+                assert role not in body, f"{res_type}.{res_name} không được cấp {role}"
+        if "_iam_" in res_type:
+            for role in ("roles/owner", "roles/editor"):
+                assert role not in body, f"{res_type}.{res_name} không được cấp {role}"
+
+    # (c) evaluator chỉ nhận ingress nội bộ và không mở cho allUsers/allAuthenticatedUsers.
+    evaluator_body = _find_resource(app_resources, "google_cloud_run_v2_service", "evaluator")
+    assert re.search(r'\bingress\s*=\s*"INGRESS_TRAFFIC_INTERNAL_ONLY"', evaluator_body)
+    run_iam_types = {
+        "google_cloud_run_v2_service_iam_member",
+        "google_cloud_run_v2_service_iam_binding",
+    }
+    for res_type, res_name, body in app_resources:
+        if res_type in run_iam_types and "evaluator" in body:
+            assert "allUsers" not in body, (
+                f"{res_type}.{res_name} không được mở evaluator cho allUsers"
+            )
+            assert "allAuthenticatedUsers" not in body
+
+    # (d) Cloud SQL PostgreSQL 17, không IP public, bắt buộc TLS.
+    sql_body = _find_resource(app_resources, "google_sql_database_instance", "main")
+    assert re.search(r'\bdatabase_version\s*=\s*"POSTGRES_17"', sql_body)
+    assert re.search(r"\bipv4_enabled\s*=\s*false\b", sql_body)
+    assert re.search(r'\bssl_mode\s*=\s*"ENCRYPTED_ONLY"', sql_body)
+
+    # (e) Không đặt giá trị secret trong Terraform.
+    for res_type, res_name, body in infra_resources:
+        if res_type == "google_secret_manager_secret_version":
+            assert not re.search(r"\bsecret_data\s*=", body), (
+                f"{res_type}.{res_name} không được chứa secret_data"
+            )
+
+    # (f) Service interviewer không nhận SEALED_DATABASE_URL.
+    run_interviewer_clean = _strip_hcl_comments(
+        (APP_STACK_DIR / "run_interviewer.tf").read_text(encoding="utf-8")
+    )
+    assert "SEALED_DATABASE_URL" not in run_interviewer_clean
+
+    # (g) BYOK_ENABLED = "true" và (h) min_instance_count = 0 cho cả hai service.
+    interviewer_body = _find_resource(app_resources, "google_cloud_run_v2_service", "interviewer")
+    byok_re = re.compile(
+        r'\benv\s*\{[^}]*\bname\s*=\s*"BYOK_ENABLED"[^}]*\bvalue\s*=\s*"true"',
+        re.DOTALL,
+    )
+    for svc_name, svc_body in (("interviewer", interviewer_body), ("evaluator", evaluator_body)):
+        assert byok_re.search(svc_body), f"Service {svc_name} phải đặt BYOK_ENABLED='true'"
+        assert re.search(r"\bmin_instance_count\s*=\s*0\b", svc_body), (
+            f"Service {svc_name} phải đặt min_instance_count = 0"
+        )
+
+
+def test_terraform_tfvars_examples_placeholders_and_gitignore_rules() -> None:
+    """tfvars.example chỉ chứa placeholder; .gitignore chặn state, tfvars và .firebaserc."""
+    example_paths = (
+        INFRA_DIR / "envs" / "staging" / "terraform.tfvars.example",
+        INFRA_DIR / "envs" / "prod" / "terraform.tfvars.example",
+        INFRA_DIR / "bootstrap" / "terraform.tfvars.example",
+    )
+    for path in example_paths:
+        assert path.is_file(), f"Thiếu file {path}"
+        content = path.read_text(encoding="utf-8")
+        project_match = re.search(r'^\s*project_id\s*=\s*"([^"]+)"', content, flags=re.MULTILINE)
+        assert project_match is not None, f"{path} thiếu project_id"
+        assert project_match.group(1).startswith("example-"), (
+            f"{path} phải dùng placeholder example-*, hiện là {project_match.group(1)!r}"
+        )
+        for marker in ("AIza", "gsk_", "sk-", "-----BEGIN"):
+            assert marker not in content, f"{path} chứa chuỗi nhạy cảm {marker!r}"
+
+    assert GITIGNORE_PATH.is_file(), f"Thiếu file {GITIGNORE_PATH}"
+    lines = [
+        line.strip()
+        for line in GITIGNORE_PATH.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    for required_rule in (
+        "*.tfstate",
+        ".terraform/",
+        "*.tfvars",
+        "!*.tfvars.example",
+        ".firebaserc",
+    ):
+        assert required_rule in lines, f".gitignore thiếu quy tắc {required_rule!r}"
+    assert lines.index("*.tfvars") < lines.index("!*.tfvars.example")
+
+
+def test_terraform_fmt_check_when_cli_available() -> None:
+    """Chạy `terraform fmt -check -recursive infra/` nếu máy có sẵn CLI terraform."""
+    tf_bin = shutil.which("terraform")
+    if tf_bin is None:
+        pytest.skip("Máy không cài terraform CLI; bỏ qua kiểm tra terraform fmt.")
+    result = subprocess.run(
+        [tf_bin, "fmt", "-check", "-recursive", "infra/"],
+        capture_output=True,
+        text=True,
+        cwd=PROJECT_ROOT,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _tf_number_default(text: str, variable: str) -> int:
+    """Đọc `default` kiểu số của một biến Terraform."""
+    match = re.search(rf'variable "{variable}" \{{.*?default\s*=\s*(\d+)', text, re.DOTALL)
+    assert match is not None, f"Không thấy default của biến {variable}"
+    return int(match.group(1))
+
+
+@pytest.mark.parametrize("env_name", ["staging", "prod"])
+def test_terraform_db_connections_fit_f1_micro(env_name: str) -> None:
+    """db-f1-micro nhận 25 kết nối: tổng các pool phải chừa 5 cho Cloud SQL và job migrate."""
+    module_text = (INFRA_DIR / "modules" / "app_stack" / "variables.tf").read_text("utf-8")
+    env_text = (INFRA_DIR / "envs" / env_name / "variables.tf").read_text("utf-8")
+    assert re.search(r'variable "sql_tier" \{.*?default\s*=\s*"db-f1-micro"', env_text, re.DOTALL)
+
+    pool = _tf_number_default(module_text, "db_pool_max_size")
+    interviewer = _tf_number_default(env_text, "interviewer_max_instances") * pool
+    evaluator = _tf_number_default(env_text, "evaluator_max_instances") * pool * 2
+    assert interviewer + evaluator <= 20
+
+    for name in ("run_interviewer.tf", "run_evaluator.tf"):
+        service = (INFRA_DIR / "modules" / "app_stack" / name).read_text("utf-8")
+        assert '"DB_POOL_MAX_SIZE"' in service
+
+
+def test_terraform_service_hours_power_jobs_are_minimal_and_keep_deletion_promise() -> None:
+    """Hẹn giờ tắt database: quyền tối thiểu, đúng giờ, và vẫn giữ cam kết xóa trong 24 giờ."""
+    files = _read_tf_files(APP_STACK_DIR)
+    texts = {path.name: _strip_hcl_comments(text) for path, text in files.items()}
+    hours_text = texts["service_hours.tf"]
+    resources = _iter_tf_resources(hours_text)
+
+    role = _find_resource(resources, "google_project_iam_custom_role", "sql_power")
+    permissions = re.search(r"permissions\s*=\s*\[([^\]]*)\]", role)
+    assert permissions is not None
+    assert set(re.findall(r'"([^"]+)"', permissions.group(1))) == {
+        "cloudsql.instances.get",
+        "cloudsql.instances.update",
+    }
+
+    job = _find_resource(resources, "google_cloud_scheduler_job", "sql_power")
+    assert '"PATCH"' in job
+    assert "https://sqladmin.googleapis.com/v1/projects/" in job
+    assert "oauth_token" in job
+    assert "activationPolicy = each.value.policy" in job
+
+    # Hạn phiên bằng đúng số giờ mở cửa: hạn phiên + giờ đóng cửa = 24.
+    assert re.search(r"session_ttl_hours\s*=\s*local\.close_hour - local\.open_hour", hours_text)
+    for name in ("run_interviewer.tf", "run_evaluator.tf"):
+        assert re.search(
+            r'"SESSION_TTL_HOURS"\s*value\s*=\s*tostring\(local\.session_ttl_hours\)', texts[name]
+        )
+    assert "SERVICE_OPEN_HOUR" in texts["run_interviewer.tf"]
+    assert "SERVICE_CLOSE_HOUR" in texts["run_interviewer.tf"]
+    assert re.search(r"schedule\s*=\s*local\.sweep_schedule", texts["tasks_scheduler.tf"])
+
+    # Apply ban ngày không được ghi đè trạng thái bật/tắt do Scheduler đặt.
+    instance = _find_resource(
+        _iter_tf_resources(texts["sql.tf"]), "google_sql_database_instance", "main"
+    )
+    assert "ignore_changes = [settings[0].activation_policy]" in instance
+
+
+@pytest.mark.parametrize("env_name", ["staging", "prod"])
+def test_terraform_service_hours_default_8_to_24(env_name: str) -> None:
+    """Hai môi trường mở cửa 8h đến 24h theo quyết định của chủ dự án."""
+    env_text = (INFRA_DIR / "envs" / env_name / "variables.tf").read_text("utf-8")
+    assert _tf_number_default(env_text, "service_open_hour") == 8
+    assert _tf_number_default(env_text, "service_close_hour") == 24
