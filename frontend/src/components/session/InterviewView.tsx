@@ -1,25 +1,10 @@
-import {
-  AlertCircle,
-  CheckCircle2,
-  ChevronDown,
-  Clock,
-  CornerDownRight,
-  Globe,
-  Keyboard,
-  Loader2,
-  MessageSquare,
-  Mic,
-  RefreshCw,
-  RotateCcw,
-  Send,
-  Square,
-} from "lucide-react";
+import { Mic } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { answerAudio, answerText, finishSession, getSession } from "../../api/client";
 import { ApiError, errorMessageVi } from "../../api/errors";
 import type { SessionView } from "../../api/types";
 import { AudioRecorder, RecorderError, type RecordedAudio } from "../../audio/recorder";
-import { LANGUAGE_LABELS, STAGE_LABELS } from "../../config/labels";
+import { STAGE_LABELS } from "../../config/labels";
 import {
   ANSWER_GRACE_SECONDS,
   ANSWER_MAX_CHARS,
@@ -29,6 +14,12 @@ import {
 } from "../../config/limits";
 import { useByokStore } from "../../store/byokStore";
 import { useSessionStore } from "../../store/sessionStore";
+import { ErrorText } from "../ui/ErrorText";
+import { MessageScreen } from "../ui/MessageScreen";
+import { Waveform } from "../ui/Waveform";
+import { buttonClass } from "../ui/buttonClass";
+import { AnswerHistory } from "./AnswerHistory";
+import { SttKeyForm } from "./SttKeyForm";
 import {
   computeElapsedSeconds,
   computeOverdueSyncDelayMs,
@@ -54,6 +45,14 @@ const CONFLICT_SYNC_CODES = new Set([
 
 const STAGE_STEPS = [1, 2, 3, 4, 5, 6] as const;
 
+const QUIET_BUTTON =
+  "inline-flex min-h-[44px] items-center rounded px-2 text-base text-night-muted underline underline-offset-[5px] transition-colors duration-150 hover:text-white focus-ring disabled:opacity-60";
+
+/** `00:42` → `0:42`. */
+function shortClock(totalSeconds: number): string {
+  return formatClock(totalSeconds).replace(/^0/, "");
+}
+
 export function InterviewView({ session }: InterviewViewProps) {
   const setSession = useSessionStore((state) => state.setSession);
   const applyAnswerResult = useSessionStore((state) => state.applyAnswerResult);
@@ -65,13 +64,15 @@ export function InterviewView({ session }: InterviewViewProps) {
 
   const needsGroqKeyForVoice = Boolean(appConfig?.byok_enabled) && !sttApiKey.trim();
 
-  const [mode, setMode] = useState<AnswerMode>(() => (needsGroqKeyForVoice ? "text" : "voice"));
+  // Người dùng chưa chọn thì đi theo cấu hình, vì `/config` có thể về sau câu hỏi đầu tiên.
+  const [chosenMode, setMode] = useState<AnswerMode | null>(null);
+  const mode = chosenMode ?? (needsGroqKeyForVoice ? "text" : "voice");
   const [startingRecord, setStartingRecord] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [voiceLevel, setVoiceLevel] = useState(0);
   const [recordedAudio, setRecordedAudio] = useState<RecordedAudio | null>(null);
   const [textAnswer, setTextAnswer] = useState("");
-  const [lastTranscript, setLastTranscript] = useState<string | null>(null);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [finishing, setFinishing] = useState(false);
@@ -99,6 +100,9 @@ export function InterviewView({ session }: InterviewViewProps) {
   const syncingQuestionRef = useRef(false);
   const retryingOverdueSyncRef = useRef(false);
   const mountedRef = useRef(true);
+  const questionRef = useRef<HTMLHeadingElement | null>(null);
+  const sendButtonRef = useRef<HTMLButtonElement | null>(null);
+  const seenTurnIdRef = useRef(session.current_question?.turn_id);
 
   const currentQuestion = session.current_question;
   const isTimeUp = remainingSeconds === 0;
@@ -241,7 +245,21 @@ export function InterviewView({ session }: InterviewViewProps) {
     setTextAnswer("");
     setError(null);
     setSyncQuestionError(null);
+    // Nút vừa bấm đã biến mất, nên đưa focus về câu hỏi mới để trình đọc màn hình đọc luôn.
+    if (currentQuestion && currentQuestion.turn_id !== seenTurnIdRef.current) {
+      seenTurnIdRef.current = currentQuestion.turn_id;
+      questionRef.current?.focus();
+    }
+    // Chỉ chạy khi đổi câu hỏi, không chạy khi server trả lại cùng một câu.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentQuestion?.turn_id]);
+
+  // Đang nghe thì nút micro được thay bằng nút gửi: giữ focus cho người dùng bàn phím.
+  useEffect(() => {
+    if (isRecording) {
+      sendButtonRef.current?.focus();
+    }
+  }, [isRecording]);
 
   const syncMissingQuestion = useCallback(async () => {
     if (syncingQuestionRef.current) {
@@ -335,9 +353,9 @@ export function InterviewView({ session }: InterviewViewProps) {
     }
   }, [session.session_id, setSession]);
 
-  const stopRecording = useCallback(async () => {
+  const stopRecording = useCallback(async (): Promise<RecordedAudio | null> => {
     if (stoppingRef.current || !recorderRef.current?.isRecording) {
-      return;
+      return null;
     }
     stoppingRef.current = true;
     if (recordIntervalRef.current !== null) {
@@ -347,32 +365,33 @@ export function InterviewView({ session }: InterviewViewProps) {
     try {
       const result = await recorderRef.current.stop();
       if (!mountedRef.current) {
-        return;
+        return null;
       }
       setIsRecording(false);
 
       if (result.durationSeconds < STT_MIN_DURATION_SECONDS) {
         setRecordedAudio(null);
         setError("Đoạn ghi âm ngắn hơn 1 giây. Vui lòng nói rõ hơn và thu lại.");
-        return;
+        return null;
       }
       if (result.durationSeconds > STT_MAX_DURATION_SECONDS) {
         setRecordedAudio(null);
         setError(
           `Đoạn ghi âm vượt quá ${STT_MAX_DURATION_SECONDS} giây. Vui lòng trả lời ngắn gọn hơn.`,
         );
-        return;
+        return null;
       }
       if (result.blob.size > STT_MAX_AUDIO_BYTES) {
         setRecordedAudio(null);
         setError("Tệp âm thanh vượt quá 5 MB cho phép. Vui lòng thu ngắn lại hoặc gõ văn bản.");
-        return;
+        return null;
       }
       setRecordedAudio(result);
       setError(null);
+      return result;
     } catch (err) {
       if (!mountedRef.current) {
-        return;
+        return null;
       }
       setIsRecording(false);
       setError(
@@ -380,17 +399,62 @@ export function InterviewView({ session }: InterviewViewProps) {
           ? err.message
           : "Không thể dừng ghi âm đúng cách, vui lòng thử thu lại.",
       );
+      return null;
     } finally {
       stoppingRef.current = false;
     }
   }, []);
+
+  /** Bỏ đoạn đang ghi hoặc vừa ghi. Trả về `false` nếu đang bận dừng ghi âm. */
+  async function discardRecording(): Promise<boolean> {
+    if (stoppingRef.current) {
+      return false;
+    }
+    stoppingRef.current = true;
+    if (recordIntervalRef.current !== null) {
+      window.clearInterval(recordIntervalRef.current);
+      recordIntervalRef.current = null;
+    }
+    try {
+      await recorderRef.current?.cancel();
+    } finally {
+      stoppingRef.current = false;
+    }
+    if (!mountedRef.current) {
+      return false;
+    }
+    setIsRecording(false);
+    setRecordedAudio(null);
+    setError(null);
+    return true;
+  }
+
+  async function handleRestartRecording() {
+    if (submittingRef.current || finishingRef.current || startingRecordRef.current) {
+      return;
+    }
+    if (await discardRecording()) {
+      await handleStartRecording();
+    }
+  }
+
+  async function handleToggleMode() {
+    if (submittingRef.current || finishingRef.current || startingRecordRef.current) {
+      return;
+    }
+    if (recorderRef.current?.isRecording && !(await discardRecording())) {
+      return;
+    }
+    setMode(mode === "voice" ? "text" : "voice");
+    setError(null);
+  }
 
   async function handleStartRecording() {
     if (
       startingRecordRef.current ||
       submittingRef.current ||
       finishingRef.current ||
-      isRecording
+      recorderRef.current?.isRecording
     ) {
       return;
     }
@@ -417,14 +481,16 @@ export function InterviewView({ session }: InterviewViewProps) {
       }
       const startedAt = Date.now();
       setRecordingSeconds(0);
+      setVoiceLevel(0);
       setIsRecording(true);
       recordIntervalRef.current = window.setInterval(() => {
         const elapsed = Math.min(STT_MAX_DURATION_SECONDS, (Date.now() - startedAt) / 1000);
         setRecordingSeconds(elapsed);
+        setVoiceLevel(recorderRef.current?.level ?? 0);
         if (elapsed >= STT_MAX_DURATION_SECONDS) {
           void stopRecording();
         }
-      }, 250);
+      }, 200);
     } catch (err) {
       if (!mountedRef.current) {
         return;
@@ -451,23 +517,13 @@ export function InterviewView({ session }: InterviewViewProps) {
     }
   }
 
-  async function handleSubmitAudio() {
-    if (
-      !currentQuestion ||
-      !recordedAudio ||
-      submittingRef.current ||
-      finishingRef.current ||
-      startingRecordRef.current ||
-      isRecording
-    ) {
+  /** Gửi câu trả lời: đang ghi thì dừng rồi gửi luôn, đã dừng thì gửi đoạn vừa thu. */
+  async function handleSendVoice() {
+    if (submittingRef.current || finishingRef.current || startingRecordRef.current) {
       return;
     }
-    if (
-      recordedAudio.durationSeconds < STT_MIN_DURATION_SECONDS ||
-      recordedAudio.durationSeconds > STT_MAX_DURATION_SECONDS ||
-      recordedAudio.blob.size > STT_MAX_AUDIO_BYTES
-    ) {
-      setError("Bản ghi âm không đạt giới hạn thời lượng hoặc dung lượng cho phép.");
+    const audio = recorderRef.current?.isRecording ? await stopRecording() : recordedAudio;
+    if (!currentQuestion || !audio || submittingRef.current || finishingRef.current) {
       return;
     }
 
@@ -478,10 +534,9 @@ export function InterviewView({ session }: InterviewViewProps) {
       const response = await answerAudio(
         session.session_id,
         currentQuestion.turn_id,
-        recordedAudio.blob,
+        audio.blob,
       );
       if (mountedRef.current) {
-        setLastTranscript(response.transcript);
         setRecordedAudio(null);
       }
       applyAnswerResult(session.session_id, currentQuestion, response);
@@ -524,7 +579,6 @@ export function InterviewView({ session }: InterviewViewProps) {
     try {
       const response = await answerText(session.session_id, currentQuestion.turn_id, trimmed);
       if (mountedRef.current) {
-        setLastTranscript(response.transcript);
         setTextAnswer("");
       }
       applyAnswerResult(session.session_id, currentQuestion, response);
@@ -591,530 +645,295 @@ export function InterviewView({ session }: InterviewViewProps) {
 
   if (!currentQuestion) {
     return (
-      <section className="mx-auto max-w-2xl space-y-4 rounded-2xl border border-border bg-surface p-6">
-        <div className="flex items-center gap-2.5 text-sm text-ink-muted">
-          {syncingQuestion ? (
-            <Loader2
-              className="h-4 w-4 shrink-0 text-primary motion-safe:animate-spin"
-              aria-hidden="true"
-            />
-          ) : (
-            <AlertCircle className="h-4 w-4 shrink-0 text-amber-accent" aria-hidden="true" />
-          )}
-          <span>
-            {syncingQuestion
-              ? "Đang đồng bộ câu hỏi hiện tại từ máy chủ…"
-              : "Chưa nhận được câu hỏi hiện tại của buổi phỏng vấn."}
-          </span>
-        </div>
-        {syncQuestionError ? (
-          <p role="alert" className="text-sm font-medium text-danger">
-            {syncQuestionError}
-          </p>
-        ) : null}
-        <button
-          type="button"
-          disabled={syncingQuestion}
-          onClick={() => void syncMissingQuestion()}
-          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-border-strong bg-surface px-4 py-2 text-sm font-semibold text-ink transition-colors duration-150 hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:opacity-60"
-        >
-          <RefreshCw className="h-4 w-4" aria-hidden="true" />
-          <span>{syncingQuestion ? "Đang tải lại…" : "Thử tải lại"}</span>
-        </button>
-      </section>
+      <MessageScreen
+        title={syncingQuestion ? "Đang lấy câu hỏi…" : "Chưa nhận được câu hỏi"}
+        actions={
+          <button
+            type="button"
+            disabled={syncingQuestion}
+            onClick={() => void syncMissingQuestion()}
+            className={buttonClass("light")}
+          >
+            {syncingQuestion ? "Đang tải lại…" : "Thử tải lại"}
+          </button>
+        }
+      >
+        {syncQuestionError ?? "Câu hỏi hiện tại đang được tải từ máy chủ."}
+      </MessageScreen>
     );
   }
 
-  const stageLabel = STAGE_LABELS[currentQuestion.stage];
   const isProbe = currentQuestion.kind === "probe";
-  const clockColorClass =
-    remainingSeconds === null
-      ? "text-ink"
-      : remainingSeconds <= 120
-        ? "text-danger"
-        : remainingSeconds <= 300
-          ? "text-amber-ink"
-          : "text-ink";
+  const lastAnswer = transcriptHistory[transcriptHistory.length - 1];
+  const longQuestion = currentQuestion.question.length > 180;
+
+  let voiceStatus = "Bấm micro khi bạn sẵn sàng";
+  if (startingRecord) {
+    voiceStatus = "Đang mở micro…";
+  } else if (submitting) {
+    voiceStatus = "AI đang nghe lại câu trả lời của bạn";
+  } else if (recordedAudio) {
+    voiceStatus = `Đã thu ${shortClock(recordedAudio.durationSeconds)}. Bạn gửi luôn hoặc ghi lại.`;
+  }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-5">
-      {/* 1. Thanh tiến độ 6 giai đoạn & đồng hồ ít áp lực */}
-      <section
-        aria-label="Tiến độ buổi phỏng vấn"
-        className="space-y-3 rounded-2xl border border-border bg-surface px-4 py-3.5 sm:px-5"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
-            <span className="font-heading font-semibold text-ink">
-              Giai đoạn {currentQuestion.stage_index}/6: {stageLabel}
+    <div className="flex flex-1 flex-col px-4 pb-[max(1.75rem,env(safe-area-inset-bottom))] pt-4 sm:px-8 lg:px-11">
+      <header className="space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+          <p>
+            <span className="font-semibold">{STAGE_LABELS[currentQuestion.stage]}</span>
+            <span className="text-night-muted">
+              {" "}
+              · câu chính {currentQuestion.main_question_index}, tối đa {session.max_main_questions}
             </span>
-            <span className="rounded-md bg-surface-subtle px-2.5 py-0.5 text-xs font-medium tabular-nums text-ink-muted">
-              Câu chính {currentQuestion.main_question_index}/{session.max_main_questions}
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3">
+          </p>
+          <div className="flex w-full items-center justify-between gap-5 sm:w-auto">
             {remainingSeconds !== null ? (
-              <div
-                aria-label="Thời gian còn lại"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-canvas px-2.5 py-1.5 text-sm"
+              <p
+                className={`tabular-nums ${
+                  remainingSeconds <= 300 ? "font-semibold text-white" : "text-night-muted"
+                }`}
               >
-                <Clock className={`h-4 w-4 shrink-0 ${clockColorClass}`} aria-hidden="true" />
-                <span
-                  aria-live="off"
-                  className={`font-heading font-semibold tabular-nums ${clockColorClass}`}
-                >
-                  {formatClock(remainingSeconds)}
-                </span>
-              </div>
+                Còn {shortClock(remainingSeconds)}
+              </p>
             ) : elapsedSeconds !== null ? (
-              <div
-                aria-label="Thời gian đã phỏng vấn"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-canvas px-2.5 py-1.5 text-sm"
-              >
-                <Clock className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
-                <span
-                  aria-live="off"
-                  className="font-heading font-semibold tabular-nums text-ink"
-                >
-                  {formatClock(elapsedSeconds)}
-                </span>
-              </div>
+              <p className="tabular-nums text-night-muted">
+                Đã phỏng vấn {Math.floor(elapsedSeconds / 60)} phút
+              </p>
             ) : null}
-
             <button
               type="button"
               disabled={busy}
               onClick={() => setConfirmFinish(true)}
-              className="inline-flex min-h-[44px] items-center rounded-xl border border-border-strong bg-surface px-3.5 py-2 text-xs font-semibold text-ink-muted transition-colors duration-150 hover:border-danger-border hover:bg-danger-soft hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-1 disabled:opacity-60"
+              className="inline-flex min-h-[44px] items-center rounded-[10px] border border-night-line px-4 text-base font-medium transition-colors duration-150 hover:bg-night-raised focus-ring disabled:opacity-60"
             >
               Kết thúc sớm
             </button>
           </div>
         </div>
 
-        {/* Thang 6 bước trực quan */}
-        <div className="grid grid-cols-6 gap-1.5" aria-hidden="true">
-          {STAGE_STEPS.map((step) => {
-            const passed = step < currentQuestion.stage_index;
-            const current = step === currentQuestion.stage_index;
-            return (
-              <div
-                key={step}
-                className={`h-1.5 rounded-full transition-colors duration-200 ${
-                  passed
-                    ? "bg-primary"
-                    : current
-                      ? "bg-primary/65 ring-1 ring-primary"
-                      : "bg-surface-subtle"
-                }`}
-              />
-            );
-          })}
-        </div>
-      </section>
-
-      {isTimeUp ? (
-        overdueSyncFatalError ? (
-          <div
-            role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-danger-border bg-danger-soft px-4 py-3 text-sm text-danger"
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{overdueSyncFatalError}</span>
-          </div>
-        ) : (
-          <div
-            role="status"
-            aria-live="polite"
-            className="space-y-3 rounded-xl border border-amber-border bg-amber-soft px-4 py-3.5 text-sm text-amber-ink"
-          >
-            <p className="leading-relaxed">
-              Đã hết thời gian phỏng vấn chính thức. Bạn còn {Math.round(ANSWER_GRACE_SECONDS / 60)}{" "}
-              phút ân hạn để hoàn tất câu trả lời hiện tại hoặc bấm “Kết thúc sớm”; hệ thống sẽ tự
-              động chuyển sang chấm điểm sau khi hết thời gian ân hạn.
-            </p>
-            {overdueSyncTimedOut ? (
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-amber-border pt-2.5">
-                <p className="text-xs font-medium text-amber-ink">
-                  {overdueRetryError ??
-                    "Chưa thể tự động đồng bộ chuyển sang chấm điểm sau thời gian chờ. Bạn có thể bấm “Thử tải lại” hoặc “Kết thúc sớm”."}
-                </p>
-                <button
-                  type="button"
-                  disabled={retryingOverdueSync || busy}
-                  onClick={() => void handleRetryOverdueSync()}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-amber-border bg-surface px-3.5 py-2 text-xs font-semibold text-amber-ink transition-colors duration-150 hover:bg-amber-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-accent disabled:opacity-60"
-                >
-                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{retryingOverdueSync ? "Đang tải lại…" : "Thử tải lại"}</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
-        )
-      ) : null}
-
-      {confirmFinish ? (
         <div
-          role="alertdialog"
-          aria-label="Xác nhận kết thúc sớm"
-          className="flex flex-wrap items-center justify-between gap-4 overscroll-contain rounded-2xl border border-amber-border bg-amber-soft px-5 py-4 text-sm text-amber-ink"
+          role="img"
+          aria-label={`Đang ở phần ${currentQuestion.stage_index} trên 6`}
+          className="grid grid-cols-6 gap-1.5"
         >
-          <span className="max-w-[54ch] leading-relaxed">
-            Bạn chắc chắn muốn kết thúc buổi phỏng vấn sớm? Các phần chưa hỏi sẽ được ghi nhận là
-            chưa phủ trong báo cáo.
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              disabled={finishing}
-              onClick={() => setConfirmFinish(false)}
-              className="inline-flex min-h-[44px] items-center rounded-xl border border-border-strong bg-surface px-4 py-2 text-xs font-semibold text-ink transition-colors duration-150 hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-            >
-              Tiếp tục phỏng vấn
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleConfirmFinish}
-              className="inline-flex min-h-[44px] items-center rounded-xl bg-danger px-4 py-2 text-xs font-semibold text-white transition-colors duration-150 hover:bg-danger-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-1 disabled:opacity-60"
-            >
-              {finishing ? "Đang kết thúc…" : "Xác nhận kết thúc"}
-            </button>
-          </div>
+          {STAGE_STEPS.map((step) => (
+            <span
+              key={step}
+              className={`h-1 rounded-full ${
+                step < currentQuestion.stage_index
+                  ? "bg-white"
+                  : step === currentQuestion.stage_index
+                    ? "bg-primary-line"
+                    : "bg-night-raised"
+              }`}
+            />
+          ))}
         </div>
-      ) : null}
 
-      {/* 2. Câu hỏi hiện tại — tâm điểm đọc rõ ràng */}
-      <section
-        aria-label="Câu hỏi hiện tại"
-        className={`rounded-2xl border border-border border-l-4 bg-surface p-6 sm:p-8 ${
-          isProbe ? "border-l-amber-accent" : "border-l-primary"
-        }`}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span
-            className={
-              isProbe
-                ? "inline-flex items-center gap-1.5 rounded-lg bg-amber-soft px-3 py-1 text-xs font-semibold text-amber-ink"
-                : "inline-flex items-center gap-1.5 rounded-lg bg-primary-soft px-3 py-1 text-xs font-semibold text-primary"
-            }
+        {confirmFinish ? (
+          <div
+            role="alertdialog"
+            aria-label="Xác nhận kết thúc sớm"
+            className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 rounded-xl bg-night-raised px-5 py-4"
           >
-            {isProbe ? (
-              <CornerDownRight className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{isProbe ? "Câu hỏi vặn — đào sâu thêm" : "Câu hỏi chính"}</span>
-          </span>
-
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
-            <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>{LANGUAGE_LABELS[currentQuestion.language]}</span>
-          </span>
-        </div>
-
-        <p className="mt-4 whitespace-pre-wrap break-words font-heading text-xl font-medium leading-[1.6] text-ink sm:text-2xl">
-          {currentQuestion.question}
-        </p>
-      </section>
-
-      {/* 3. Khu vực trả lời cố định (sticky bottom dock) — trạng thái ĐANG GHI ÂM nổi bật nhất */}
-      <section
-        aria-label="Khu vực trả lời"
-        className={`sticky bottom-3 z-10 safe-bottom-pad space-y-4 rounded-2xl p-5 shadow-md transition-[background-color,border-color] duration-150 sm:p-6 ${
-          isRecording
-            ? "border-2 border-danger bg-danger-soft"
-            : "border border-border-strong bg-surface"
-        }`}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80 pb-3">
-          <h2 className="font-heading text-sm font-semibold text-ink">
-            {mode === "voice" ? "Trả lời bằng giọng nói" : "Trả lời bằng văn bản"}
-          </h2>
-
-          <button
-            type="button"
-            disabled={isRecording || busy}
-            onClick={() => {
-              setMode((prev) => (prev === "voice" ? "text" : "voice"));
-              setError(null);
-            }}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-primary transition-colors duration-150 hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {mode === "voice" ? (
-              <>
-                <Keyboard className="h-4 w-4" aria-hidden="true" />
-                <span>Trả lời bằng văn bản</span>
-              </>
-            ) : (
-              <>
-                <Mic className="h-4 w-4" aria-hidden="true" />
-                <span>Chuyển sang ghi âm giọng nói</span>
-              </>
-            )}
-          </button>
-        </div>
-
-        {mode === "voice" ? (
-          needsGroqKeyForVoice ? (
-            <div className="space-y-3 rounded-xl border border-amber-border bg-amber-soft p-4 text-sm text-amber-ink">
-              <p className="font-semibold">
-                Cần khóa API Groq để bật ghi âm giọng nói (Whisper).
-              </p>
-              <p className="text-xs leading-relaxed">
-                Bạn có thể dán khóa Groq miễn phí ngay bên dưới để nói, hoặc chuyển sang trả lời
-                bằng văn bản mà không cần khóa Groq.
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  aria-label="Groq API Key"
-                  value={sttApiKey}
-                  onChange={(e) => setSttApiKey(e.target.value)}
-                  placeholder="Dán Groq API Key (gsk_...)"
-                  className="min-h-[44px] flex-1 rounded-xl border border-amber-border bg-surface px-3.5 py-2 text-sm text-ink placeholder:text-ink-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                />
-                <button
-                  type="button"
-                  onClick={() => setMode("text")}
-                  className="inline-flex min-h-[44px] items-center rounded-xl border border-border-strong bg-surface px-4 py-2 text-xs font-semibold text-ink hover:bg-surface-subtle"
-                >
-                  Gõ văn bản thay thế
-                </button>
-              </div>
+            <span>Kết thúc bây giờ? AI chỉ chấm những câu bạn đã trả lời.</span>
+            <div className="flex flex-wrap gap-2.5">
+              <button
+                type="button"
+                autoFocus
+                disabled={finishing}
+                onClick={() => setConfirmFinish(false)}
+                className={buttonClass("light")}
+              >
+                Phỏng vấn tiếp
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={handleConfirmFinish}
+                className={buttonClass("outline-night")}
+              >
+                {finishing ? "Đang kết thúc…" : "Kết thúc"}
+              </button>
             </div>
+          </div>
+        ) : null}
+
+        {isTimeUp ? (
+          overdueSyncFatalError ? (
+            <ErrorText night>{overdueSyncFatalError}</ErrorText>
           ) : (
-            <div className="space-y-4">
-            {isRecording ? (
-              <div className="flex flex-col items-center gap-4 py-1 text-center">
-                <div className="flex flex-wrap items-center justify-center gap-3">
-                  <span className="relative flex h-3.5 w-3.5" aria-hidden="true">
-                    <span className="absolute inline-flex h-full w-full rounded-full bg-danger opacity-75 motion-safe:animate-ping" />
-                    <span className="relative inline-flex h-3.5 w-3.5 rounded-full bg-danger" />
-                  </span>
-                  <span className="font-heading text-sm font-semibold text-danger">
-                    Đang ghi âm
-                  </span>
-                  <span className="inline-flex h-5 items-center gap-1" aria-hidden="true">
-                    <span className="rec-bar-1 h-4 w-1 rounded-full bg-danger" />
-                    <span className="rec-bar-2 h-5 w-1 rounded-full bg-danger" />
-                    <span className="rec-bar-3 h-3.5 w-1 rounded-full bg-danger" />
-                    <span className="rec-bar-4 h-[18px] w-1 rounded-full bg-danger" />
-                  </span>
-                </div>
-
-                <p
-                  aria-live="off"
-                  className="font-heading text-2xl font-semibold tabular-nums text-danger"
-                >
-                  {formatClock(recordingSeconds)}{" "}
-                  <span className="text-base font-medium text-danger/75">
-                    / {formatClock(STT_MAX_DURATION_SECONDS)}
-                  </span>
-                </p>
-
-                <button
-                  type="button"
-                  disabled={finishing}
-                  onClick={() => void stopRecording()}
-                  className="inline-flex min-h-[56px] min-w-[220px] items-center justify-center gap-2.5 rounded-full bg-danger px-7 py-3 text-base font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-danger-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-danger focus-visible:ring-offset-2 disabled:opacity-60"
-                >
-                  <Square className="h-4 w-4 fill-current" aria-hidden="true" />
-                  <span>Dừng ghi âm</span>
-                </button>
-              </div>
-            ) : recordedAudio ? (
-              <div className="space-y-4">
-                <div className="flex items-center gap-2 rounded-xl border border-sage-border bg-sage-soft px-3.5 py-2.5 text-sm font-medium text-sage-ink">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="tabular-nums">
-                    Đã thu {recordedAudio.durationSeconds.toFixed(1)} giây (
-                    {Math.max(1, Math.round(recordedAudio.blob.size / 1024))} KB)
-                  </span>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-center gap-3 sm:justify-end">
+            <div role="status" className="space-y-3 rounded-xl bg-night-raised px-5 py-4">
+              <p>
+                Đã hết giờ. Bạn còn {Math.round(ANSWER_GRACE_SECONDS / 60)} phút để trả lời nốt câu
+                này, sau đó hệ thống tự chuyển sang chấm điểm.
+              </p>
+              {overdueSyncTimedOut ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-night-line pt-3">
+                  <p className="min-w-0 flex-1 basis-72 text-night-muted">
+                    {overdueRetryError ??
+                      "Chưa tự chuyển sang chấm điểm được. Bạn bấm “Thử tải lại” hoặc “Kết thúc sớm”."}
+                  </p>
                   <button
                     type="button"
-                    disabled={busy}
-                    onClick={handleStartRecording}
-                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border border-border-strong bg-surface px-5 py-2.5 text-sm font-semibold text-ink transition-colors duration-150 hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:opacity-60"
+                    disabled={retryingOverdueSync || busy}
+                    onClick={() => void handleRetryOverdueSync()}
+                    className={buttonClass("outline-night")}
                   >
-                    <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                    <span>Thu lại</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={handleSubmitAudio}
-                    className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-primary px-6 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:opacity-60"
-                  >
-                    {submitting ? (
-                      <>
-                        <Loader2
-                          className="h-4 w-4 motion-safe:animate-spin"
-                          aria-hidden="true"
-                        />
-                        <span>Đang nhận dạng &amp; xử lý…</span>
-                      </>
-                    ) : (
-                      <>
-                        <Send className="h-4 w-4" aria-hidden="true" />
-                        <span>Gửi câu trả lời</span>
-                      </>
-                    )}
+                    {retryingOverdueSync ? "Đang tải lại…" : "Thử tải lại"}
                   </button>
                 </div>
-              </div>
-            ) : (
-              <div className="flex flex-col items-center gap-3 py-1 text-center">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={handleStartRecording}
-                  className="inline-flex min-h-[60px] min-w-[230px] items-center justify-center gap-2.5 rounded-full bg-primary px-7 py-3 text-base font-semibold text-white shadow-sm transition-colors duration-150 hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:opacity-60"
-                >
-                  {startingRecord ? (
-                    <>
-                      <Loader2 className="h-5 w-5 motion-safe:animate-spin" aria-hidden="true" />
-                      <span>Đang mở micro…</span>
-                    </>
-                  ) : (
-                    <>
-                      <Mic className="h-5 w-5" aria-hidden="true" />
-                      <span>Bắt đầu ghi âm</span>
-                    </>
-                  )}
-                </button>
-                <p className="text-xs text-ink-muted">
-                  Tối thiểu {STT_MIN_DURATION_SECONDS} giây, tối đa {STT_MAX_DURATION_SECONDS} giây
-                  • Âm thanh chỉ xử lý tạm trong RAM, không lưu lại.
-                </p>
-              </div>
-            )}
+              ) : null}
             </div>
           )
-        ) : (
-          <form onSubmit={handleSubmitText} className="space-y-3">
-            <label htmlFor="text-answer-input" className="sr-only">
-              Nội dung câu trả lời
+        ) : null}
+      </header>
+
+      <section
+        aria-label="Câu hỏi hiện tại"
+        className="flex flex-1 flex-col items-center justify-center gap-6 py-9 text-center"
+      >
+        {isProbe && lastAnswer ? (
+          <p className="line-clamp-3 max-w-[62ch] break-words text-night-muted">
+            Bạn vừa nói: “{lastAnswer.transcript}”
+          </p>
+        ) : null}
+        <h1
+          ref={questionRef}
+          tabIndex={-1}
+          lang={currentQuestion.language}
+          className={`max-w-[25em] whitespace-pre-wrap text-balance break-words font-semibold leading-snug tracking-[-0.015em] outline-none ${
+            longQuestion
+              ? "text-xl sm:text-2xl lg:text-[1.75rem]"
+              : "text-2xl sm:text-[2rem] lg:text-[2.5rem]"
+          }`}
+        >
+          {currentQuestion.question}
+        </h1>
+        {isProbe ? (
+          <p className="text-night-muted">
+            Câu hỏi thêm cho câu chính {currentQuestion.main_question_index}
+          </p>
+        ) : null}
+      </section>
+
+      <section aria-label="Trả lời" className="flex flex-col items-center gap-4">
+        {mode === "text" ? (
+          <form onSubmit={handleSubmitText} className="w-full max-w-[820px] space-y-3.5">
+            <label htmlFor="text-answer-input" className="block font-semibold">
+              Câu trả lời của bạn
             </label>
             <textarea
               id="text-answer-input"
               name="text_answer"
               autoComplete="off"
-              rows={4}
+              rows={5}
               value={textAnswer}
               onChange={(e) => setTextAnswer(e.target.value)}
               disabled={busy}
-              placeholder="Nhập câu trả lời của bạn…"
-              className="w-full rounded-xl border border-border-strong bg-surface px-3.5 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-muted/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary disabled:bg-surface-subtle"
+              className="block w-full resize-y rounded-xl border border-night-line bg-night-raised px-4 py-3.5 text-white focus-ring disabled:opacity-60"
             />
-            <div className="flex items-center justify-between text-xs text-ink-muted">
-              <span>Tối đa {ANSWER_MAX_CHARS.toLocaleString("vi-VN")} ký tự</span>
-              <span className="tabular-nums">
-                {textAnswer.trim().length.toLocaleString("vi-VN")} /{" "}
-                {ANSWER_MAX_CHARS.toLocaleString("vi-VN")}
-              </span>
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="submit"
-                disabled={busy}
-                className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-primary px-6 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 disabled:opacity-60"
-              >
-                {submitting ? (
-                  <>
-                    <Loader2 className="h-4 w-4 motion-safe:animate-spin" aria-hidden="true" />
-                    <span>Đang gửi…</span>
-                  </>
-                ) : (
-                  <>
-                    <Send className="h-4 w-4" aria-hidden="true" />
-                    <span>Gửi câu trả lời</span>
-                  </>
-                )}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-base tabular-nums text-night-muted">
+                {textAnswer.trim().length.toLocaleString("vi-VN")} trên{" "}
+                {ANSWER_MAX_CHARS.toLocaleString("vi-VN")} ký tự
+              </p>
+              <button type="submit" disabled={busy} className={buttonClass("light")}>
+                {submitting ? "Đang gửi…" : "Gửi câu trả lời"}
               </button>
             </div>
           </form>
+        ) : needsGroqKeyForVoice ? (
+          <SttKeyForm onSave={setSttApiKey} />
+        ) : (
+          <>
+            <Waveform
+              bars={56}
+              live={isRecording || submitting}
+              flat={!isRecording && !submitting && !recordedAudio}
+              level={isRecording ? voiceLevel : undefined}
+              barClass={
+                isRecording ? "bg-mic" : recordedAudio || submitting ? "bg-primary-line" : "bg-night-line"
+              }
+              className="h-20 w-full max-w-[900px] sm:h-[6.5rem]"
+            />
+            {isRecording ? (
+              <p className="font-medium tabular-nums">
+                Đang nghe, {shortClock(recordingSeconds)} trên {shortClock(STT_MAX_DURATION_SECONDS)}
+              </p>
+            ) : (
+              <p role="status" className="font-medium tabular-nums">
+                {voiceStatus}
+              </p>
+            )}
+
+            <div className="flex min-h-[96px] items-center justify-center gap-3 sm:gap-6">
+              {isRecording || (recordedAudio && !startingRecord) ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleRestartRecording()}
+                    className={buttonClass("outline-night")}
+                  >
+                    Ghi lại
+                  </button>
+                  <button
+                    ref={sendButtonRef}
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleSendVoice()}
+                    className={`inline-flex min-h-[64px] items-center justify-center rounded-[10px] px-7 font-bold text-ink transition-colors duration-150 focus-ring disabled:opacity-60 ${
+                      isRecording ? "bg-mic hover:bg-mic/90" : "bg-white hover:bg-surface-subtle"
+                    }`}
+                  >
+                    {submitting ? "Đang gửi…" : "Gửi câu trả lời"}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleStartRecording()}
+                  aria-label="Bắt đầu trả lời bằng giọng nói"
+                  className="grid h-24 w-24 place-items-center rounded-full bg-white text-ink transition-colors duration-150 hover:bg-surface-subtle focus-ring disabled:opacity-60"
+                >
+                  <Mic className="h-9 w-9" strokeWidth={1.9} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </>
         )}
 
-        {error ? (
-          <div
-            role="alert"
-            className="flex items-start gap-2.5 rounded-xl border border-danger-border bg-danger-soft px-4 py-3 text-sm text-danger"
-          >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>{error}</span>
-          </div>
-        ) : null}
-      </section>
+        {error ? <ErrorText night>{error}</ErrorText> : null}
 
-      {/* 4. Transcript lượt vừa trả lời */}
-      {lastTranscript !== null ? (
-        <section
-          aria-live="polite"
-          className="rounded-xl border border-sage-border bg-sage-soft p-4 text-sm text-ink"
-        >
-          <p className="text-xs font-semibold text-sage-ink">
-            Transcript vừa ghi nhận (đã ẩn PII)
-          </p>
-          <p className="mt-1.5 whitespace-pre-wrap break-words leading-relaxed">{lastTranscript}</p>
-        </section>
-      ) : null}
-
-      {/* 5. Lịch sử các lượt trước — thu gọn mặc định để giữ tập trung */}
-      {transcriptHistory.length > 0 ? (
-        <section className="overflow-hidden rounded-2xl border border-border bg-surface">
+        <div className="flex flex-wrap items-center justify-center gap-x-6">
           <button
             type="button"
-            aria-expanded={historyExpanded}
-            aria-controls="transcript-history-list"
-            onClick={() => setHistoryExpanded((prev) => !prev)}
-            className="flex min-h-[48px] w-full items-center justify-between gap-3 px-5 py-3 text-left text-sm font-semibold text-ink transition-colors duration-150 hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary"
+            disabled={busy}
+            onClick={() => void handleToggleMode()}
+            className={QUIET_BUTTON}
           >
-            <span className="tabular-nums">
-              Lịch sử các lượt đã trả lời ({transcriptHistory.length})
-            </span>
-            <ChevronDown
-              aria-hidden="true"
-              className={`h-4 w-4 shrink-0 text-ink-muted transition-transform duration-200 ${
-                historyExpanded ? "rotate-180" : ""
-              }`}
-            />
+            {mode === "voice" ? "Gõ câu trả lời" : "Trả lời bằng giọng nói"}
           </button>
-
-          {historyExpanded ? (
-            <div
-              id="transcript-history-list"
-              className="space-y-3 border-t border-border bg-canvas/50 p-4 sm:p-5"
+          {transcriptHistory.length > 0 ? (
+            <button
+              type="button"
+              aria-expanded={historyExpanded}
+              aria-controls="answer-history"
+              onClick={() => setHistoryExpanded((prev) => !prev)}
+              className={QUIET_BUTTON}
             >
-              {transcriptHistory.map((item) => (
-                <div
-                  key={item.turnId}
-                  className="space-y-1.5 rounded-xl border border-border bg-surface p-3.5 text-sm"
-                >
-                  <p className="text-xs font-semibold text-ink-muted">
-                    {STAGE_LABELS[item.stage]} —{" "}
-                    {item.kind === "probe" ? "Hỏi vặn" : `Câu chính ${item.mainQuestionIndex}`}
-                  </p>
-                  <p className="whitespace-pre-wrap break-words font-medium text-ink">
-                    {item.question}
-                  </p>
-                  <p className="whitespace-pre-wrap break-words text-ink-muted">
-                    Trả lời: {item.transcript}
-                  </p>
-                </div>
-              ))}
-            </div>
+              {historyExpanded ? "Ẩn câu đã trả lời" : `Xem lại ${transcriptHistory.length} câu đã trả lời`}
+            </button>
           ) : null}
-        </section>
-      ) : null}
+        </div>
+
+        {historyExpanded && transcriptHistory.length > 0 ? (
+          <AnswerHistory id="answer-history" entries={transcriptHistory} />
+        ) : null}
+      </section>
     </div>
   );
 }

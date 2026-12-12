@@ -12,8 +12,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@fontsource/lexend": "^5.2.4",
-    "@fontsource/source-sans-3": "^5.2.0",
+    "@fontsource/be-vietnam-pro": "^5.3.1",
     "lucide-react": "^0.475.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",

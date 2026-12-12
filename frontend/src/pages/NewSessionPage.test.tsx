@@ -1,11 +1,21 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "../api/client";
+import { ApiError } from "../api/errors";
+import type { PublicAppConfig } from "../api/types";
 import { CV_MAX_BYTES, JD_MAX_CHARS } from "../config/limits";
 import { useByokStore } from "../store/byokStore";
 import { NewSessionPage } from "./NewSessionPage";
+
+const VALID_JD = "J".repeat(60);
+const BASE_CONFIG: PublicAppConfig = {
+  byok_enabled: false,
+  server_llm_configured: true,
+  server_stt_configured: true,
+  time_limit_seconds: null,
+};
 
 function renderPage() {
   return render(
@@ -15,32 +25,71 @@ function renderPage() {
   );
 }
 
+function docxCv(name = "candidate.docx"): File {
+  return new File(["fake docx content"], name, {
+    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  });
+}
+
+const next = (user: UserEvent) => user.click(screen.getByRole("button", { name: "Tiếp tục" }));
+const submit = (user: UserEvent) =>
+  user.click(screen.getByRole("button", { name: "Tạo buổi phỏng vấn" }));
+
+async function goToCvStep(user: UserEvent) {
+  fireEvent.change(screen.getByLabelText(/mô tả công việc \(jd\)/i), {
+    target: { value: VALID_JD },
+  });
+  await next(user);
+}
+
+async function goToLastStep(user: UserEvent, cv = docxCv()) {
+  await goToCvStep(user);
+  fireEvent.change(screen.getByLabelText(/cv của bạn/i), { target: { files: [cv] } });
+  await next(user);
+}
+
 describe("NewSessionPage", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    useByokStore.setState({ appConfig: null, llmApiKey: "", sttApiKey: "" });
   });
 
-  it("không gửi khi thiếu JD, thiếu CV hoặc chưa tích đồng ý", async () => {
+  it("giữ người dùng ở bước đang thiếu và chỉ báo lỗi của bước đó", async () => {
     const createSpy = vi.spyOn(client, "createSession");
     const user = userEvent.setup();
-
     renderPage();
-    await user.click(screen.getByRole("button", { name: /bắt đầu chuẩn bị phỏng vấn/i }));
+
+    await next(user);
+    expect(screen.getByRole("alert")).toHaveTextContent(/vui lòng nhập mô tả công việc/i);
+    expect(screen.getByLabelText(/mô tả công việc \(jd\)/i)).toHaveFocus();
+
+    await goToCvStep(user);
+    await next(user);
+    expect(screen.getByRole("alert")).toHaveTextContent(/vui lòng tải lên cv/i);
+
+    fireEvent.change(screen.getByLabelText(/cv của bạn/i), { target: { files: [docxCv()] } });
+    await next(user);
+    await submit(user);
+    expect(screen.getByRole("alert")).toHaveTextContent(/cần đồng ý xử lý dữ liệu/i);
+    expect(createSpy).not.toHaveBeenCalled();
+  });
+
+  it("nhảy thẳng tới bước cuối rồi gửi thì được đưa về bước còn thiếu", async () => {
+    const createSpy = vi.spyOn(client, "createSession");
+    const user = userEvent.setup();
+    renderPage();
+
+    await user.click(screen.getByRole("button", { name: /ngôn ngữ/i }));
+    await user.click(screen.getByRole("checkbox", { name: /tôi đồng ý/i }));
+    await submit(user);
 
     expect(createSpy).not.toHaveBeenCalled();
-    expect(screen.getByText(/vui lòng nhập mô tả công việc/i)).toBeInTheDocument();
-    expect(screen.getByText(/vui lòng tải lên cv/i)).toBeInTheDocument();
-    expect(screen.getByText(/cần đồng ý xử lý dữ liệu/i)).toBeInTheDocument();
-    expect(screen.queryByLabelText(/project pitch|giới thiệu dự án/i)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/kỹ năng|skills/i)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/mô tả công việc \(jd\)/i)).toHaveFocus();
   });
 
   it("ngoài giờ mở cửa thì báo giờ hoạt động và không gửi", async () => {
-    const config = {
-      byok_enabled: false,
-      server_llm_configured: true,
-      server_stt_configured: true,
-      time_limit_seconds: null,
+    const config: PublicAppConfig = {
+      ...BASE_CONFIG,
       service_hours: { open_hour: 8, close_hour: 24, last_session_minutes: 60 },
     };
     vi.spyOn(client, "getPublicConfig").mockResolvedValue(config);
@@ -50,32 +99,31 @@ describe("NewSessionPage", () => {
     useByokStore.getState().setAppConfig(config);
 
     renderPage();
-    await user.click(screen.getByRole("button", { name: /bắt đầu chuẩn bị phỏng vấn/i }));
+    await goToLastStep(user);
+    await submit(user);
 
     expect(createSpy).not.toHaveBeenCalled();
     expect(screen.getByText(/đang ngoài giờ mở cửa/i)).toBeInTheDocument();
-    useByokStore.setState({ appConfig: null });
   });
 
   it("báo lỗi khi JD quá ngắn hoặc quá dài", async () => {
-    const createSpy = vi.spyOn(client, "createSession");
     const user = userEvent.setup();
-
     renderPage();
     const jdInput = screen.getByLabelText(/mô tả công việc \(jd\)/i);
-    await user.type(jdInput, "Quá ngắn");
-    await user.click(screen.getByRole("button", { name: /bắt đầu chuẩn bị phỏng vấn/i }));
 
-    expect(createSpy).not.toHaveBeenCalled();
+    await user.type(jdInput, "Quá ngắn");
+    await next(user);
     expect(screen.getByText(/jd quá ngắn/i)).toBeInTheDocument();
 
     fireEvent.change(jdInput, { target: { value: "A".repeat(JD_MAX_CHARS + 10) } });
-    await user.click(screen.getByRole("button", { name: /bắt đầu chuẩn bị phỏng vấn/i }));
+    await next(user);
     expect(screen.getByText(/jd quá dài/i)).toBeInTheDocument();
   });
 
-  it("chặn CV sai định dạng (.doc, .txt, .png) hoặc lớn hơn 5 MB", () => {
+  it("chặn CV sai định dạng (.doc, .txt, .png) hoặc lớn hơn 5 MB", async () => {
+    const user = userEvent.setup();
     renderPage();
+    await goToCvStep(user);
     const fileInput = screen.getByLabelText(/cv của bạn/i) as HTMLInputElement;
     expect(fileInput.accept).toBe(".pdf,.docx,.tex");
 
@@ -98,121 +146,128 @@ describe("NewSessionPage", () => {
     expect(screen.getByText(/vượt quá dung lượng tối đa 5 mb/i)).toBeInTheDocument();
   });
 
-  it("chấp nhận CV định dạng .docx và .tex hợp lệ", () => {
+  it("nhận CV .docx khi chọn tệp, .tex khi kéo thả, và bỏ được tệp", async () => {
+    const user = userEvent.setup();
     renderPage();
-    const fileInput = screen.getByLabelText(/cv của bạn/i) as HTMLInputElement;
+    await goToCvStep(user);
 
-    const docxFile = new File(["fake docx content"], "resume.docx", {
-      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    fireEvent.change(screen.getByLabelText(/cv của bạn/i), {
+      target: { files: [docxCv("resume.docx")] },
     });
-    fireEvent.change(fileInput, { target: { files: [docxFile] } });
-    expect(screen.getByText(/đã chọn: resume\.docx/i)).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText("resume.docx")).toBeInTheDocument();
 
     const texFile = new File(["\\section{Projects}"], "resume.tex", { type: "application/x-tex" });
-    fireEvent.change(fileInput, { target: { files: [texFile] } });
-    expect(screen.getByText(/đã chọn: resume\.tex/i)).toBeInTheDocument();
+    fireEvent.drop(screen.getByText("Kéo CV vào đây"), { dataTransfer: { files: [texFile] } });
+    expect(screen.getByText("resume.tex")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Bỏ tệp này" }));
+    expect(screen.queryByText("resume.tex")).not.toBeInTheDocument();
   });
 
-  it("gửi tạo phiên khi đủ JD, CV hợp lệ và đã tích đồng ý", async () => {
+  it("gửi tạo phiên với ngôn ngữ mặc định HR Tiếng Anh, kỹ thuật Tiếng Việt", async () => {
     const createSpy = vi
       .spyOn(client, "createSession")
       .mockResolvedValueOnce({ session_id: "sess_1", status: "planning" });
     const user = userEvent.setup();
+    const cv = docxCv();
 
     renderPage();
-    const jdInput = screen.getByLabelText(/mô tả công việc \(jd\)/i);
-    fireEvent.change(jdInput, { target: { value: "J".repeat(60) } });
+    await goToLastStep(user, cv);
+    const hrGroup = screen.getByRole("group", { name: /giới thiệu và tình huống/i });
+    const techGroup = screen.getByRole("group", { name: /phần kỹ thuật/i });
+    expect(within(hrGroup).getByRole("radio", { name: /tiếng anh/i })).toBeChecked();
+    expect(within(techGroup).getByRole("radio", { name: /tiếng việt/i })).toBeChecked();
 
-    const fileInput = screen.getByLabelText(/cv của bạn/i);
-    const docxFile = new File(["fake docx content"], "candidate.docx", {
-      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    });
-    fireEvent.change(fileInput, { target: { files: [docxFile] } });
+    await user.click(screen.getByRole("checkbox", { name: /tôi đồng ý/i }));
+    await submit(user);
 
-    const consentCheckbox = screen.getByRole("checkbox", { name: /tôi đồng ý/i });
-    await user.click(consentCheckbox);
-    await user.click(screen.getByRole("button", { name: /bắt đầu chuẩn bị phỏng vấn/i }));
-
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /bắt đầu chuẩn bị phỏng vấn/i })).toBeEnabled(),
-    );
-
-    expect(createSpy).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
     expect(createSpy).toHaveBeenCalledWith({
-      jd: "J".repeat(60),
-      cv: docxFile,
+      jd: VALID_JD,
+      cv,
       technicalLanguage: "vi",
       hrLanguage: "en",
       consent: true,
     });
   });
 
-  it("mặc định chọn Tiếng Anh cho phần HR và Tiếng Việt cho phần kỹ thuật", () => {
-    renderPage();
-
-    const hrGroup = screen.getByRole("group", { name: /phần hr/i });
-    const techGroup = screen.getByRole("group", { name: /phần kỹ thuật/i });
-
-    expect(within(hrGroup).getByRole("radio", { name: /tiếng anh/i })).toBeChecked();
-    expect(within(hrGroup).getByRole("radio", { name: /tiếng việt/i })).not.toBeChecked();
-
-    expect(within(techGroup).getByRole("radio", { name: /tiếng việt/i })).toBeChecked();
-    expect(within(techGroup).getByRole("radio", { name: /tiếng anh/i })).not.toBeChecked();
-  });
-
-  it("đổi HR sang Tiếng Việt và kỹ thuật sang Tiếng Anh rồi gửi createSession đúng ngôn ngữ", async () => {
+  it("đổi ngôn ngữ hai phần rồi gửi đúng lựa chọn, kể cả sau khi quay lại bước trước", async () => {
     const createSpy = vi
       .spyOn(client, "createSession")
       .mockResolvedValueOnce({ session_id: "sess_2", status: "planning" });
     const user = userEvent.setup();
 
     renderPage();
-    const jdInput = screen.getByLabelText(/mô tả công việc \(jd\)/i);
-    fireEvent.change(jdInput, { target: { value: "J".repeat(60) } });
-
-    const fileInput = screen.getByLabelText(/cv của bạn/i);
-    const docxFile = new File(["fake docx content"], "candidate.docx", {
-      type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    });
-    fireEvent.change(fileInput, { target: { files: [docxFile] } });
-
-    const hrGroup = screen.getByRole("group", { name: /phần hr/i });
+    await goToLastStep(user);
+    const hrGroup = screen.getByRole("group", { name: /giới thiệu và tình huống/i });
     const techGroup = screen.getByRole("group", { name: /phần kỹ thuật/i });
-    const hrViRadio = within(hrGroup).getByRole("radio", { name: /tiếng việt/i });
-    const techEnRadio = within(techGroup).getByRole("radio", { name: /tiếng anh/i });
+    await user.click(within(hrGroup).getByRole("radio", { name: /tiếng việt/i }));
+    await user.click(within(techGroup).getByRole("radio", { name: /tiếng anh/i }));
+    await user.click(screen.getByRole("checkbox", { name: /tôi đồng ý/i }));
 
-    await user.click(hrViRadio);
-    await user.click(techEnRadio);
-    expect(hrViRadio).toBeChecked();
-    expect(techEnRadio).toBeChecked();
+    await user.click(screen.getByRole("button", { name: "Quay lại" }));
+    expect(screen.getByText("candidate.docx")).toBeInTheDocument();
+    await next(user);
+    await submit(user);
 
-    const consentCheckbox = screen.getByRole("checkbox", { name: /tôi đồng ý/i });
-    await user.click(consentCheckbox);
-    await user.click(screen.getByRole("button", { name: /bắt đầu chuẩn bị phỏng vấn/i }));
-
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: /bắt đầu chuẩn bị phỏng vấn/i })).toBeEnabled(),
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ hrLanguage: "vi", technicalLanguage: "en", consent: true }),
     );
-
-    expect(createSpy).toHaveBeenCalledTimes(1);
-    expect(createSpy).toHaveBeenCalledWith({
-      jd: "J".repeat(60),
-      cv: docxFile,
-      hrLanguage: "vi",
-      technicalLanguage: "en",
-      consent: true,
-    });
   });
 
-  it("chọn JD mẫu sẽ điền nội dung vào ô JD", async () => {
+  it("CV bị server từ chối thì quay về bước CV kèm lý do", async () => {
+    vi.spyOn(client, "createSession").mockRejectedValueOnce(
+      new ApiError({ status: 422, code: "cv_no_projects", message: "no projects" }),
+    );
+    const user = userEvent.setup();
+
+    renderPage();
+    await goToLastStep(user);
+    await user.click(screen.getByRole("checkbox", { name: /tôi đồng ý/i }));
+    await submit(user);
+
+    expect(await screen.findByRole("heading", { name: /gửi cv có phần dự án/i })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(/dự án/i);
+  });
+
+  it("khi bật BYOK thì bắt buộc khóa Gemini và gửi kèm khóa đã nhập", async () => {
+    const config: PublicAppConfig = { ...BASE_CONFIG, byok_enabled: true };
+    vi.spyOn(client, "getPublicConfig").mockResolvedValue(config);
+    useByokStore.getState().setAppConfig(config);
+    const createSpy = vi
+      .spyOn(client, "createSession")
+      .mockResolvedValueOnce({ session_id: "sess_3", status: "planning" });
+    const user = userEvent.setup();
+
+    renderPage();
+    await goToLastStep(user);
+    await user.click(screen.getByRole("checkbox", { name: /tôi đồng ý/i }));
+    await submit(user);
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent(/khóa api gemini/i);
+
+    const geminiInput = screen.getByLabelText(/^khóa gemini/i);
+    expect(geminiInput).toHaveFocus();
+    expect(geminiInput).toHaveAttribute("type", "password");
+    await user.type(geminiInput, "fake-gemini-key");
+    await submit(user);
+
+    await waitFor(() => expect(createSpy).toHaveBeenCalledTimes(1));
+    expect(createSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ llmApiKey: "fake-gemini-key" }),
+    );
+  });
+
+  it("chọn mẫu sẽ điền nội dung vào ô JD", async () => {
     const user = userEvent.setup();
     renderPage();
 
-    const select = screen.getByLabelText(/chọn jd mẫu/i);
-    await user.selectOptions(select, "ml-engineer");
+    const sample = screen.getByRole("button", { name: "AI/ML Engineer Intern" });
+    await user.click(sample);
 
+    expect(sample).toHaveAttribute("aria-pressed", "true");
     const jdInput = screen.getByLabelText(/mô tả công việc \(jd\)/i) as HTMLTextAreaElement;
     expect(jdInput.value.length).toBeGreaterThanOrEqual(600);
     expect(jdInput.value).toContain("AI/ML Engineer Intern");

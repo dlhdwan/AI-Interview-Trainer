@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
+import { useSessionStore } from "../store/sessionStore";
 import { ServiceHoursNotice } from "./ServiceHoursNotice";
 import { BrandMark } from "./ui/BrandMark";
 
@@ -7,85 +8,55 @@ interface LayoutProps {
   children: ReactNode;
 }
 
-function navLinkClass({ isActive }: { isActive: boolean }): string {
-  const base =
-    "inline-flex min-h-[44px] items-center rounded-lg px-3 py-2 text-sm font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface";
-  return isActive
-    ? `${base} bg-primary-soft text-primary font-semibold`
-    : `${base} text-ink-muted hover:bg-surface-subtle hover:text-ink`;
-}
-
+/**
+ * Khung chung. Trang ngoài nền trắng; trang phiên nền tối như bước vào phòng phỏng vấn,
+ * tới khi có báo cáo thì sáng trở lại.
+ */
 export function Layout({ children }: LayoutProps) {
-  const location = useLocation();
-  const isSessionRoute = location.pathname.startsWith("/s/");
+  const { pathname } = useLocation();
+  const status = useSessionStore((state) =>
+    state.session && pathname === `/s/${state.session.session_id}` ? state.session.status : null,
+  );
+  const night = pathname.startsWith("/s/") && status !== "done" && status !== "failed";
+  // Lúc đang phỏng vấn, màn hình tự có thanh tiến độ riêng nên bỏ thanh điều hướng.
+  const inRoom = status === "interviewing";
 
   return (
-    <div className="flex min-h-screen flex-col bg-canvas text-ink">
+    <div
+      className={`flex min-h-[100dvh] flex-col text-base leading-relaxed sm:text-[1.0625rem] ${
+        night ? "bg-night text-white" : "bg-surface text-ink"
+      }`}
+    >
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-primary focus:px-4 focus:py-2.5 focus:text-sm focus:font-semibold focus:text-white focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-[10px] focus:bg-primary focus:px-5 focus:py-3 focus:font-semibold focus:text-white focus:outline focus:outline-[3px] focus:outline-offset-[3px] focus:outline-primary-line"
       >
         Bỏ qua tới nội dung chính
       </a>
 
-      <header className="sticky top-0 z-20 border-b border-border bg-surface/95 backdrop-blur-sm">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 sm:px-6">
+      <ServiceHoursNotice />
+
+      {inRoom ? null : (
+        <header className="page-x flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-3.5 print:hidden">
           <Link
             to="/"
-            className="inline-flex min-h-[44px] items-center gap-2.5 rounded-lg pr-2 font-heading text-base font-semibold tracking-tight text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-surface"
+            className="inline-flex min-h-[44px] items-center gap-2.5 rounded font-bold sm:gap-3 focus-ring"
           >
             <BrandMark />
             <span translate="no">AI Interview Trainer</span>
           </Link>
-
-          {isSessionRoute ? (
-            <div className="flex items-center gap-3">
-              <span className="hidden rounded-full border border-border bg-canvas px-3 py-1 text-xs font-medium text-ink-muted sm:inline-flex">
-                Phòng luyện tập
-              </span>
-              <Link
-                to="/privacy"
-                className="inline-flex min-h-[44px] items-center rounded-lg px-2.5 text-sm font-medium text-ink-muted transition-colors duration-150 hover:bg-surface-subtle hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
-              >
-                Quyền riêng tư
-              </Link>
-            </div>
-          ) : (
-            <nav aria-label="Điều hướng chính" className="flex flex-wrap items-center gap-1">
-              <NavLink to="/" end className={navLinkClass}>
-                Trang chủ
-              </NavLink>
-              <NavLink to="/new" className={navLinkClass}>
-                Tạo buổi phỏng vấn
-              </NavLink>
-              <NavLink to="/privacy" className={navLinkClass}>
-                Quyền riêng tư
-              </NavLink>
-            </nav>
-          )}
-        </div>
-      </header>
-
-      <ServiceHoursNotice />
-
-      <main
-        id="main-content"
-        className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 sm:py-10"
-      >
-        {children}
-      </main>
-
-      <footer className="border-t border-border bg-surface">
-        <div className="mx-auto flex max-w-5xl flex-col gap-2 px-4 py-4 text-xs text-ink-muted sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <p>Phòng luyện phỏng vấn AI/ML — Không lưu CV, không lưu âm thanh, tự xóa trong vòng 24 giờ.</p>
           <Link
             to="/privacy"
-            className="inline-flex min-h-[44px] items-center font-medium text-ink underline decoration-border-strong underline-offset-4 transition-colors duration-150 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 sm:min-h-0"
+            className="inline-flex min-h-[44px] items-center rounded text-base font-medium underline-offset-4 hover:underline focus-ring"
           >
-            Chính sách quyền riêng tư
+            Quyền riêng tư
           </Link>
-        </div>
-      </footer>
+        </header>
+      )}
+
+      <main id="main-content" className="flex w-full flex-1 flex-col">
+        {children}
+      </main>
     </div>
   );
 }
