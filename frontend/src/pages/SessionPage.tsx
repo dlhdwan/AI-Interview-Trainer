@@ -115,7 +115,11 @@ export function SessionPage() {
         if (cancelled || !mountedRef.current) {
           return;
         }
-        if (err instanceof ApiError && [401, 404, 410].includes(err.status)) {
+        // Ngoài giờ mở cửa thì dừng hẳn: tab để qua đêm không được gọi API liên tục.
+        if (
+          err instanceof ApiError &&
+          ([401, 404, 410].includes(err.status) || err.code === "service_closed")
+        ) {
           cancelled = true;
           setFatalError(errorMessageVi(err));
           return;

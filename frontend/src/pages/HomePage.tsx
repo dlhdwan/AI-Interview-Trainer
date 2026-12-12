@@ -89,7 +89,7 @@ export function HomePage() {
             <div className="space-y-1.5">
               <dt className="flex items-center gap-2 text-sm font-semibold text-ink">
                 <ShieldCheck className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-                <span>Ẩn PII &amp; xóa sau 24 giờ</span>
+                <span>Ẩn PII &amp; xóa trong vòng 24 giờ</span>
               </dt>
               <dd className="text-sm leading-relaxed text-ink-muted">
                 CV và giọng nói chỉ xử lý trong RAM rồi hủy ngay.
