@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 from fastapi import Request
 
+from src.adapters.safe_notify import notify_safely as notify_job_safely
 from src.api.deps import ApiDeps, DepsDep
 from src.api.security import check_origin
 from src.core.config import Settings
@@ -34,24 +35,33 @@ def session_expiry(settings: Settings, now: datetime) -> datetime:
     return now + timedelta(hours=settings.session_ttl_hours)
 
 
+async def notify_safely(deps: ApiDeps, job: JobRequest) -> None:
+    """Báo `evaluator` có job mới sau khi store đã commit; lỗi nào cũng chỉ ghi cảnh báo."""
+    await notify_job_safely(deps.notifier, job)
+
+
 async def move_to_scoring(deps: ApiDeps, record: SessionRecord, now: datetime) -> SessionRecord:
     """Chuyển phiên sang `scoring` kèm job `score`.
 
     Nếu có request khác ghi trước (lệch version) thì đọc lại bản mới nhất và trả về nguyên trạng,
     vì request kia đã chuyển phiên hoặc xử lý xong lượt cuối.
     """
+    job = JobRequest(kind="score", session_id=record.session_id)
     try:
-        return await deps.sessions.update(
+        updated = await deps.sessions.update(
             record.session_id,
             expected_version=record.version,
             now=now,
             expires_at=session_expiry(deps.settings, now),
             status="scoring",
-            job=JobRequest(kind="score", session_id=record.session_id),
+            job=job,
         )
     except SessionConflictError as exc:
         if exc.code != "concurrent_update":
             raise
+    else:
+        await notify_safely(deps, job)
+        return updated
     fresh = await deps.sessions.get(record.session_id, now=now)
     if fresh is None:
         raise SessionNotFoundError("Phiên không còn tồn tại.")

@@ -27,6 +27,11 @@ data/interview_bank/source_notes_and_images/*.py
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+crash.log
+
+# Firebase CLI (chỉ commit .firebaserc.example)
+.firebase/
+.firebaserc
 
 # Cấu hình AI cục bộ
 CLAUDE.md

@@ -1,7 +1,7 @@
 """Phụ thuộc dùng chung của API: dựng kho, LLM, STT, Agent 2 và cache cấu hình runtime."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Final
 
@@ -9,9 +9,11 @@ from fastapi import Depends, Request
 from pydantic import SecretStr
 
 from src.adapters.llm_factory import build_llm_client
+from src.adapters.noop_task_notifier import NoopTaskNotifier
 from src.adapters.postgres_common import open_pool
 from src.adapters.postgres_session_store import PostgresSessionStore
 from src.adapters.stt_factory import build_stt_client
+from src.adapters.task_notifier_factory import build_task_notifier
 from src.agent2_interviewer.interviewer import Interviewer
 from src.core.config import Settings
 from src.core.errors import ConfigurationError, InputValidationError
@@ -20,6 +22,7 @@ from src.interview_flow import FlowLimits
 from src.ports.llm import LLMClient
 from src.ports.session_store import RuntimeConfig, SessionRecord, SessionStore
 from src.ports.stt import SpeechToText
+from src.ports.task_notifier import TaskNotifier
 
 LLM_KEY_HEADER: Final = "x-llm-api-key"
 STT_KEY_HEADER: Final = "x-stt-api-key"
@@ -66,6 +69,8 @@ class ApiDeps:
     stt: SpeechToText | None
     interviewer: Interviewer | None
     clock: Callable[[], datetime]
+    # Báo cho `evaluator` biết có job mới; mặc định không làm gì (bản local, test cũ).
+    notifier: TaskNotifier = field(default_factory=NoopTaskNotifier)
 
 
 def resolve_llm(
@@ -127,6 +132,7 @@ async def build_api_deps(settings: Settings) -> ApiDeps:
     """Dựng phụ thuộc thật: pool PostgreSQL phiên, LLM, STT (nếu có cấu hình) và Agent 2.
 
     Chỉ dùng `SESSION_DATABASE_URL`; `interviewer` không bao giờ nhận URL của database sealed.
+    `TaskNotifier` dựng theo `TASK_DISPATCHER` (`none` thì không làm gì).
     Khi `byok_enabled=True` và không có `LLM_API_KEY` phía server, `llm`/`stt`/`interviewer` là
     `None` và được dựng theo khóa người dùng gửi lên ở từng phiên.
     """
@@ -157,6 +163,7 @@ async def build_api_deps(settings: Settings) -> ApiDeps:
             settings.byok_enabled and not has_server_stt
         )
         stt: SpeechToText | None = None if skip_server_stt else build_stt_client(settings)
+        notifier = build_task_notifier(settings)
     except Exception:
         await sessions.close()
         raise
@@ -172,6 +179,7 @@ async def build_api_deps(settings: Settings) -> ApiDeps:
         stt=stt,
         interviewer=interviewer,
         clock=utc_now,
+        notifier=notifier,
     )
 
 

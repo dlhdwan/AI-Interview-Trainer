@@ -139,7 +139,7 @@ export function errorMessageVi(err: unknown): string {
   }
 
   if (err.status === 404 || err.status === 410) {
-    return "Phiên phỏng vấn không tồn tại hoặc đã hết hạn (dữ liệu tự xóa sau 24 giờ).";
+    return "Phiên phỏng vấn không tồn tại hoặc đã hết hạn (dữ liệu tự xóa trong vòng 24 giờ).";
   }
 
   if (err.status === 409) {
@@ -200,6 +200,12 @@ export function errorMessageVi(err: unknown): string {
   if (err.status === 503) {
     if (err.code === "waiting_room_full") {
       return `Hệ thống đang phục vụ đủ số phiên tối đa (phòng chờ)${formatRetrySuffix(err.retryAfter)}. Vui lòng thử lại sau ít phút.`;
+    }
+    if (err.code === "service_closed") {
+      return "Web đang ngoài giờ mở cửa. Phiên đang làm dở vẫn được giữ, bạn quay lại bằng đúng trình duyệt này khi web mở cửa để làm tiếp.";
+    }
+    if (err.code === "service_closing") {
+      return "Web sắp tới giờ đóng cửa nên không nhận buổi phỏng vấn mới. Vui lòng quay lại khi web mở cửa.";
     }
     if (err.code === "service_unavailable") {
       return "Hệ thống đang bảo trì hoặc tạm ngừng nhận phiên mới. Vui lòng quay lại sau.";

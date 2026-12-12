@@ -7,10 +7,9 @@ requires-python = ">=3.12"
 dependencies = [
     "cryptography>=50.0.2",
     "fastapi>=0.165.0",
-    "fastembed>=0.9.1",
     "google-genai>=3.6.1",
     "groq>=1.7.0",
-    "numpy>=2.5.5",
+    "httpx>=0.28.1",
     "psycopg[binary,pool]>=3.3.9",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
@@ -19,14 +18,27 @@ dependencies = [
     "python-docx>=1.2.0",
     "python-json-logger>=4.2.0",
     "python-multipart>=0.0.34",
-    "rank-bm25>=0.2.2",
-    "rapidfuzz>=3.14.6",
     "uvicorn>=0.55.0",
 ]
 
+# Dependency chỉ dịch vụ `evaluator` (Agent 1, retriever, embedding local) cần. Image `interviewer`
+# không cài nhóm này (`uv sync --no-dev`), image `evaluator` cài bằng `--extra evaluator`.
+[project.optional-dependencies]
+evaluator = [
+    "fastembed>=0.9.1",
+    "numpy>=2.5.5",
+    "rank-bm25>=0.2.2",
+    "rapidfuzz>=3.14.6",
+]
+
 [dependency-groups]
+# `uv sync` mặc định chỉ cài nhóm `dev` (không cài extra), mà test và script cần các gói của extra
+# `evaluator`, nên nhóm `dev` lặp lại đúng các ràng buộc đó. Khi đổi version ở extra phải đổi cả ở đây.
 dev = [
-    "httpx>=0.28.1",
+    "fastembed>=0.9.1",
+    "numpy>=2.5.5",
+    "rank-bm25>=0.2.2",
+    "rapidfuzz>=3.14.6",
     "pip-audit>=2.10.1",
     "pytest>=9.2.0",
     "pyyaml>=6.0.3",
