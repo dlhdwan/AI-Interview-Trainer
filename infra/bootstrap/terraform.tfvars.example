@@ -1,0 +1,5 @@
+# Sao chép thành terraform.tfvars (bị gitignore) rồi điền giá trị thật. Không có bí mật ở đây.
+project_id        = "example-project-id"
+region            = "asia-east1"
+state_bucket_name = "example-project-id-tfstate"
+github_repository = "example-owner/example-repo"
