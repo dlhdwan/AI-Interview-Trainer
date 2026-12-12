@@ -185,6 +185,14 @@ export interface PublicAppConfig {
   server_llm_configured: boolean;
   server_stt_configured: boolean;
   time_limit_seconds: number | null;
+  service_hours?: ServiceHours | null;
+}
+
+/** Giờ mở cửa theo giờ Việt Nam; `close_hour` có thể là 24. */
+export interface ServiceHours {
+  open_hour: number;
+  close_hour: number;
+  last_session_minutes: number;
 }
 
 export interface CreateSessionInput {

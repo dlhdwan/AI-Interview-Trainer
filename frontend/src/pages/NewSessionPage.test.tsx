@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as client from "../api/client";
 import { CV_MAX_BYTES, JD_MAX_CHARS } from "../config/limits";
+import { useByokStore } from "../store/byokStore";
 import { NewSessionPage } from "./NewSessionPage";
 
 function renderPage() {
@@ -32,6 +33,28 @@ describe("NewSessionPage", () => {
     expect(screen.getByText(/cần đồng ý xử lý dữ liệu/i)).toBeInTheDocument();
     expect(screen.queryByLabelText(/project pitch|giới thiệu dự án/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/kỹ năng|skills/i)).not.toBeInTheDocument();
+  });
+
+  it("ngoài giờ mở cửa thì báo giờ hoạt động và không gửi", async () => {
+    const config = {
+      byok_enabled: false,
+      server_llm_configured: true,
+      server_stt_configured: true,
+      time_limit_seconds: null,
+      service_hours: { open_hour: 8, close_hour: 24, last_session_minutes: 60 },
+    };
+    vi.spyOn(client, "getPublicConfig").mockResolvedValue(config);
+    vi.spyOn(Date.prototype, "getUTCHours").mockReturnValue(20); // 3h sáng giờ Việt Nam
+    const createSpy = vi.spyOn(client, "createSession");
+    const user = userEvent.setup();
+    useByokStore.getState().setAppConfig(config);
+
+    renderPage();
+    await user.click(screen.getByRole("button", { name: /bắt đầu chuẩn bị phỏng vấn/i }));
+
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(screen.getByText(/đang ngoài giờ mở cửa/i)).toBeInTheDocument();
+    useByokStore.setState({ appConfig: null });
   });
 
   it("báo lỗi khi JD quá ngắn hoặc quá dài", async () => {
