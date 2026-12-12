@@ -82,7 +82,7 @@ export function ReportView({ report }: ReportViewProps) {
   return (
     <div ref={rootRef}>
       <section className="grid lg:grid-cols-[1.1fr_1fr]">
-        <div className="flex flex-col justify-center gap-5 bg-surface-subtle px-5 py-12 lg:py-16 lg:pl-[max(1.25rem,calc((100vw-1240px)/2))] lg:pr-12">
+        <div className="flex flex-col justify-center gap-5 bg-surface-subtle px-5 py-12 lg:py-16 lg:page-l lg:pr-12">
           <p className="font-semibold">Điểm kỹ thuật của bạn</p>
           {report.overall_score !== null ? (
             <p className="flex flex-wrap items-baseline gap-x-3.5">
@@ -103,7 +103,7 @@ export function ReportView({ report }: ReportViewProps) {
           </div>
         </div>
 
-        <div className="flex flex-col justify-center gap-5 bg-night px-5 py-12 text-white sm:px-10 lg:py-16 lg:pl-14 lg:pr-[max(1.25rem,calc((100vw-1240px)/2))] print:bg-white print:px-5 print:text-ink">
+        <div className="flex flex-col justify-center gap-5 bg-night px-5 py-12 text-white sm:px-10 lg:py-16 lg:pl-14 lg:page-r print:bg-white print:px-5 print:text-ink">
           <h2 className="title-section">
             {planCount > 1 ? `Ôn ${planCount} việc này trước` : "Nên ôn tiếp"}
           </h2>

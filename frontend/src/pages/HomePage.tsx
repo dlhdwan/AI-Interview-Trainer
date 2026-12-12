@@ -53,9 +53,9 @@ export function HomePage() {
         </div>
       ) : null}
 
-      <section className="grid lg:grid-cols-[1fr_1.15fr]">
-        <div className="flex flex-col justify-center gap-6 px-5 pb-14 pt-10 lg:py-16 lg:pl-[max(1.25rem,calc((100vw-1240px)/2))] lg:pr-12">
-          <h1 className="text-balance text-[2.25rem] font-bold leading-[1.12] tracking-[-0.025em] sm:text-[2.75rem] xl:text-[3.5rem]">
+      <section className="grid items-center gap-x-14 lg:grid-cols-[1fr_1.1fr] lg:px-5 lg:pb-16 lg:pt-6 xl:gap-x-[4.5rem] min-[1280px]:px-[calc((100%-1240px)/2)]">
+        <div className="flex flex-col justify-center gap-6 px-5 pb-14 pt-10 lg:p-0">
+          <h1 className="text-balance text-[2.25rem] font-bold leading-[1.12] tracking-[-0.025em] sm:text-[2.75rem] xl:text-[3.375rem]">
             Tập phỏng vấn AI/ML bằng chính giọng nói của bạn
           </h1>
           <p className="max-w-[44ch] text-lg text-ink-muted">
@@ -79,12 +79,12 @@ export function HomePage() {
           </p>
         </div>
 
-        <div className="flex flex-col justify-between gap-10 bg-night px-5 py-10 text-white sm:px-10 lg:min-h-[600px] xl:px-16">
+        <div className="flex flex-col justify-between gap-10 bg-night px-5 py-10 text-white sm:px-10 lg:min-h-[560px] lg:rounded-[28px] xl:p-12">
           <p className="flex flex-wrap justify-between gap-2 text-base text-night-muted">
             <span>{STAGE_LABELS.project_deep_dive}</span>
             <span>Buổi phỏng vấn mẫu</span>
           </p>
-          <p className="text-pretty text-2xl font-semibold leading-snug tracking-[-0.01em] xl:text-[2.125rem]">
+          <p className="text-balance text-2xl font-semibold leading-snug tracking-[-0.01em] xl:text-[2rem]">
             Mô hình của bạn đạt accuracy 95% nhưng người dùng vẫn báo kết quả sai. Bạn kiểm tra gì
             trước?
           </p>

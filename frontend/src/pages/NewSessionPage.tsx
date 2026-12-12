@@ -226,7 +226,7 @@ export function NewSessionPage() {
 
   return (
     <div className="flex flex-1 flex-col lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.9fr)]">
-      <aside className="flex flex-col gap-5 bg-night px-5 py-7 text-white lg:gap-8 lg:py-[3.25rem] lg:pl-[max(1.25rem,calc((100vw-1240px)/2))] lg:pr-10">
+      <aside className="flex flex-col gap-5 bg-night px-5 py-7 text-white lg:gap-8 lg:py-[3.25rem] lg:page-l lg:pr-10">
         <h1 className="text-balance text-[1.75rem] font-bold leading-tight tracking-[-0.025em] lg:text-[2.5rem]">
           Chuẩn bị buổi phỏng vấn
         </h1>
@@ -268,7 +268,7 @@ export function NewSessionPage() {
       <form
         noValidate
         onSubmit={handleSubmit}
-        className="flex min-w-0 flex-1 flex-col gap-6 px-5 pb-10 pt-8 lg:pb-11 lg:pl-[4.5rem] lg:pr-[max(1.25rem,calc((100vw-1240px)/2))] lg:pt-[3.25rem]"
+        className="flex min-w-0 flex-1 flex-col gap-6 px-5 pb-10 pt-8 lg:pb-11 lg:pl-[4.5rem] lg:page-r lg:pt-[3.25rem]"
       >
         {step === 1 ? (
           <>

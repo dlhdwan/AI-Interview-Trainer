@@ -67,6 +67,11 @@
     padding-right: max(1.25rem, calc((100% - 1240px) / 2));
   }
 
+  /* Mốc bề ngang cho `page-l`, `page-r` bên dưới. */
+  .page-main {
+    container-type: inline-size;
+  }
+
   .title-section {
     @apply text-[1.625rem] font-bold leading-tight tracking-tight sm:text-[2rem];
   }
@@ -79,6 +84,20 @@
 
   .bg-night {
     --c-ring: 255 255 255;
+  }
+}
+
+/*
+ * Khung chia đôi (dùng kèm `lg:`): nền tràn ra mép, chữ vẫn thẳng hàng với `.page-x`.
+ * Tính theo bề ngang <main> (cqw) vì 100vw gồm cả thanh cuộn, làm chữ lệch vài pixel.
+ */
+@layer utilities {
+  .page-l {
+    padding-left: max(1.25rem, calc((100cqw - 1240px) / 2));
+  }
+
+  .page-r {
+    padding-right: max(1.25rem, calc((100cqw - 1240px) / 2));
   }
 }
 
