@@ -9,19 +9,19 @@ import type {
 
 /** Nhãn tiếng Việt cho 6 giai đoạn phỏng vấn. */
 export const STAGE_LABELS: Record<Stage, string> = {
-  intro_project: "Giới thiệu & Dự án",
-  project_deep_dive: "Đào sâu Dự án",
-  skills: "Kỹ năng & Công cụ",
-  technical: "Kiến thức Kỹ thuật",
-  jd_gap: "Kiểm tra độ phủ JD",
-  scenario: "Tình huống thực tế",
+  intro_project: "Giới thiệu",
+  project_deep_dive: "Đào sâu dự án",
+  skills: "Kỹ năng",
+  technical: "Kỹ thuật",
+  jd_gap: "Yêu cầu công việc",
+  scenario: "Tình huống",
 };
 
 /** Nhãn tiếng Việt cho 4 nhóm chấm điểm. */
 export const SCORE_GROUP_LABELS: Record<ScoreGroup, string> = {
   project: "Dự án",
-  skills_technical: "Kỹ năng & Kỹ thuật",
-  jd_gap: "Độ phủ JD",
+  skills_technical: "Kỹ năng và kỹ thuật",
+  jd_gap: "Yêu cầu công việc",
   scenario: "Tình huống",
 };
 
@@ -47,6 +47,6 @@ export const LANGUAGE_LABELS: Record<Language, string> = {
 
 /** Nhãn nguồn gốc rubric của chủ đề. */
 export const PROVENANCE_LABELS: Record<Provenance, string> = {
-  reviewed: "Rubric đã duyệt",
-  generated: "Rubric do AI sinh, chưa qua người duyệt",
+  reviewed: "Tiêu chí chấm đã có người duyệt",
+  generated: "Tiêu chí chấm do AI soạn, chưa có người duyệt",
 };

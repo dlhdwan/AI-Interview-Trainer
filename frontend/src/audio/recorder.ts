@@ -80,6 +80,13 @@ export class AudioRecorder {
   private limitTriggered = false;
   private onMaxDurationReached: (() => void) | null = null;
 
+  private smoothedLevel = 0;
+
+  /** Độ lớn tiếng nói gần nhất (0–1), để sóng trên màn hình chạy theo giọng thật. */
+  get level(): number {
+    return this.active ? Math.min(1, this.smoothedLevel * 7) : 0;
+  }
+
   get isRecording(): boolean {
     return this.active;
   }
@@ -226,6 +233,7 @@ export class AudioRecorder {
     if (!this.active || this.limitTriggered) {
       return;
     }
+    this.updateLevel(chunk);
     const result = capChunkToSampleLimit(chunk, this.totalSamples, this.maxSourceSamples);
     if (result.accepted.length > 0) {
       this.chunks.push(result.accepted);
@@ -238,6 +246,20 @@ export class AudioRecorder {
         queueMicrotask(() => callback());
       }
     }
+  }
+
+  private updateLevel(chunk: Float32Array): void {
+    if (chunk.length === 0) {
+      return;
+    }
+    let sum = 0;
+    for (const sample of chunk) {
+      sum += sample * sample;
+    }
+    const rms = Math.sqrt(sum / chunk.length);
+    // Tụt dần trong khoảng 0,25 giây để sóng không giật theo từng gói âm thanh nhỏ.
+    const decay = Math.exp(-chunk.length / ((this.context?.sampleRate ?? 48_000) * 0.25));
+    this.smoothedLevel = Math.max(rms, this.smoothedLevel * decay);
   }
 
   private async tryAttachWorklet(context: AudioContext, token: number): Promise<boolean> {
@@ -345,6 +367,7 @@ export class AudioRecorder {
     }
     this.chunks = [];
     this.totalSamples = 0;
+    this.smoothedLevel = 0;
     this.limitTriggered = false;
   }
 }

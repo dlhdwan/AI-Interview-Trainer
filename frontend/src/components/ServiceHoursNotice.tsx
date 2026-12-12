@@ -41,9 +41,9 @@ export function ServiceHoursNotice() {
     return null;
   }
   return (
-    <div role="status" className="border-b border-primary-border bg-primary-soft text-sm text-ink">
-      <p className="mx-auto flex max-w-5xl items-start gap-2.5 px-4 py-3 leading-relaxed sm:px-6">
-        <Clock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+    <div role="status" className="page-x bg-surface-subtle py-3 text-base text-ink print:hidden">
+      <p className="flex items-start gap-2.5">
+        <Clock className="mt-1 h-4 w-4 shrink-0" aria-hidden="true" />
         <span>{notice}</span>
       </p>
     </div>

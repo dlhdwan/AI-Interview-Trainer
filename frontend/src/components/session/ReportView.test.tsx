@@ -129,14 +129,15 @@ describe("ReportView", () => {
       </MemoryRouter>,
     );
 
-    // Điểm nằm trong thẻ con riêng nên so trên toàn bộ nội dung của tiêu đề.
+    expect(screen.getByText("7,6")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-      /điểm tổng kỹ thuật:\s*7\.6 \/ 10/i,
+      "Cao nhất ở phần dự án, thấp nhất ở phần yêu cầu công việc",
     );
     expect(screen.getByText("Data Leakage trong Pipeline")).toBeInTheDocument();
-    expect(screen.getByText("Rubric do AI sinh, chưa qua người duyệt")).toBeInTheDocument();
-    expect(screen.getByText(/ý còn thiếu: 1/i)).toBeInTheDocument();
-    expect(screen.getByText(/nghi lỗi nhận dạng giọng nói/i)).toBeInTheDocument();
+    expect(screen.getByText(/chưa có người duyệt/i)).toBeInTheDocument();
+    expect(screen.getByText(/còn thiếu 1 ý/i)).toBeInTheDocument();
+    expect(screen.getByText(/đã tự sửa khi được hỏi lại/i)).toBeInTheDocument();
+    expect(screen.getByText(/có thể máy nghe nhầm: lo ra -> LoRA/i)).toBeInTheDocument();
 
     const ptSection = screen.getByTestId("product-thinking-section");
     expect(within(ptSection).getByText(/không cộng vào điểm kỹ thuật/i)).toBeInTheDocument();
@@ -187,5 +188,51 @@ describe("ReportView", () => {
       comment: "Rất hữu ích",
     });
     expect(screen.getByText(/cảm ơn bạn đã gửi đánh giá ẩn danh/i)).toBeInTheDocument();
+  });
+
+  it("lưu PDF: mở hết chủ đề lúc in rồi đóng lại như cũ", async () => {
+    const printSpy = vi.fn();
+    vi.stubGlobal("print", printSpy);
+    const [topic] = sampleReport().topics;
+    const report = sampleReport({
+      topics: [topic!, { ...topic!, topic_id: "T2", name: "Chủ đề thứ hai" }],
+    });
+    const user = userEvent.setup();
+
+    const { container } = render(
+      <MemoryRouter>
+        <ReportView report={report} />
+      </MemoryRouter>,
+    );
+    const openStates = () =>
+      Array.from(container.querySelectorAll("details")).map((item) => item.open);
+
+    await user.click(screen.getByRole("button", { name: "Lưu báo cáo PDF" }));
+    expect(printSpy).toHaveBeenCalledTimes(1);
+
+    expect(openStates()).toEqual([true, false]);
+    window.dispatchEvent(new Event("beforeprint"));
+    expect(openStates()).toEqual([true, true]);
+    window.dispatchEvent(new Event("afterprint"));
+    expect(openStates()).toEqual([true, false]);
+    vi.unstubAllGlobals();
+  });
+
+  it("chỉ xóa dữ liệu sau khi người dùng xác nhận", async () => {
+    const deleteSpy = vi
+      .spyOn(client, "deleteSession")
+      .mockResolvedValueOnce({ session_id: "sess_report_1", status: "deleted" });
+    const user = userEvent.setup();
+
+    render(
+      <MemoryRouter>
+        <ReportView report={sampleReport()} />
+      </MemoryRouter>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Xóa dữ liệu của tôi" }));
+    expect(deleteSpy).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Xóa hết" }));
+    expect(deleteSpy).toHaveBeenCalledWith("sess_report_1");
   });
 });
