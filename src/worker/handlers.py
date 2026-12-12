@@ -12,11 +12,13 @@ import re
 import time
 import uuid
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Final
 
 from src.adapters.llm_factory import build_llm_client
+from src.adapters.noop_task_notifier import NoopTaskNotifier
+from src.adapters.safe_notify import notify_safely
 from src.adapters.sealed_store import SealedStore
 from src.agent1_evaluator.evaluator import evaluate_session
 from src.agent1_evaluator.planner import BankSearcher, build_interview_plan
@@ -33,7 +35,8 @@ from src.core.key_crypto import decrypt_user_secret
 from src.ports.embedding import EmbeddingClient
 from src.ports.llm import LLMClient
 from src.ports.session_store import SessionRecord, SessionStatus, SessionStore
-from src.ports.task_queue import Job, JobKind, TaskQueue
+from src.ports.task_notifier import TaskNotifier
+from src.ports.task_queue import Job, JobKind, JobRequest, TaskQueue
 from src.schemas.public import ProbingPatternBank, Transcript
 
 logger = logging.getLogger(__name__)
@@ -61,6 +64,8 @@ class WorkerDeps:
     # Khuôn mẫu hỏi xoáy dự án (file không có thì `None`) và phiên bản kho câu hỏi ghi vào báo cáo.
     probing_patterns: ProbingPatternBank | None = None
     bank_version: str | None = None
+    # Đánh thức chính `evaluator` khi job được đặt lại chạy sau (backoff); mặc định không làm gì.
+    notifier: TaskNotifier = field(default_factory=NoopTaskNotifier)
 
 
 class PermanentJobError(AppError):
@@ -287,10 +292,15 @@ async def _record_failure(job: Job, deps: WorkerDeps, exc: Exception, started: f
         base = deps.settings.worker_backoff_base_seconds
         # Lần thử lại duy nhất do sai schema chờ một nhịp cơ sở; lỗi khác lùi theo cấp số mũ.
         delay = base if _is_score_output_error(job, exc) else base * 2 ** (job.attempts - 1)
-        await deps.queue.retry_later(
-            job.job_id, run_after=now + timedelta(seconds=delay), error_code=code
-        )
+        run_after = now + timedelta(seconds=delay)
+        await deps.queue.retry_later(job.job_id, run_after=run_after, error_code=code)
         _log("job_retry", job, started, error_code=code)
+        # Cloud Tasks không biết job có `run_after` ở tương lai: hẹn một lần đánh thức đúng giờ.
+        await notify_safely(
+            deps.notifier,
+            JobRequest(kind=job.kind, session_id=job.session_id),
+            not_before=run_after,
+        )
         return
     await deps.queue.fail(job.job_id, error_code=code)
     from_status = _FROM_STATUS.get(job.kind)

@@ -8,13 +8,15 @@ import logging
 import re
 import time
 import uuid
-from collections.abc import Callable, MutableMapping
+from collections.abc import Awaitable, Callable, MutableMapping
 from typing import Any, Final
 
 from starlette.datastructures import Headers, MutableHeaders
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from src.core.errors import AppError
+from src.core.service_hours import ServiceState
 from src.schemas.public import SESSION_ID_PATTERN
 
 logger = logging.getLogger(__name__)
@@ -28,6 +30,12 @@ _SECURITY_HEADERS: Final[tuple[tuple[str, str], ...]] = (
 )
 _TOO_LARGE_MESSAGE: Final = "Nội dung gửi lên quá lớn."
 _BAD_LENGTH_MESSAGE: Final = "Header Content-Length không hợp lệ."
+_API_PREFIX: Final = "/api/v1/"
+_CONFIG_PATH: Final = "/api/v1/config"
+_CREATE_SESSION_PATH: Final = "/api/v1/sessions"
+_CLOSED_MESSAGE: Final = "Hệ thống đang ngoài giờ mở cửa, vui lòng quay lại sau."
+_CLOSING_MESSAGE: Final = "Sắp tới giờ đóng cửa nên hệ thống không nhận phiên mới."
+_NOT_READY_MESSAGE: Final = "Hệ thống đang khởi động, vui lòng thử lại sau ít phút."
 
 
 def security_headers() -> dict[str, str]:
@@ -115,6 +123,56 @@ def _replay(body: bytes, receive: Receive) -> Receive:
         return await receive()
 
     return replay
+
+
+class ServiceHoursMiddleware:
+    """Chặn API ngoài giờ mở cửa và dựng phụ thuộc khi mở cửa trở lại.
+
+    Đứng ngoài `BodySizeLimitMiddleware` để không đọc body (CV, âm thanh) của yêu cầu bị từ chối.
+    `/healthz` và `/api/v1/config` luôn đi qua vì không cần database.
+    """
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        state: Callable[[], ServiceState],
+        ensure_ready: Callable[[], Awaitable[None]],
+    ) -> None:
+        self.app = app
+        self._state = state
+        self._ensure_ready = ensure_ready
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """Từ chối 503 theo trạng thái mở cửa, còn lại chuyển tiếp."""
+        if (
+            scope["type"] != "http"
+            or scope["method"] == "OPTIONS"
+            or not scope["path"].startswith(_API_PREFIX)
+            or scope["path"] == _CONFIG_PATH
+        ):
+            await self.app(scope, receive, send)
+            return
+        state = self._state()
+        creating = scope["method"] == "POST" and scope["path"] == _CREATE_SESSION_PATH
+        rejection: tuple[str, str] | None = None
+        if state == "closed":
+            rejection = ("service_closed", _CLOSED_MESSAGE)
+        elif state == "closing" and creating:
+            rejection = ("service_closing", _CLOSING_MESSAGE)
+        else:
+            try:
+                await self._ensure_ready()
+            except AppError as exc:
+                logger.error(
+                    "deps_not_ready", extra={"event": "deps_not_ready", "error_code": exc.code}
+                )
+                rejection = ("storage_unavailable", _NOT_READY_MESSAGE)
+        if rejection is not None:
+            response = JSONResponse(_error_body(*rejection), status_code=503)
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
 
 
 class RequestContextMiddleware:
