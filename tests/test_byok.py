@@ -203,6 +203,7 @@ def test_public_config_and_byok_create_session_auth_errors() -> None:
         "server_llm_configured": False,
         "server_stt_configured": False,
         "time_limit_seconds": None,
+        "service_hours": None,
     }
 
     # Thiếu header X-LLM-Api-Key -> 422 llm_api_key_required

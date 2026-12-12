@@ -93,13 +93,22 @@ class HealthResponse(_ApiModel):
     status: Literal["ok"]
 
 
+class ServiceHoursView(_ApiModel):
+    """Giờ mở cửa theo giờ Việt Nam; phiên mới dừng nhận trước giờ đóng `last_session_minutes`."""
+
+    open_hour: int
+    close_hour: int
+    last_session_minutes: int
+
+
 class PublicAppConfig(_ApiModel):
-    """Cấu hình công khai cho giao diện (chế độ BYOK, STT mặc định, giới hạn thời gian)."""
+    """Cấu hình công khai cho giao diện (BYOK, STT mặc định, giới hạn thời gian, giờ mở cửa)."""
 
     byok_enabled: bool
     server_llm_configured: bool
     server_stt_configured: bool
     time_limit_seconds: int | None
+    service_hours: ServiceHoursView | None = None
 
 
 class ErrorDetail(_ApiModel):
