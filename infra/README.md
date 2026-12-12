@@ -170,27 +170,32 @@ unset ADMIN_PW INTERVIEWER_PW EVALUATOR_PW
 
 Các secret `db-*-password` chỉ có vỏ khi `enable_db_init_job = true`. Cách đơn giản nhất: ở bước 3 đặt luôn `enable_db_init_job = true` (khi `deploy_workloads` còn `false` thì job chưa được tạo nhưng vỏ secret đã có), chạy các lệnh trên, rồi sang bước 7.
 
-### Bước 7. Apply pha 2 và khởi tạo role database
+### Bước 7. Tạo hai job và khởi tạo role database
 
-Sửa `terraform.tfvars`: `deploy_workloads = true`, `enable_db_init_job = true`, rồi:
+Sửa `terraform.tfvars`: `deploy_workloads = true`, `enable_db_init_job = true`, rồi **chỉ tạo hai job trước** bằng `-target`. Không apply hết ngay: `interviewer` và `evaluator` phải nối được database thì mới khởi động xong, mà role của chúng chưa có, nên Cloud Run sẽ báo tạo service thất bại.
 
 ```bash
-terraform plan
-terraform apply                                 # bạn tự chạy
+terraform apply \
+  -target='module.app_stack.google_cloud_run_v2_job.db_init' \
+  -target='module.app_stack.google_cloud_run_v2_job.migrate'   # bạn tự chạy; cảnh báo về -target là bình thường
 
 # Tạo role interviewer_app/evaluator_app, REVOKE/GRANT CONNECT (script kiểm lại quyền, sai thì thoát mã 1)
 gcloud run jobs execute db-init --region asia-east1 --wait
 gcloud run jobs executions list --job db-init --region asia-east1
 ```
 
-Log thành công có dòng "quyền CONNECT đúng thiết kế (interviewer_app không vào được sealed)". Job này idempotent, chạy lại được (đổi mật khẩu nếu bạn đổi secret). Xong thì đặt lại `enable_db_init_job = false` và apply lần nữa: job, service account `db-init-sa` và ba secret `db-*-password` bị xóa. Mật khẩu của `postgres` vẫn nằm trong hai URL `migrate-interview-database-url` và `migrate-sealed-database-url` (job migrate cần nó), và chỉ `migrate-sa` đọc được hai secret này. Muốn không để mật khẩu chủ sở hữu ở Secret Manager giữa các lần migrate thì xóa version của hai secret đó sau khi migrate xong và thêm lại trước lần migrate sau.
+Log thành công có dòng "quyền CONNECT đúng thiết kế (interviewer_app không vào được sealed)". Job này idempotent, chạy lại được (đổi mật khẩu nếu bạn đổi secret). Sau bước 8, đặt lại `enable_db_init_job = false` rồi mới apply toàn bộ: job, service account `db-init-sa` và ba secret `db-*-password` bị xóa. Mật khẩu của `postgres` vẫn nằm trong hai URL `migrate-interview-database-url` và `migrate-sealed-database-url` (job migrate cần nó), và chỉ `migrate-sa` đọc được hai secret này. Muốn không để mật khẩu chủ sở hữu ở Secret Manager giữa các lần migrate thì xóa version của hai secret đó sau khi migrate xong và thêm lại trước lần migrate sau.
 
 > Vì sao dùng `scripts/db_init.py` thay cho `docker/postgres/init/01_roles_and_databases.sh`: Terraform đã tạo hai database (script `.sh` sẽ lỗi `CREATE DATABASE` vì đã tồn tại), script cần chạy lại được, và Cloud SQL không có superuser thật nên script kiểm lại quyền thực tế ở cuối. Logic phân quyền giống bản local.
 
-### Bước 8. Áp migration
+### Bước 8. Áp migration rồi apply toàn bộ pha 2
 
 ```bash
 gcloud run jobs execute migrate --region asia-east1 --wait
+
+# Đặt enable_db_init_job = false trong terraform.tfvars, rồi tạo interviewer, evaluator và các lịch hẹn giờ
+terraform plan
+terraform apply                                 # bạn tự chạy, trong giờ mở cửa (database phải đang bật)
 ```
 
 Job chạy `scripts.migrate` cho `interview` rồi `sealed` bằng role `postgres` (URL ở secret `migrate-*`, chỉ `migrate-sa` đọc được). Mỗi lần phát hành có migration mới thì chạy lại sau khi đẩy image mới.
@@ -202,6 +207,8 @@ cp .firebaserc.example .firebaserc              # sửa thành project ID thật
 cd frontend && npm ci && npm run build && cd ..
 firebase deploy --only hosting --project prod   # alias trong .firebaserc
 ```
+
+Địa chỉ web là `https://interviewtrainer.web.app`, lấy từ trường `site` trong `firebase.json` (site phụ trong cùng project, tạo một lần bằng `firebase hosting:sites:create interviewtrainer --project <project-id>`). Dùng tên khác thì sửa `site`, và thêm địa chỉ đó vào `allowed_origins` trong `terraform.tfvars` rồi apply, nếu không backend sẽ từ chối tạo phiên.
 
 `firebase.json` rewrite `/api/**` tới Cloud Run service tên `interviewer`, region `asia-east1`. Tên service cố định `interviewer` trong mỗi project (staging và prod là hai project nên không đụng nhau); alias `staging` trỏ project staging, `prod` trỏ project prod, và mỗi project có Cloud Run `interviewer` của riêng nó.
 
