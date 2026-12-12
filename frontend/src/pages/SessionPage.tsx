@@ -1,4 +1,3 @@
-import { AlertCircle, Loader2, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { getPublicConfig, getReport, getSession } from "../api/client";
@@ -9,9 +8,19 @@ import { PlanningView } from "../components/session/PlanningView";
 import { ReadyView } from "../components/session/ReadyView";
 import { ReportView } from "../components/session/ReportView";
 import { ScoringView } from "../components/session/ScoringView";
+import { MessageScreen } from "../components/ui/MessageScreen";
+import { buttonClass } from "../components/ui/buttonClass";
 import { POLL_INTERVAL_MS } from "../config/limits";
 import { useByokStore } from "../store/byokStore";
 import { useSessionStore } from "../store/sessionStore";
+
+function LoadingText({ children }: { children: string }) {
+  return (
+    <p role="status" className="page-x flex flex-1 items-center py-16 text-xl font-semibold">
+      {children}
+    </p>
+  );
+}
 
 export function SessionPage() {
   const { sessionId } = useParams<{ sessionId: string }>();
@@ -186,47 +195,35 @@ export function SessionPage() {
 
   if (fatalError) {
     return (
-      <section className="mx-auto max-w-xl space-y-4 rounded-2xl border border-danger-border bg-surface p-6 sm:p-8">
-        <div className="flex items-start gap-3">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger" aria-hidden="true" />
-          <div className="space-y-1.5">
-            <h1 className="font-heading text-xl font-semibold text-ink">
-              Không thể truy cập phiên phỏng vấn
-            </h1>
-            <p className="text-sm leading-relaxed text-ink-muted">{fatalError}</p>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-3 pt-2">
-          <Link
-            to="/new"
-            className="inline-flex min-h-[44px] items-center justify-center rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
-          >
-            Tạo phiên phỏng vấn mới
-          </Link>
-          <button
-            type="button"
-            onClick={() => void fetchInitialSession()}
-            className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl border border-border-strong bg-surface px-4 py-2.5 text-sm font-semibold text-ink transition-colors duration-150 hover:bg-surface-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
-          >
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            <span>Thử tải lại</span>
-          </button>
-        </div>
-      </section>
+      <MessageScreen
+        alert
+        title="Không mở được buổi phỏng vấn này"
+        actions={
+          <>
+            <Link to="/new" className={buttonClass("primary")}>
+              Tạo buổi mới
+            </Link>
+            <button
+              type="button"
+              onClick={() => void fetchInitialSession()}
+              className={buttonClass("secondary")}
+            >
+              Thử tải lại
+            </button>
+          </>
+        }
+      >
+        {fatalError}
+      </MessageScreen>
     );
   }
 
   if (loading || !session || session.session_id !== sessionId) {
-    return (
-      <section className="mx-auto flex max-w-xl items-center gap-3 rounded-2xl border border-border bg-surface p-6 text-sm text-ink-muted">
-        <Loader2 className="h-4 w-4 shrink-0 text-primary motion-safe:animate-spin" aria-hidden="true" />
-        <span>Đang tải thông tin phiên phỏng vấn…</span>
-      </section>
-    );
+    return <LoadingText>Đang mở phòng phỏng vấn…</LoadingText>;
   }
 
   if (session.status === "planning") {
-    return <PlanningView />;
+    return <PlanningView hrLanguage={session.hr_language} />;
   }
 
   if (session.status === "ready") {
@@ -252,32 +249,23 @@ export function SessionPage() {
 
   if (reportError) {
     return (
-      <section className="mx-auto max-w-xl space-y-4 rounded-2xl border border-danger-border bg-surface p-6 sm:p-8">
-        <div className="flex items-start gap-3">
-          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-danger" aria-hidden="true" />
-          <div className="space-y-1.5">
-            <h1 className="font-heading text-lg font-semibold text-ink">Chưa tải được báo cáo</h1>
-            <p className="text-sm leading-relaxed text-ink-muted">{reportError}</p>
-          </div>
-        </div>
-        <button
-          type="button"
-          onClick={() => void fetchReport()}
-          className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-white transition-colors duration-150 hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
-        >
-          <RefreshCw className="h-4 w-4" aria-hidden="true" />
-          <span>Tải lại báo cáo</span>
-        </button>
-      </section>
+      <MessageScreen
+        alert
+        title="Chưa tải được báo cáo"
+        actions={
+          <button type="button" onClick={() => void fetchReport()} className={buttonClass("primary")}>
+            Tải lại báo cáo
+          </button>
+        }
+      >
+        {reportError}
+      </MessageScreen>
     );
   }
 
   return (
-    <section className="mx-auto flex max-w-xl items-center gap-3 rounded-2xl border border-border bg-surface p-6 text-sm text-ink-muted">
-      <Loader2 className="h-4 w-4 shrink-0 text-primary motion-safe:animate-spin" aria-hidden="true" />
-      <span>
-        {loadingReport ? "Đang tải báo cáo đánh giá…" : "Đang chuẩn bị hiển thị báo cáo…"}
-      </span>
-    </section>
+    <LoadingText>
+      {loadingReport ? "Đang tải báo cáo…" : "Đang chuẩn bị hiển thị báo cáo…"}
+    </LoadingText>
   );
 }
