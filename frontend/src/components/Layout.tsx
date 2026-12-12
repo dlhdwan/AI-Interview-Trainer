@@ -40,7 +40,7 @@ export function Layout({ children }: LayoutProps) {
         <header className="page-x flex flex-wrap items-center justify-between gap-x-2 gap-y-1 py-3.5 print:hidden">
           <Link
             to="/"
-            className="inline-flex min-h-[44px] items-center gap-2 rounded font-bold tracking-tight sm:gap-2.5 sm:text-lg focus-ring"
+            className="inline-flex min-h-[44px] items-center gap-2.5 rounded font-bold sm:gap-3 focus-ring"
           >
             <BrandMark />
             <span translate="no">AI Interview Trainer</span>
