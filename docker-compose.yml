@@ -3,6 +3,8 @@
 #   `interviewer` và `evaluator` chỉ khởi động sau khi `migrate` thoát với mã 0.
 # - `interviewer` (FastAPI, Agent 2) chỉ có URL của database `interview`, không có đường tới rubric.
 # - `evaluator` (Agent 1) có cả hai database và index RAG mount chỉ-đọc.
+# - Hai image dựng từ cùng Dockerfile: `migrate` và `interviewer` dùng target `interviewer` (không có
+#   fastembed), `evaluator` dùng target `evaluator` (có extra `evaluator`).
 # Container không dùng `env_file`: chỉ các biến liệt kê dưới đây mới vào container.
 x-logging: &default-logging
   driver: json-file
@@ -64,8 +66,10 @@ services:
   # Chạy một lần rồi thoát. Dùng role chủ sở hữu (không phải interviewer_app/evaluator_app); idempotent:
   # chạy lại thì báo "đã ở phiên bản mới nhất".
   migrate:
-    build: .
-    image: ai-interview-trainer:local
+    build:
+      context: .
+      target: interviewer
+    image: ai-interview-trainer-interviewer:local
     restart: "no"
     command:
       - sh
@@ -83,8 +87,10 @@ services:
     logging: *default-logging
 
   interviewer:
-    build: .
-    image: ai-interview-trainer:local
+    build:
+      context: .
+      target: interviewer
+    image: ai-interview-trainer-interviewer:local
     restart: unless-stopped
     command:
       - uvicorn
@@ -118,6 +124,10 @@ services:
       RATE_LIMIT_IP_SALT: ${RATE_LIMIT_IP_SALT:?Thiếu RATE_LIMIT_IP_SALT trong .env, xem hướng dẫn tạo ở .env.example}
       BOT_CHECK_ENABLED: ${BOT_CHECK_ENABLED:-false}
       SESSIONS_PER_IP_PER_HOUR: ${SESSIONS_PER_IP_PER_HOUR:-3}
+      # Giờ mở cửa (giờ Việt Nam); để trống là mở cả ngày.
+      SERVICE_OPEN_HOUR: ${SERVICE_OPEN_HOUR:-}
+      SERVICE_CLOSE_HOUR: ${SERVICE_CLOSE_HOUR:-}
+      SERVICE_LAST_SESSION_MINUTES: ${SERVICE_LAST_SESSION_MINUTES:-60}
       # 1 vì mọi request đi qua nginx của `frontend` (nginx ghi đè X-Forwarded-For bằng IP thật).
       TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-1}
     depends_on:
@@ -141,8 +151,10 @@ services:
     logging: *default-logging
 
   evaluator:
-    build: .
-    image: ai-interview-trainer:local
+    build:
+      context: .
+      target: evaluator
+    image: ai-interview-trainer-evaluator:local
     restart: unless-stopped
     command: ["python", "-m", "src.worker.main"]
     environment:
