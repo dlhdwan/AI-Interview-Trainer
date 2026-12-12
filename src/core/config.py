@@ -1,5 +1,6 @@
 """Cấu hình tập trung của ứng dụng, đọc và kiểm tra từ biến môi trường."""
 
+import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -8,6 +9,11 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
+
+# Chuỗi ghép vào đường dẫn REST của Cloud Tasks nên chỉ nhận ký tự an toàn (không `/`, `?`, `#`).
+_CLOUD_TASKS_PROJECT_RE = re.compile(r"[a-z][a-z0-9-]{0,61}[a-z0-9]")
+_CLOUD_TASKS_LOCATION_RE = re.compile(r"[a-z0-9-]{1,63}")
+_CLOUD_TASKS_QUEUE_RE = re.compile(r"[A-Za-z0-9_-]{1,100}")
 
 
 def _resolve_repo_path(path: Path) -> Path:
@@ -181,6 +187,12 @@ class Settings(BaseSettings):
     runtime_config_cache_seconds: int = Field(default=30, ge=0)
     request_body_max_bytes: int = Field(default=65_536, ge=1_024)
     feedback_ttl_days: int = Field(default=90, ge=1)
+    # Giờ mở cửa theo giờ Việt Nam (ví dụ 8 và 24). Để trống cả hai thì mở cả ngày. Trên cloud,
+    # database bị tắt ngoài khung giờ này; `service_last_session_minutes` phút cuối ngày chỉ phục
+    # vụ phiên đang chạy, không nhận phiên mới.
+    service_open_hour: int | None = Field(default=None, ge=0, le=23)
+    service_close_hour: int | None = Field(default=None, ge=1, le=24)
+    service_last_session_minutes: int = Field(default=60, ge=0, le=240)
 
     # Worker (Agent 1): song song, thử lại, dọn dẹp
     worker_concurrency: int = Field(default=2, ge=1, le=16)
@@ -191,6 +203,21 @@ class Settings(BaseSettings):
     # File worker chạm (cập nhật mtime) mỗi vài giây để healthcheck của container kiểm sống chết;
     # để trống thì không ghi file.
     worker_liveness_file: Path | None = None
+    # Số job tối đa một lần gọi `POST /internal/tasks/drain` của `evaluator` trên Cloud Run; mỗi lần
+    # gọi phải xong trong timeout request của Cloud Run (một job `plan` có thể mất cả phút).
+    worker_http_max_jobs: int = Field(default=5, ge=1, le=100)
+
+    # Đánh thức `evaluator` khi có job mới (mặc định `none`: evaluator tự hỏi hàng đợi như bản
+    # local). `cloud_tasks`: `interviewer` đẩy một tác vụ HTTP rỗng sang Cloud Tasks, Cloud Tasks
+    # gọi `{evaluator_internal_url}/internal/tasks/drain` bằng OIDC của service account
+    # `cloud_tasks_oidc_service_account`.
+    # Cả `interviewer` (job mới) lẫn `evaluator` (hẹn đánh thức job retry) dùng chung các biến này.
+    task_dispatcher: Literal["none", "cloud_tasks"] = "none"
+    cloud_tasks_project: str | None = None
+    cloud_tasks_location: str = "asia-east1"
+    cloud_tasks_queue: str | None = None
+    evaluator_internal_url: str | None = None
+    cloud_tasks_oidc_service_account: str | None = None
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -210,6 +237,23 @@ class Settings(BaseSettings):
             cleaned = value.strip().lower()
             if cleaned in {"", "none", "null", "0"}:
                 return None
+        return value
+
+    @field_validator(
+        "cloud_tasks_project",
+        "cloud_tasks_queue",
+        "evaluator_internal_url",
+        "cloud_tasks_oidc_service_account",
+        "service_open_hour",
+        "service_close_hour",
+        mode="before",
+    )
+    @classmethod
+    def _blank_is_none(cls, value: object) -> object:
+        """Chuỗi rỗng trong biến môi trường (`.env.example` để trống) nghĩa là chưa đặt."""
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
         return value
 
     @field_validator("allowed_origins", mode="before")
@@ -259,6 +303,8 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "byok_encryption_key (tối thiểu 16 ký tự) là bắt buộc khi bật byok_enabled."
                 )
+        self._validate_task_dispatcher()
+        self._validate_service_hours()
         if self.jd_min_chars > self.jd_max_chars:
             raise ValueError("jd_min_chars không được lớn hơn jd_max_chars.")
         if self.rag_section_min_chars > self.rag_section_max_chars:
@@ -272,6 +318,47 @@ class Settings(BaseSettings):
         if self.stt_min_duration_seconds >= self.stt_max_duration_seconds:
             raise ValueError("stt_min_duration_seconds phải nhỏ hơn stt_max_duration_seconds.")
         return self
+
+    def _validate_service_hours(self) -> None:
+        """Giờ mở cửa phải đặt đủ cặp và còn thời gian nhận phiên mới trong ngày."""
+        if self.service_open_hour is None and self.service_close_hour is None:
+            return
+        if self.service_open_hour is None or self.service_close_hour is None:
+            raise ValueError("service_open_hour và service_close_hour phải đặt cùng nhau.")
+        open_minutes = (self.service_close_hour - self.service_open_hour) * 60
+        if open_minutes <= self.service_last_session_minutes:
+            raise ValueError("Khung giờ mở cửa quá ngắn so với service_last_session_minutes.")
+
+    def _validate_task_dispatcher(self) -> None:
+        """Khi dùng Cloud Tasks thì phải đủ thông số, URL evaluator là HTTPS và tên hợp lệ."""
+        if self.task_dispatcher != "cloud_tasks":
+            return
+        required = {
+            "cloud_tasks_project": self.cloud_tasks_project,
+            "cloud_tasks_queue": self.cloud_tasks_queue,
+            "evaluator_internal_url": self.evaluator_internal_url,
+            "cloud_tasks_oidc_service_account": self.cloud_tasks_oidc_service_account,
+        }
+        missing = sorted(name for name, value in required.items() if not value)
+        if missing:
+            raise ValueError(f"task_dispatcher='cloud_tasks' thiếu cấu hình: {', '.join(missing)}.")
+        assert self.evaluator_internal_url is not None
+        assert self.cloud_tasks_project is not None
+        assert self.cloud_tasks_queue is not None
+        assert self.cloud_tasks_oidc_service_account is not None
+        self.evaluator_internal_url = self.evaluator_internal_url.rstrip("/")
+        if not self.evaluator_internal_url.startswith("https://"):
+            raise ValueError("evaluator_internal_url phải bắt đầu bằng https://.")
+        if "@" not in self.cloud_tasks_oidc_service_account:
+            raise ValueError("cloud_tasks_oidc_service_account phải là email service account.")
+        checks = (
+            ("cloud_tasks_project", self.cloud_tasks_project, _CLOUD_TASKS_PROJECT_RE),
+            ("cloud_tasks_location", self.cloud_tasks_location, _CLOUD_TASKS_LOCATION_RE),
+            ("cloud_tasks_queue", self.cloud_tasks_queue, _CLOUD_TASKS_QUEUE_RE),
+        )
+        for name, value, pattern in checks:
+            if pattern.fullmatch(value) is None:
+                raise ValueError(f"{name} chứa ký tự không hợp lệ.")
 
     @property
     def concept_questions_path(self) -> Path:

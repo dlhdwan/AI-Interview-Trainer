@@ -20,7 +20,7 @@ from src.api.deps import (
     resolve_interviewer,
     resolve_stt,
 )
-from src.api.routes.common import read_body, require_origin, session_expiry
+from src.api.routes.common import notify_safely, read_body, require_origin, session_expiry
 from src.api.schemas import AnswerResponse, AnswerTextRequest
 from src.api.security import authorize_session
 from src.api.views import pending_turn, question_view
@@ -210,6 +210,7 @@ async def submit_answer(session_id: str, request: Request, deps: DepsDep) -> Ans
     step = await interviewer.respond(state, plan, turn_id=waiting.turn_id, answer=text, now=now)
     expires_at = session_expiry(deps.settings, now)
     if step.end_reason is not None:
+        job = JobRequest(kind="score", session_id=session_id)
         updated = await deps.sessions.update(
             session_id,
             expected_version=record.version,
@@ -217,8 +218,9 @@ async def submit_answer(session_id: str, request: Request, deps: DepsDep) -> Ans
             expires_at=expires_at,
             status="scoring",
             state=step.state,
-            job=JobRequest(kind="score", session_id=session_id),
+            job=job,
         )
+        await notify_safely(deps, job)
     else:
         updated = await deps.sessions.update(
             session_id,

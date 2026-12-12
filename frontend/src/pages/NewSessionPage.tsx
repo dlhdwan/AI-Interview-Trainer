@@ -16,6 +16,7 @@ import { createSession, getPublicConfig } from "../api/client";
 import { errorMessageVi } from "../api/errors";
 import type { Language } from "../api/types";
 import { CV_MAX_BYTES, JD_MAX_CHARS, JD_MIN_CHARS } from "../config/limits";
+import { serviceNoticeVi } from "../config/serviceHours";
 import { SAMPLE_JDS } from "../data/sampleJds";
 import { useByokStore } from "../store/byokStore";
 import { useSessionStore } from "../store/sessionStore";
@@ -138,6 +139,13 @@ export function NewSessionPage() {
     }
     setSubmitError(null);
 
+    // Server cũng từ chối, nhưng chặn ở đây để người dùng khỏi tải CV lên vô ích.
+    const closedNotice = serviceNoticeVi(appConfig?.service_hours, new Date());
+    if (closedNotice !== null) {
+      setSubmitError(closedNotice);
+      return;
+    }
+
     const validationErrors = validateSessionForm({
       jd,
       cv: cvFile,
@@ -199,7 +207,7 @@ export function NewSessionPage() {
         <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden="true" />
         <p className="leading-relaxed">
           Hệ thống tự động ẩn họ tên, email, số điện thoại, địa chỉ và tên trường trước khi xử lý;
-          không lưu tệp CV hay âm thanh, dữ liệu tự xóa sau 24 giờ. Bạn không cần nhập thông tin cá
+          không lưu tệp CV hay âm thanh, dữ liệu tự xóa trong vòng 24 giờ. Bạn không cần nhập thông tin cá
           nhân nhạy cảm vào biểu mẫu.
         </p>
       </div>

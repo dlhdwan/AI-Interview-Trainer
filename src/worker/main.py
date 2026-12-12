@@ -17,6 +17,7 @@ from src.adapters.postgres_common import open_pool
 from src.adapters.postgres_session_store import PostgresSessionStore
 from src.adapters.postgres_task_queue import PostgresTaskQueue
 from src.adapters.sealed_store import PostgresSealedStore
+from src.adapters.task_notifier_factory import build_task_notifier
 from src.agent1_evaluator.bank_validation import load_probing_bank
 from src.agent1_evaluator.retriever import load_retriever
 from src.core.config import Settings, get_settings
@@ -256,6 +257,7 @@ async def build_worker_deps(settings: Settings) -> WorkerDeps:
         retriever = load_retriever(settings, embedder, check_stale=True)
         probing_patterns = load_probing_patterns(settings)
         await warm_up_embedder(embedder)
+        notifier = build_task_notifier(settings)
     except Exception:
         await sessions.close()
         await sealed.close()
@@ -272,6 +274,7 @@ async def build_worker_deps(settings: Settings) -> WorkerDeps:
         worker_id=f"worker-{uuid.uuid4().hex[:8]}",
         probing_patterns=probing_patterns,
         bank_version=retriever.bank_version,
+        notifier=notifier,
     )
 
 
@@ -300,6 +303,7 @@ async def _serve(settings: Settings) -> None:
         if liveness is not None:
             stop.set()
             await liveness
+        await deps.notifier.close()
         await deps.sessions.close()
         await deps.sealed.close()
         logger.info("worker_stopped", extra={"event": "worker_stopped"})

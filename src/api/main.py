@@ -3,6 +3,7 @@
 `app = create_app()` không mở kết nối nào lúc import; lifespan mới dựng kết nối khi chạy thật.
 """
 
+import asyncio
 import logging
 import re
 import secrets
@@ -17,8 +18,13 @@ from pydantic import SecretStr
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import JSONResponse
 
-from src.api.deps import ApiDeps, RuntimeConfigCache, build_api_deps
-from src.api.middleware import BodySizeLimitMiddleware, RequestContextMiddleware, security_headers
+from src.api.deps import ApiDeps, RuntimeConfigCache, build_api_deps, utc_now
+from src.api.middleware import (
+    BodySizeLimitMiddleware,
+    RequestContextMiddleware,
+    ServiceHoursMiddleware,
+    security_headers,
+)
 from src.api.routes import answers, health, reports, sessions
 from src.api.schemas import ErrorBody, ErrorDetail, ErrorResponse
 from src.core.config import Settings, get_settings
@@ -29,6 +35,7 @@ from src.core.errors import (
     WaitingRoomFullError,
 )
 from src.core.logging import configure_logging
+from src.core.service_hours import ServiceHours, ServiceState
 
 logger = logging.getLogger(__name__)
 
@@ -166,22 +173,42 @@ def _mount_routes(app: FastAPI, router: APIRouter) -> None:
 
 
 def create_app(deps: ApiDeps | None = None) -> FastAPI:
-    """Dựng ứng dụng. `deps=None` thì lifespan tự dựng kết nối thật từ cấu hình môi trường."""
+    """Dựng ứng dụng. `deps=None` thì lifespan tự dựng kết nối thật từ cấu hình môi trường.
+
+    Nếu tiến trình khởi động ngoài giờ mở cửa (database đang tắt), kết nối được dựng ở yêu cầu
+    đầu tiên sau khi mở cửa thay vì làm hỏng lúc khởi động.
+    """
     settings = deps.settings if deps is not None else get_settings()
+    clock = deps.clock if deps is not None else utc_now
+    hours = ServiceHours.from_settings(settings)
+    build_lock = asyncio.Lock()
+    owned: list[ApiDeps] = []
+
+    def service_state() -> ServiceState:
+        return "open" if hours is None else hours.state_at(clock())
+
+    async def ensure_deps() -> None:
+        if app.state.deps is not None:
+            return
+        async with build_lock:
+            if app.state.deps is None:
+                built = await build_api_deps(settings)
+                owned.append(built)
+                app.state.deps = built
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         _check_startup(settings)
-        owned: ApiDeps | None = None
         if app.state.deps is None:
             configure_logging(settings.log_level)
-            owned = await build_api_deps(settings)
-            app.state.deps = owned
+            if service_state() != "closed":
+                await ensure_deps()
         try:
             yield
         finally:
-            if owned is not None:
-                await owned.sessions.close()
+            for built in owned:
+                await built.notifier.close()
+                await built.sessions.close()
 
     development = settings.app_env == "development"
     app = FastAPI(
@@ -192,6 +219,7 @@ def create_app(deps: ApiDeps | None = None) -> FastAPI:
         openapi_url="/openapi.json" if development else None,
     )
     app.state.deps = deps
+    app.state.settings = settings
     app.state.runtime_cache = RuntimeConfigCache(settings)
     app.state.ip_salt = _ip_salt(settings)
 
@@ -205,6 +233,8 @@ def create_app(deps: ApiDeps | None = None) -> FastAPI:
         BodySizeLimitMiddleware,
         limit_for=lambda method, path: _body_limit(settings, method, path),
     )
+    if hours is not None:
+        app.add_middleware(ServiceHoursMiddleware, state=service_state, ensure_ready=ensure_deps)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.allowed_origins,

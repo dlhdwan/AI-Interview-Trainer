@@ -58,7 +58,7 @@ export function PrivacyPage() {
         </h2>
         <p className="text-ink-muted">
           Dữ liệu phiên (kế hoạch, transcript đã ẩn PII, rubric niêm phong và báo cáo) tự động hết
-          hạn và bị xóa sạch sau 24 giờ. Sau khi xem báo cáo, bạn có thể tải báo cáo về máy dưới
+          hạn và bị xóa sạch trong vòng 24 giờ. Sau khi xem báo cáo, bạn nên tải báo cáo về máy dưới
           dạng JSON và bấm nút <strong className="text-ink">“Xóa dữ liệu của tôi”</strong> để xóa
           toàn bộ dữ liệu phiên ngay lập tức.
         </p>

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
+import { ServiceHoursNotice } from "./ServiceHoursNotice";
 import { BrandMark } from "./ui/BrandMark";
 
 interface LayoutProps {
@@ -65,6 +66,8 @@ export function Layout({ children }: LayoutProps) {
         </div>
       </header>
 
+      <ServiceHoursNotice />
+
       <main
         id="main-content"
         className="mx-auto w-full max-w-5xl flex-1 px-4 py-6 sm:px-6 sm:py-10"
@@ -74,7 +77,7 @@ export function Layout({ children }: LayoutProps) {
 
       <footer className="border-t border-border bg-surface">
         <div className="mx-auto flex max-w-5xl flex-col gap-2 px-4 py-4 text-xs text-ink-muted sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <p>Phòng luyện phỏng vấn AI/ML — Không lưu CV, không lưu âm thanh, tự xóa sau 24 giờ.</p>
+          <p>Phòng luyện phỏng vấn AI/ML — Không lưu CV, không lưu âm thanh, tự xóa trong vòng 24 giờ.</p>
           <Link
             to="/privacy"
             className="inline-flex min-h-[44px] items-center font-medium text-ink underline decoration-border-strong underline-offset-4 transition-colors duration-150 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 sm:min-h-0"

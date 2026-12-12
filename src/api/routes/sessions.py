@@ -18,6 +18,7 @@ from src.api.deps import (
 from src.api.multipart import parse_form
 from src.api.routes.common import (
     move_to_scoring,
+    notify_safely,
     read_body,
     require_origin,
     session_expiry,
@@ -234,12 +235,14 @@ async def create_session(
         if exc.code in _REFUNDABLE_INPUT_CODES:
             await _refund_rate_limit(deps, bucket, now)
         raise
+    job = JobRequest(kind="plan", session_id=record.session_id)
     await deps.sessions.create(
         record,
-        job=JobRequest(kind="plan", session_id=record.session_id),
+        job=job,
         max_active_sessions=runtime.max_active_sessions,
         active_since=_active_since(deps, now),
     )
+    await notify_safely(deps, job)
     set_session_cookie(
         response,
         record.session_id,
@@ -345,6 +348,8 @@ async def delete_session(
     """Xóa phiên ngay; job `purge` sẽ xóa rubric ở database sealed."""
     now = deps.clock()
     await authorize_session(request, session_id, sessions=deps.sessions, now=now)
-    await deps.sessions.delete(session_id, job=JobRequest(kind="purge", session_id=session_id))
+    job = JobRequest(kind="purge", session_id=session_id)
+    await deps.sessions.delete(session_id, job=job)
+    await notify_safely(deps, job)
     clear_session_cookie(response, secure=deps.settings.cookie_secure)
     return StatusResponse(session_id=session_id, status="deleted")

@@ -1,15 +1,15 @@
 # Kiến trúc triển khai và luồng hệ thống – AI Interview Trainer
 
-> Ngày viết: 2026-11-05, cập nhật 2026-11-26. Trạng thái: bản thiết kế, chưa có code agent và API. Mục tiêu: sản phẩm deploy cho người dùng thật, ra MVP trước rồi cập nhật dần. **Kiến trúc này chạy local trước bằng `docker compose`; phần deploy lên cloud (AWS hoặc GCP) chỉ là phương án, chưa chốt (mục 13).**
+> Ngày viết: 2026-11-05, cập nhật 2026-11-26. Trạng thái: bản thiết kế, chưa có code agent và API. Mục tiêu: sản phẩm deploy cho người dùng thật, ra MVP trước rồi cập nhật dần. **Kiến trúc này chạy local trước bằng `docker compose`; phần deploy lên cloud đã chốt GCP (mục 13, Terraform ở `infra/`).**
 >
 > **Quan hệ với các tài liệu khác.** `AI_Interview_Trainer_Blueprint.md` vẫn là nguồn sự thật về việc sản phẩm *làm gì*. `docs/TECHNICAL_DESIGN.md` giải thích cơ chế GenAI bên trong từng bước. Tài liệu này mô tả hệ thống *chạy thật*: thành phần nào chạy ở đâu, dữ liệu đi qua những đâu, bảo mật, scale, cách chạy local và phương án deploy cloud. Blueprint và TECHNICAL_DESIGN đã được cập nhật cho khớp với tài liệu này.
 
 **Các quyết định đã chốt (2026-11-26)**
 
 1. **Làm sản phẩm hoàn chỉnh chạy local trước** bằng `docker compose up` (bốn dịch vụ `frontend`, `interviewer`, `evaluator`, `postgres`); chạy ổn rồi mới deploy.
-2. **Cloud chưa chốt: AWS hoặc GCP.** Mọi phụ thuộc hạ tầng đi qua cổng trong `src/ports/` (`SessionStore`, `SealedStore`, `TaskQueue`, cùng `LLMClient`, `SpeechToText`, `EmbeddingClient`). Agent và API không import SDK của cloud; chọn cloud nào thì chỉ thêm adapter cho cloud đó.
+2. **Cloud đã chốt: GCP, region `asia-east1` (chốt GCP 2026-12-10; đổi từ Singapore sang Đài Loan 2026-12-13 vì rẻ hơn).** Mọi phụ thuộc hạ tầng đi qua cổng trong `src/ports/` (`SessionStore`, `SealedStore`, `TaskQueue`, cùng `LLMClient`, `SpeechToText`, `EmbeddingClient`). Agent và API không import SDK của cloud; đổi cloud thì chỉ thêm adapter cho cloud đó.
 3. **Database là PostgreSQL** cho cả local và cloud (AWS RDS hoặc GCP Cloud SQL). Một instance, hai database (`interview` và `sealed`), hai role (`interviewer_app`, `evaluator_app`). Thay cho Firestore của bản 2026-11-05.
-4. **Hàng đợi việc nền ở local là bảng `jobs` trong PostgreSQL** (`SELECT ... FOR UPDATE SKIP LOCKED`), thay cho Cloud Tasks. Hàng đợi trên cloud là điểm còn mở (mục 13.3).
+4. **Hàng đợi việc nền ở local là bảng `jobs` trong PostgreSQL** (`SELECT ... FOR UPDATE SKIP LOCKED`), là nguồn sự thật. Trên GCP bảng này vẫn là outbox, Cloud Tasks và Cloud Scheduler chỉ đánh thức `evaluator` (mục 13.3).
 5. **Xóa dữ liệu sau 24 giờ** bằng cột `expires_at` và job dọn mỗi giờ trong `evaluator`. Không còn lớp TTL dự phòng của Firestore.
 
 **Các quyết định giữ từ 2026-11-05 (đã chỉnh theo quyết định trên)**
@@ -39,7 +39,7 @@
 10. [Chạy local bằng docker compose](#10-chạy-local-bằng-docker-compose)
 11. [CI và phát hành](#11-ci-và-phát-hành)
 12. [Giám sát và xử lý sự cố](#12-giám-sát-và-xử-lý-sự-cố)
-13. [Deploy lên cloud (chưa chốt AWS hay GCP)](#13-deploy-lên-cloud-chưa-chốt-aws-hay-gcp)
+13. [Deploy lên GCP](#13-deploy-lên-gcp)
 14. [Điểm còn mở](#14-điểm-còn-mở)
 
 ---
@@ -60,7 +60,7 @@ Chạy local trước bằng `docker compose`, gồm bốn dịch vụ:
 
 State phiên lưu ở PostgreSQL và tự xóa sau 24 giờ. Việc chạy lâu (lập kế hoạch, chấm điểm) đi qua cổng `TaskQueue`; bản local là bảng `jobs`. CI chạy trên GitHub Actions (ruff, pytest, gitleaks, build Docker) và không phụ thuộc cloud.
 
-Khi bản local chạy ổn mới deploy lên cloud. Cloud chưa chốt (AWS hoặc GCP): vì mọi thứ đi qua cổng nên chỉ cần thêm adapter, và mục 13 có bảng đối chiếu từng thành phần giữa hai cloud.
+Khi bản local chạy ổn mới deploy lên cloud. Cloud đã chốt là GCP (mục 13): vì mọi thứ đi qua cổng nên chỉ có adapter Cloud Tasks và ứng dụng HTTP của `evaluator` là riêng cho GCP; cuối mục 13 có bảng đối chiếu AWS làm tham khảo.
 
 ## 2. Tech stack
 
@@ -78,14 +78,14 @@ Khi bản local chạy ổn mới deploy lên cloud. Cloud chưa chốt (AWS ho�
 | Frontend (phục vụ và proxy) | Container `frontend`: nginx phục vụ bản build của Vite, chuyển tiếp `/api/**` sang `interviewer`, gắn header bảo mật | Đề xuất | Khi dev dùng `npm run dev` (Vite proxy). Header bảo mật khai trong `nginx.conf`. Khi lên cloud: mục 13 |
 | Chạy backend | Container `interviewer` (FastAPI, Agent 2) và `evaluator` (Agent 1), chạy bằng `docker compose` | Đã chốt | Cùng một Dockerfile, khác lệnh khởi động. Không dùng VM |
 | Database | **PostgreSQL**, một instance, hai database `interview` và `sealed`, hai role `interviewer_app` và `evaluator_app` | Đã chốt (2026-11-26) | Local chạy trong `docker compose`; cloud dùng AWS RDS hoặc GCP Cloud SQL. Cùng phiên bản major giữa các môi trường |
-| Hàng đợi | Cổng `TaskQueue`; bản local là bảng `jobs` (`plan`, `score`, `purge`) lấy bằng `FOR UPDATE SKIP LOCKED` | Đề xuất | Việc chạy lâu không giữ request. Hàng đợi trên cloud là điểm còn mở (mục 13.3) |
-| Lịch chạy | Vòng lặp dọn dữ liệu hết hạn mỗi giờ trong `evaluator` | Đề xuất | Không cần cron ngoài khi chạy local. Trên cloud có thể dùng scheduler của cloud gọi thay |
+| Hàng đợi | Cổng `TaskQueue`; bản local là bảng `jobs` (`plan`, `score`, `purge`) lấy bằng `FOR UPDATE SKIP LOCKED` | Đề xuất | Việc chạy lâu không giữ request. Trên GCP: bảng `jobs` là outbox, Cloud Tasks và Scheduler đánh thức `evaluator` (mục 13.3) |
+| Lịch chạy | Vòng lặp dọn dữ liệu hết hạn mỗi giờ trong `evaluator` | Đề xuất | Không cần cron ngoài khi chạy local. Trên GCP, Cloud Scheduler gọi `/internal/sweep` mỗi giờ (13.3) |
 | Bí mật | Local: file `.env` (không commit). Cloud: Secret Manager (GCP) hoặc AWS Secrets Manager | Đã chốt | `.env.example` là mẫu |
-| Chống bot | Token chống bot kiểm tra lúc tạo phiên (reCAPTCHA hoặc dịch vụ tương đương) | Đề xuất, chưa chốt dịch vụ | Local tắt bằng cấu hình. Chốt khi chọn cloud (mục 14) |
+| Chống bot | Token chống bot kiểm tra lúc tạo phiên (reCAPTCHA hoặc dịch vụ tương đương) | Đề xuất, chưa chốt dịch vụ | Local và GCP hiện tắt bằng cấu hình (`BOT_CHECK_ENABLED=false`); chưa làm (mục 14) |
 | Biên mạng (giai đoạn 2) | Load balancer + WAF của cloud được chọn | Chỉ khi lên cloud | Bật khi có người dùng thật (mục 13.5) |
 | Giám sát | Local: `docker compose logs` (log JSON) và truy vấn SQL. Cloud: dịch vụ log, chỉ số, ngân sách của cloud được chọn | Đã chốt hướng | Mục 12 và 13.6 |
-| Hạ tầng dạng code | Terraform, **chỉ khi đã chọn cloud** | Đã chốt công cụ, chưa có cloud | Người dùng tự chạy `apply` |
-| CI/CD | CI: GitHub Actions (ruff, pytest, gitleaks, build Docker), độc lập với cloud. CD: để sau khi chốt cloud | Đã chốt CI | Cloud mà có thể đăng nhập không khóa thì dùng (OIDC), không có file khóa dài hạn |
+| Hạ tầng dạng code | Terraform (`infra/`), GCP | Đã chốt, đã có mã | Người dùng tự chạy `apply` |
+| CI/CD | CI: GitHub Actions (ruff, pytest, gitleaks, build Docker), độc lập với cloud. CD lên GCP: để sau (mục 13.4) | Đã chốt CI | Cloud mà có thể đăng nhập không khóa thì dùng (OIDC), không có file khóa dài hạn |
 | Kiểm thử | pytest, ruff; frontend: ESLint, Vitest | Đã chốt backend, frontend là đề xuất | Bộ eval trong `eval/` |
 | Dọn transcript | **Không có ở MVP** | Đã chốt | Nâng cấp bằng `term_corrections` trong lời gọi Agent 2 nếu cần |
 
@@ -94,7 +94,7 @@ Khi bản local chạy ổn mới deploy lên cloud. Cloud chưa chốt (AWS ho�
 | Việc | Thư viện / công cụ |
 | --- | --- |
 | Server và kiểm tra dữ liệu | `fastapi`, `uvicorn`, `pydantic` v2, `pydantic-settings`, `python-multipart` |
-| Truy cập PostgreSQL | `psycopg` 3 (kết nối async, `psycopg_pool`), SQL viết tay trong adapter, không ORM (đề xuất); công cụ migration schema chọn sau (mục 14). Chỉ adapter trong `src/adapters/` được import driver |
+| Truy cập PostgreSQL | `psycopg` 3 (kết nối async, `psycopg_pool`), SQL viết tay trong adapter, không ORM (đề xuất); migration bằng file SQL đánh số và `scripts.migrate` (10.5). Chỉ adapter trong `src/adapters/` được import driver |
 | Gọi LLM/STT | SDK của provider *(chưa chốt)* hoặc `httpx`; thử lại bằng `tenacity`; chạy song song bằng `asyncio.gather` + `asyncio.Semaphore` |
 | Đọc CV | `pymupdf` (PDF), `python-docx` (DOCX, MIT), `pylatexenc` (TEX, MIT), đều mở từ bytes trong bộ nhớ |
 | Ẩn PII | `re`, `presidio-analyzer`, `presidio-anonymizer` (kèm model spaCy tiếng Anh cỡ nhỏ/vừa), `underthesea` |
@@ -211,12 +211,13 @@ Dockerfile                  # ảnh dùng chung cho interviewer và evaluator
 docker/postgres/init/       # script khởi tạo database, role và áp migration lần đầu (mục 10.5)
 migrations/                 # file SQL đánh số của hai database (interview, sealed)
 .env.example                # mẫu biến môi trường (.env không commit)
-infra/                      # Terraform, chỉ tạo khi đã chọn cloud (mục 13)
+infra/                      # Terraform GCP: bootstrap/, modules/app_stack/, envs/{staging,prod}/ (mục 13)
+firebase.json               # Firebase Hosting: rewrite /api/** sang Cloud Run, header bảo mật (mục 13.4)
 eval/                       # leakage_test, scoring_consistency, fairness_test, stt_benchmark, load_test
 tests/                      # unit test, không gọi API thật
 ```
 
-Các port trong `ports/` là chỗ để quyết định sau: chọn provider LLM/STT nào thì chỉ thêm một adapter, logic agent giữ nguyên. Adapter giả (`FakeLLM`, `FakeSTT`, `InMemorySessionStore`, `InMemoryTaskQueue`) dùng cho unit test và load test; test tích hợp dùng PostgreSQL thật trong container. Khi chọn cloud, thêm adapter mới (ví dụ hàng đợi của cloud) mà không sửa agent hay API.
+Các port trong `ports/` là chỗ để quyết định sau: chọn provider LLM/STT nào thì chỉ thêm một adapter, logic agent giữ nguyên. Adapter giả (`FakeLLM`, `FakeSTT`, `InMemorySessionStore`, `InMemoryTaskQueue`) dùng cho unit test và load test; test tích hợp dùng PostgreSQL thật trong container. Adapter Cloud Tasks (`TASK_DISPATCHER=cloud_tasks`) là phần riêng của GCP, thêm vào mà không sửa agent hay API.
 
 ## 5. Dữ liệu và vòng đời dữ liệu
 
@@ -266,7 +267,7 @@ Trình duyệt không bao giờ kết nối PostgreSQL. Chỉ `interviewer` và 
 1. Người dùng bấm "Xóa dữ liệu của tôi ngay": xóa ngay phần ở `interview`; `interviewer` thêm job `purge` để `evaluator` xóa phần ở `sealed` (7.11).
 2. Job dọn mỗi giờ trong `evaluator`: chạy `DELETE ... WHERE expires_at < now()` trên cả hai database, tức chậm nhất khoảng 1 giờ sau mốc 24 giờ. Không còn lớp TTL dự phòng của nền tảng, nên job dọn là cơ chế duy nhất cho lời hứa "xóa sau 24 giờ": phải có cảnh báo khi job không chạy (mục 12.3).
 
-`expires_at` được đặt bằng thời điểm kết thúc buổi + 24 giờ. Phiên bỏ dở thì tính từ lần hoạt động cuối + 24 giờ.
+`expires_at` được đặt bằng thời điểm kết thúc buổi + 24 giờ. Phiên bỏ dở thì tính từ lần hoạt động cuối + 24 giờ. Con số này là `SESSION_TTL_HOURS`. Trên GCP, database tắt từ 00:15 đến 07:45 (13.3) nên Terraform đặt `SESSION_TTL_HOURS = 16`: phiên hết hạn lúc đêm được xóa ở lượt dọn 8h sáng, vẫn trong vòng 24 giờ.
 
 **Bản sao lưu.** Cố ý **không** sao lưu dữ liệu phiên, vì đây là dữ liệu tạm và đã hứa xóa. Chạy local thì volume `pgdata` không được sao lưu. Trên cloud, PostgreSQL managed thường bật sao lưu tự động theo mặc định, nên phải tắt hoặc đặt thời hạn giữ ngắn hơn lời hứa 24 giờ; nếu không tắt được thì ghi rõ trong chính sách quyền riêng tư (mục 13.1 và 14).
 
@@ -320,7 +321,7 @@ RETURNING *;
 - `evaluator` hỏi bảng mỗi 1–2 giây khi rảnh (có thể thay bằng `LISTEN/NOTIFY` sau). Số job chạy song song là `WORKER_CONCURRENCY` (đề xuất 2 ở local), đóng vai van giãn tải của mục 9.
 - Mọi handler idempotent: kiểm tra `status` của phiên trước khi làm (7.5, 7.9).
 
-Điểm còn mở: trên cloud có thể giữ nguyên hàng đợi PostgreSQL (chạy được trên cả hai cloud, nhưng `evaluator` phải chạy liên tục nên có chi phí cố định) hoặc viết adapter Cloud Tasks / SQS để `evaluator` scale về 0 (mục 13.3).
+Trên GCP (đã chốt) `evaluator` chạy như HTTP app scale về 0: bảng `jobs` giữ vai outbox, Cloud Tasks gọi `/internal/tasks/drain` và Cloud Scheduler gọi `/internal/sweep` mỗi giờ (mục 13.3). Các đoạn trên mô tả bản local (vòng lặp `python -m src.worker.main`).
 
 ### 6.3. Trạng thái phiên
 
@@ -399,7 +400,7 @@ Việc này chạy một lần trên máy dev, không nằm trong luồng của 
 
 1. OCR 45 trang ảnh ra markdown, LLM soạn nháp `concept_questions.json`, người duyệt keys/traps (TECHNICAL_DESIGN, Bước 0).
 2. `scripts/ingest_notes.py` dựng index RAG (embedding `.npy` + BM25 + metadata JSON) vào `data/vector_db/`. Kho không phải điều kiện để hệ thống chạy: kho còn rỗng thì mọi rubric là `generated`.
-3. Index chứa keys/traps nên là dữ liệu niêm phong. Chạy local: thư mục `data/vector_db/` được mount **chỉ vào `evaluator`** (chế độ chỉ đọc); dịch vụ `interviewer` không mount nó. Lên cloud: index nằm trong ảnh Docker của `evaluator` ở registry private, hoặc ở một nơi lưu trữ private mà `evaluator` tải về lúc khởi động (điểm còn mở, mục 14).
+3. Index chứa keys/traps nên là dữ liệu niêm phong. Chạy local: thư mục `data/vector_db/` được mount **chỉ vào `evaluator`** (chế độ chỉ đọc); dịch vụ `interviewer` không mount nó. Trên GCP: index nằm ở bucket GCS private, mount chỉ đọc vào `evaluator` (mục 13.4).
 
 ### 7.2. An mở trang web
 
@@ -834,6 +835,7 @@ Khi làm giao diện có thể thay `frontend` bằng `npm run dev` (Vite, cổn
 | `SEALED_DATABASE_URL` | **Chỉ `evaluator`** | Role `evaluator_app`, database `sealed`. `interviewer` không nhận biến này |
 | `LLM_PROVIDER`, `LLM_API_KEY`, `AGENT1_MODEL`, `AGENT2_MODEL`, `EXTRACTOR_MODEL` | `interviewer` (Agent 2, trích CV), `evaluator` (Agent 1) | Gemini; tên model do người dùng chọn |
 | `STT_PROVIDER`, `STT_API_KEY` | `interviewer` | |
+| `SERVICE_OPEN_HOUR`, `SERVICE_CLOSE_HOUR`, `SERVICE_LAST_SESSION_MINUTES` | `interviewer` | Giờ mở cửa theo giờ Việt Nam (13.3). Để trống hai biến đầu thì mở cả ngày (mặc định ở local) |
 | `BYOK_ENABLED`, `BYOK_ENCRYPTION_KEY` | `interviewer`, `evaluator` | Chế độ khóa API của người dùng (8.5). Mặc định `false`. Bật thì bắt buộc có `BYOK_ENCRYPTION_KEY` (≥ 16 ký tự, cùng giá trị ở hai dịch vụ; tạo bằng `python -c "import secrets; print(secrets.token_hex(32))"`). Đây là bí mật: không commit, trên cloud để trong Secret Manager |
 | `INTERVIEW_TIME_LIMIT_MINUTES`, `MAX_MAIN_QUESTIONS` | `interviewer`, `evaluator` | Trần thời gian (để trống = không giới hạn, mặc định) và trần câu chính (mặc định 10) |
 | `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_CACHE_DIR`, `VECTOR_DB_DIR` | `evaluator` | `Xenova/bge-m3` (INT8) qua `fastembed`; đường dẫn trỏ vào các volume ở 10.4 |
@@ -915,7 +917,7 @@ Các điểm sau khác với phần mô tả ở trên (code là nguồn sự th
 - **Docker và CI** (vòng sửa 2): `UV_COMPILE_BYTECODE=1` và cache uv khi build; các luật buổi phỏng vấn và cấu hình LLM gom bằng anchor YAML. CI có service `postgres:17.12` (xác thực `trust`, mật khẩu role ngẫu nhiên sinh lúc chạy), chạy `docker/postgres/init/01_*.sh`, `scripts.migrate` và `pytest -m db`, kèm job `docker build` không đẩy lên registry.
 - **Mọi lỗi xác thực phiên** (thiếu hoặc sai cookie, id lệch đường dẫn, phiên không tồn tại hay hết hạn) đều trả 401 `session_unauthorized` cùng một thông báo, để không lộ phiên nào đang tồn tại.
 - **Chống bot chưa có**: `BOT_CHECK_ENABLED=true` làm `interviewer` không khởi động (14).
-- **Một image dùng chung** cho `interviewer` và `evaluator` (kèm `fastembed` dù `interviewer` không nạp); tách nhóm dependency để sau (14).
+- **Hai image từ một Dockerfile** (hai target `interviewer` và `evaluator`, compose và CI chỉ định rõ): extra `evaluator` trong `pyproject.toml` (`fastembed`, `numpy`, `rank-bm25`, `rapidfuzz`) chỉ nằm trong image `evaluator`. Image `interviewer` vẫn có `numpy` và `onnxruntime` vì `pymupdf` kéo theo. Image tên `ai-interview-trainer-interviewer:local` và `ai-interview-trainer-evaluator:local`.
 
 
 ## 11. CI và phát hành
@@ -925,10 +927,10 @@ Các điểm sau khác với phần mô tả ở trên (code là nguồn sự th
 | Sự kiện | Chạy gì | Đích |
 | --- | --- | --- |
 | PR vào `develop` hoặc `main` | Kiểm tra (11.2) | Không deploy |
-| Push vào `develop` (sau khi merge PR) | Kiểm tra, build ảnh | Chưa deploy cho tới khi chốt cloud (13) |
-| Người dùng gắn tag `vX.Y.Z` trên `main` | Kiểm tra, build ảnh, tạo GitHub Release | Chưa deploy cho tới khi chốt cloud |
+| Push vào `develop` (sau khi merge PR) | Kiểm tra, build ảnh | Chưa deploy: CD lên GCP làm sau (13.4) |
+| Người dùng gắn tag `vX.Y.Z` trên `main` | Kiểm tra, build ảnh, tạo GitHub Release | Chưa deploy: CD lên GCP làm sau (13.4) |
 
-Khi đã chốt cloud, push vào `develop` deploy **staging** và tag `v*` deploy **production** (mục 13.4 mô tả phương án GCP). Production chỉ được deploy khi chính người dùng gắn tag. Đây là chốt chặn thủ công, đúng nguyên tắc commit/push do người dùng làm.
+Khi làm CD lên GCP, push vào `develop` deploy **staging** và tag `v*` deploy **production** (mục 13.4). Production chỉ được deploy khi chính người dùng gắn tag. Đây là chốt chặn thủ công, đúng nguyên tắc commit/push do người dùng làm.
 
 ### 11.2. Các job kiểm tra (độc lập với cloud)
 
@@ -939,7 +941,7 @@ Khi đã chốt cloud, push vào `develop` deploy **staging** và tag `v*` deplo
 - `frontend`: `npm ci`, lint, kiểm tra kiểu, Vitest, build.
 - `docker`: build ảnh `interviewer`, `evaluator`, `frontend` và quét bằng Trivy (không push); kiểm tra `docker compose config`.
 - `compose-smoke` (đề xuất): `docker compose up -d` với `FakeLLM`/`FakeSTT`, chờ khỏe, gọi `GET /healthz` và kiểm tra `interviewer` không đọc được `sealed`.
-- `infra`: `terraform fmt`, `validate`, `plan` — chỉ khi đã có thư mục `infra/` (sau khi chốt cloud).
+- `infra`: `terraform fmt`, `validate`, `plan` — chạy trên `infra/` (đã có; chỉ `fmt` và `validate`, `apply` do người dùng chạy).
 
 ### 11.3. CD để sau
 
@@ -998,153 +1000,181 @@ Local chưa có hệ thống cảnh báo: xem log và truy vấn `jobs` bằng t
 | `evaluator` lỗi hàng loạt | Job `failed` liên tục, job `queued` tồn | Dừng `evaluator` (`docker compose stop evaluator`); job vẫn nằm trong bảng `jobs` | Sửa lỗi, bật lại `evaluator`; các job đang chờ vẫn còn |
 | Job dọn dữ liệu không chạy | Có dòng quá `expires_at` hơn 2 giờ | Kiểm tra log `evaluator`; chạy tay `DELETE ... WHERE expires_at < now()` trên cả hai database bằng role có quyền | Sửa nguyên nhân; thêm kiểm tra vào cảnh báo (12.3) |
 
-## 13. Deploy lên cloud (chưa chốt AWS hay GCP)
+## 13. Deploy lên GCP
 
-Mục này gom mọi thứ phụ thuộc cloud. Chưa chốt AWS hay GCP, nên đây là **phương án**, không phải thiết kế cuối: có bảng đối chiếu hai cloud (13.2), chi tiết rút gọn của phương án GCP lấy từ bản thiết kế 2026-11-05 (13.4) và phác phương án AWS (13.8).
+Mục này gom mọi thứ phụ thuộc cloud. **Đã chốt GCP, region `asia-east1` (2026-12-13). Chỉ dựng một môi trường prod**, staging là tùy chọn. Hạ tầng dựng bằng Terraform trong `infra/` (hướng dẫn từng bước cho người dùng ở `infra/README.md`); `firebase.json` ở gốc repo cấu hình Firebase Hosting. Cuối mục còn một bảng đối chiếu AWS làm tham khảo (13.8).
 
 ### 13.1. Điều kiện và nguyên tắc
 
 - **Chỉ deploy khi bản local chạy ổn:** một buổi phỏng vấn trọn vẹn, `leakage_test` đạt, test cô lập database đạt (10.6, 11.2).
-- **Không đổi code agent hay API.** Agent và API không import SDK của cloud; chọn cloud nào thì chỉ thêm adapter (ví dụ hàng đợi của cloud) và viết hạ tầng.
-- **Cô lập rubric giữ nguyên:** hai database và hai role như local, `REVOKE CONNECT ... FROM PUBLIC`; thêm lớp: mỗi dịch vụ chỉ đọc được secret của mình, tức `SEALED_DATABASE_URL` chỉ có quyền đọc cho danh tính của `evaluator`.
-- **PostgreSQL managed:** đặt trong mạng riêng, không có địa chỉ công khai, bắt buộc TLS, chạy đúng script khởi tạo như 10.5 (bằng role chủ sở hữu, do người dùng chạy một lần), tắt hoặc rút ngắn sao lưu tự động dưới 24 giờ (hoặc ghi rõ trong chính sách quyền riêng tư, 5.2).
-- **`evaluator` chạy liên tục** nếu giữ hàng đợi PostgreSQL (13.3), nên không scale về 0.
-- **Hạ tầng dựng bằng Terraform; người dùng tự chạy `terraform apply`**, vì lệnh này tạo tài nguyên thật và phát sinh chi phí. Terraform chỉ tạo "vỏ" secret; giá trị do người dùng tự thêm, nên không nằm trong state hay repo.
+- **Không đổi logic agent hay API.** Agent và API không import SDK của cloud: phần phụ thuộc GCP chỉ nằm ở adapter Cloud Tasks (`src/adapters/cloud_tasks_notifier.py`, chọn bằng `TASK_DISPATCHER=cloud_tasks`) và ứng dụng HTTP của `evaluator` (`src/worker/http_app.py`).
+- **Cô lập rubric giữ nguyên:** hai database và hai role như local, `REVOKE CONNECT ... FROM PUBLIC`; thêm lớp: mỗi dịch vụ chỉ đọc được secret của mình, tức `sealed-database-url` và bucket index RAG chỉ có quyền đọc cho `evaluator-sa`.
+- **PostgreSQL managed:** Cloud SQL chỉ có Private IP, bắt buộc TLS, hai database `interview` và `sealed`, hai role `interviewer_app` và `evaluator_app` do job `db-init` tạo (không do Terraform, để mật khẩu không nằm trong state). **Tắt sao lưu và PITR** để giữ cam kết xóa sau 24 giờ.
+- **BYOK bật mặc định** ở staging và prod (`BYOK_ENABLED=true`): người dùng tự nhập khóa Gemini (bắt buộc) và Groq (tùy chọn), server không trả tiền LLM/STT (8.5). Chống bot chưa có (`BOT_CHECK_ENABLED=false`).
+- **Terraform: người dùng tự chạy `terraform apply`**, vì lệnh này tạo tài nguyên thật và phát sinh chi phí. Terraform chỉ tạo "vỏ" secret; giá trị do người dùng tự thêm bằng `gcloud secrets versions add`, nên không nằm trong state hay repo.
 
-### 13.2. Bảng đối chiếu GCP và AWS
+### 13.2. Kiến trúc scale-to-zero
 
-| Thành phần | GCP | AWS | Ghi chú |
-| --- | --- | --- | --- |
-| Chạy container `interviewer` | Cloud Run | ECS Fargate hoặc App Runner | `interviewer` là dịch vụ HTTP |
-| Chạy container `evaluator` (vòng lặp liên tục, không có cổng) | Cloud Run (cần CPU luôn cấp phát và ít nhất một bản sao; kiểm tra lại loại phù hợp) | ECS Fargate service (App Runner đòi cổng HTTP nên kém hợp) | Cần từ 4 GiB RAM. Kiểm tra lại khả năng từng dịch vụ trước khi chốt |
-| PostgreSQL | Cloud SQL for PostgreSQL | RDS for PostgreSQL (hoặc Aurora PostgreSQL) | Cùng phiên bản major với local; hai database, hai role |
-| Mạng riêng tới database | VPC, Cloud SQL private IP, connector hoặc Auth Proxy | VPC, subnet riêng, security group chỉ cho `interviewer` và `evaluator` | Không có địa chỉ công khai |
-| Hàng đợi | Giữ bảng `jobs`; hoặc Cloud Tasks | Giữ bảng `jobs`; hoặc SQS | Điểm còn mở, 13.3 |
-| Lịch chạy job dọn | Vòng lặp trong `evaluator`; hoặc Cloud Scheduler | Vòng lặp trong `evaluator`; hoặc EventBridge Scheduler | Mặc định là vòng lặp trong `evaluator` |
-| Secrets | Secret Manager | AWS Secrets Manager | Mỗi dịch vụ chỉ đọc secret của mình |
-| Hosting frontend | Firebase Hosting (CDN, rewrite `/api/**`), hoặc Cloud Storage + Cloud CDN | S3 + CloudFront | Giới hạn thời gian request khác nhau, xem 13.4 |
-| WAF và biên mạng | Cloud Armor + External Application Load Balancer | AWS WAF (gắn CloudFront hoặc ALB) | 13.5 |
-| Chống bot khi tạo phiên | reCAPTCHA Enterprise (có thể qua Firebase App Check) | AWS WAF CAPTCHA hoặc Bot Control (hoặc reCAPTCHA) | Chốt khi chọn cloud (mục 14) |
-| Registry ảnh Docker | Artifact Registry | ECR | Registry private |
-| CI đăng nhập không khóa | Workload Identity Federation | GitHub OIDC + IAM role | Không có file khóa dài hạn trong GitHub |
-| Log và chỉ số | Cloud Logging, Cloud Monitoring, Error Reporting | CloudWatch Logs, CloudWatch Alarms | 13.6 |
-| Ngân sách | Cloud Billing Budgets | AWS Budgets | Đặt ngay từ đầu |
-| State Terraform | Bucket Cloud Storage | Bucket S3 (kèm khóa state) | |
-| Region gần Việt Nam | `asia-southeast1` (Singapore) | `ap-southeast-1` (Singapore) | Kiểm tra lại dịch vụ nào có ở region đó |
+```mermaid
+flowchart LR
+    U(["Trình duyệt"]) --> FH["Firebase Hosting<br/>project.web.app<br/>file tĩnh, header bảo mật"]
+    FH -->|"rewrite /api/**<br/>(cookie __session, 60 s)"| I["Cloud Run interviewer<br/>min 0, ingress ALL"]
+    I -->|"tạo task rỗng"| CT["Cloud Tasks"]
+    CT -->|"POST /internal/tasks/drain (OIDC)"| E["Cloud Run evaluator<br/>min 0, ingress INTERNAL_ONLY"]
+    CS["Cloud Scheduler<br/>0 0,8-23 * * *"] -->|"POST /internal/sweep (OIDC)"| E
+    E -->|"task hẹn giờ khi job thử lại"| CT
+    I -->|"Private IP + TLS<br/>interviewer_app"| SQL[("Cloud SQL PG17<br/>interview + sealed")]
+    E -->|"evaluator_app"| SQL
+    E --- GCS[("GCS mount<br/>index RAG (ro), cache model (rw)")]
+    SM[["Secret Manager<br/>quyền theo từng secret"]] -.-> I
+    SM -.-> E
+```
 
-### 13.3. Hàng đợi trên cloud (điểm còn mở)
-
-| Phương án | Ưu | Nhược |
-| --- | --- | --- |
-| **A. Giữ bảng `jobs` trong PostgreSQL** | Không có adapter mới; giống hệt local; thêm job nằm cùng transaction với đổi trạng thái; chạy được trên cả hai cloud | `evaluator` phải chạy liên tục (chi phí cố định, không scale về 0); phải tự lo thử lại và job treo (đã có ở 6.2) |
-| **B. Adapter Cloud Tasks (GCP) hoặc SQS (AWS)** | `evaluator` có thể scale về 0 khi không có việc; thử lại và giới hạn song song do dịch vụ lo | Thêm adapter và IAM; Cloud Tasks đẩy việc bằng HTTP nên `evaluator` phải có endpoint kèm xác thực OIDC (khác bản local), SQS thì `evaluator` vẫn phải poll; mất tính nguyên tử "đổi trạng thái + thêm việc" (cần mẫu outbox hoặc chấp nhận có thể mất việc rồi bù bằng quét) |
-
-Đề xuất: bắt đầu bằng phương án A cho MVP, chuyển sang B nếu chi phí chạy `evaluator` liên tục không chấp nhận được. Chưa chốt.
-
-### 13.4. Phương án GCP (rút gọn từ bản 2026-11-05)
-
-**Project và region.** Ba project: `<prefix>-ops` (Artifact Registry, bucket Terraform state, Workload Identity Pool cho GitHub), `<prefix>-staging`, `<prefix>-prod`. Region `asia-southeast1`.
-
-**Chạy container (Cloud Run), cấu hình ban đầu đề xuất:**
+Cả `interviewer` và `evaluator` đều `min_instance_count = 0`. Khoản phí cố định chính là Cloud SQL (13.7). Hiện chỉ dựng prod; nếu thêm staging thì dùng một GCP project riêng.
 
 | | `interviewer` | `evaluator` |
 | --- | --- | --- |
-| CPU / RAM | 1 vCPU / 1–2 GiB | 2–3 GiB RAM (nạp `Xenova/bge-m3` INT8 ~570 MB), 2 vCPU đề xuất |
-| Concurrency | 20 | 10 |
-| Số bản sao tối thiểu | 0 ở staging; chuyển 1 khi có người dùng thật | 1 (nếu giữ hàng đợi PostgreSQL, cần CPU luôn cấp phát) |
-| Số bản sao tối đa | 3 (trần chi phí, chỉnh theo ngân sách) | 2 |
-| Timeout request | 60 giây (khớp giới hạn rewrite của Firebase Hosting) | Không áp dụng nếu không nhận request |
-| Ingress | `all` (giai đoạn 1), `internal-and-cloud-load-balancing` (giai đoạn 2) | `internal` |
-| Khởi động | CPU boost bật; nạp model nặng một lần lúc khởi động | Nạp index RAG và model một lần lúc khởi động |
+| Lệnh chạy | `uvicorn src.api.main:app --port 8080 --no-access-log --no-proxy-headers` | `uvicorn src.worker.http_app:app --port 8080 --no-access-log --no-proxy-headers` |
+| CPU / RAM | 1 vCPU / 1 GiB (nâng 2 GiB nếu Presidio/spaCy thiếu RAM) | 2 vCPU / 3 GiB (nạp `Xenova/bge-m3` INT8 ~570 MB) |
+| Concurrency | 20 | nhỏ (mặc định 2), vì mỗi request chạy job LLM nặng |
+| Số bản sao | 0 đến 2 | 0 đến 1 |
+| Timeout request | 60 giây (khớp rewrite của Firebase Hosting) | 300 giây |
+| Ingress | `INGRESS_TRAFFIC_ALL`, `allUsers` có `run.invoker` (Firebase rewrite không mang danh tính Google) | `INGRESS_TRAFFIC_INTERNAL_ONLY`, không có `allUsers`; chỉ `tasks-invoker-sa` và `scheduler-invoker-sa` có `run.invoker` |
+| Mạng | Direct VPC Egress, `PRIVATE_RANGES_ONLY` (chỉ dải riêng của Cloud SQL đi qua VPC; gọi LLM/STT ra internet trực tiếp, không cần Cloud NAT) | như `interviewer` |
+| Image | Artifact Registry, target Dockerfile `interviewer` | Artifact Registry, target Dockerfile `evaluator` |
+| Môi trường thế hệ chạy | gen2 | gen2 (bắt buộc cho volume GCS) |
 
-**Cloud SQL for PostgreSQL.** Private IP, kết nối bằng Cloud SQL connector hoặc Auth Proxy, tắt sao lưu tự động (hoặc rút ngắn), hai database `interview` và `sealed`, hai user `interviewer_app` và `evaluator_app`. Chuỗi kết nối nằm trong Secret Manager: `api-sa` chỉ có `secretAccessor` trên secret của `SESSION_DATABASE_URL` (role `interviewer_app`); chỉ `worker-sa` đọc được secret của `SEALED_DATABASE_URL`.
+### 13.3. Hàng đợi: bảng `jobs` làm outbox, Cloud Tasks và Scheduler đánh thức `evaluator`
 
-**Hosting frontend và CDN (Firebase Hosting).**
-- Rewrite `/api/**` sang Cloud Run `interviewer`; request qua rewrite bị cắt ở 60 giây (lý do việc chạy lâu phải đi nền); Hosting chỉ chuyển tiếp cookie tên `__session` xuống backend (vì thế tên cookie giữ nguyên ở mọi môi trường).
-- Header bảo mật khai trong `firebase.json` (tương đương `nginx.conf` ở local), thêm `Strict-Transport-Security`.
-- Chống bot: Firebase App Check + reCAPTCHA Enterprise, token gửi trong header khi tạo phiên.
-- Cần kiểm tra region `asia-southeast1` có hỗ trợ rewrite Firebase → Cloud Run.
+Cloud Run chỉ giữ CPU khi đang có request, nên `evaluator` không chạy vòng lặp nền (`python -m src.worker.main`) mà chạy như HTTP app. Bảng `jobs` trong PostgreSQL **vẫn là nguồn sự thật** (mẫu outbox): `interviewer` thêm job cùng transaction với đổi trạng thái phiên như local, rồi đẩy thêm một task rỗng sang Cloud Tasks để đánh thức `evaluator`.
 
-**Danh tính (service account), đề xuất:**
-
-| Service account | Quyền |
+| Thành phần | Việc làm |
 | --- | --- |
-| `api-sa` | Kết nối Cloud SQL (client); đọc secret LLM/STT và `SESSION_DATABASE_URL`; (nếu chọn Cloud Tasks) tạo task và `actAs` trên `tasks-invoker-sa` |
-| `worker-sa` | Kết nối Cloud SQL; đọc secret LLM, `SESSION_DATABASE_URL`, `SEALED_DATABASE_URL` |
-| `tasks-invoker-sa` | Chỉ khi chọn Cloud Tasks: quyền `run.invoker` trên `evaluator` |
-| `deployer-staging-sa` | Deploy staging; chỉ dùng được khi Workload Identity Federation xác nhận request đến từ nhánh `develop` của đúng repo |
-| `deployer-prod-sa` | Deploy production; chỉ dùng được khi request đến từ tag `v*` của đúng repo |
+| Cloud Tasks (queue `asia-east1`, giới hạn tốc độ và số task đồng thời theo biến, thử lại có backoff) | Gọi `POST <evaluator>/internal/tasks/drain` bằng OIDC của `tasks-invoker-sa`. Task không mang dữ liệu: `evaluator` tự lấy job đến hạn từ bảng `jobs` (`SKIP LOCKED`) |
+| `evaluator` | Khi một job được hẹn thử lại (backoff) thì tự tạo task hẹn giờ (`scheduleTime`), nên không phải gọi `drain` định kỳ |
+| Cloud Scheduler `0 0,8-23 * * *` (`Asia/Ho_Chi_Minh`; mở cả ngày thì `0 * * * *`) | Gọi `POST <evaluator>/internal/sweep` bằng OIDC của `scheduler-invoker-sa`: dọn dữ liệu hết hạn (cơ chế duy nhất giữ cam kết xóa sau 24 giờ), đặt lại job treo, xử lý nốt job đến hạn |
+| Cloud Scheduler 07:45 và 00:15 | Gọi Cloud SQL Admin API bật/tắt instance (`activationPolicy`) bằng `sql-scheduler-sa`, role tùy chỉnh chỉ có quyền `cloudsql.instances.get` và `cloudsql.instances.update` |
 
-Không service account nào có file khóa JSON. Workload Identity Federation chỉ cần tên provider và email service account (không phải bí mật, lưu dạng biến của repo).
+**Giờ mở cửa 8h–24h (chốt 2026-12-13, để giảm tiền máy database).** `interviewer` nhận `SERVICE_OPEN_HOUR=8`, `SERVICE_CLOSE_HOUR=24` và tự tính trạng thái theo giờ Việt Nam, không hỏi database:
 
-**Terraform** (khi chọn GCP): `infra/bootstrap/` (chạy tay một lần: bucket state, Artifact Registry, WIF pool), `infra/modules/` (`cloud_run_service`, `cloud_sql`, `iam`, `secrets`, `firebase`, `monitoring`, `budget`, `edge`, và `tasks_and_scheduler` nếu chọn phương án B), `infra/envs/{staging,prod}/`. Quy trình: bootstrap tay; mỗi PR sửa `infra/` chạy `terraform fmt -check`, `validate`, `plan` (đăng kết quả lên tóm tắt job); **người dùng tự chạy `terraform apply`**, staging trước, production sau; `.gitignore` thêm `.terraform/`, `*.tfstate*`, `*.tfvars` nhạy cảm.
+- `open`: hoạt động bình thường.
+- `closing` (`SERVICE_LAST_SESSION_MINUTES` phút cuối, mặc định 60): `POST /api/v1/sessions` trả `503 service_closing`, phiên đang chạy vẫn tiếp tục.
+- `closed`: mọi API trả `503 service_closed`, trừ `/healthz` và `/api/v1/config`. Giao diện đọc khung giờ từ `/api/v1/config` để hiện thông báo.
 
-**CD (GitHub Actions):**
-- *Staging (push vào `develop`):* đăng nhập qua WIF bằng `deployer-staging-sa`; build ảnh, push Artifact Registry, tag bằng commit SHA; `gcloud run deploy` cho `interviewer` và `evaluator` theo digest; `firebase deploy --only hosting` lên site staging; smoke test (`GET /healthz`, tải trang chủ, gọi một endpoint đọc).
-- *Production (tag `v*`):* kiểm tra commit của tag nằm trên `main`; đăng nhập bằng `deployer-prod-sa`; build và push ảnh theo số phiên bản; deploy revision mới với `--no-traffic` và smoke test qua URL của tag; chuyển 100% traffic (giai đoạn sau: canary 10% rồi 100%); deploy Hosting production; tạo GitHub Release.
-- *Rollback:* `gcloud run services update-traffic interviewer --to-revisions=<revision-cũ>=100` (tương tự `evaluator`), mất vài giây; frontend rollback trong console Firebase Hosting. Migration schema phải tương thích ngược một phiên bản (11.3).
+Container khởi động lúc đóng cửa thì chưa mở kết nối database, đợi request đầu tiên sau giờ mở cửa. Cách đổi giờ, bật tay ban đêm: `infra/README.md`, mục 4b.
+
+Mất task (hoặc `interviewer` chết giữa chừng sau khi ghi job) không mất việc: job nằm trong bảng và được vòng `sweep` mỗi giờ vớt lại. `drain` idempotent nên task bị gọi lặp là an toàn. Lệnh chặn: Cloud Run không thể bị gọi từ internet ở `evaluator` vì ingress nội bộ; Cloud Tasks và Cloud Scheduler được phép gọi nó theo quy tắc ingress nội bộ của Cloud Run (kiểm lại khi apply thật, xem `infra/README.md`, mục 9).
+
+### 13.4. Chi tiết GCP
+
+**Firebase Hosting (`firebase.json` ở gốc repo).**
+- Phục vụ `frontend/dist` ở `https://<project>.web.app`; rewrite `/api/**` sang Cloud Run `interviewer` (region `asia-east1`), mọi đường khác về `/index.html`.
+- Header bảo mật khai trong `firebase.json` (CSP chép nguyên từ `frontend/nginx.conf`, thêm `Strict-Transport-Security`); `/assets/**` cache một năm bất biến, `index.html` luôn `no-cache`. Response của `/api/**` do Cloud Run trả, đã có `Cache-Control: no-store`.
+- **Cookie `__session`**: Hosting chỉ chuyển cookie có đúng tên này xuống Cloud Run; app đã dùng tên này.
+- **Timeout rewrite 60 giây**: việc lâu phải chạy nền ở `evaluator`; Cloud Run `interviewer` đặt `timeout = 60s`.
+- `ALLOWED_ORIGINS` của `interviewer` phải là `https://<project>.web.app` (kèm `.firebaseapp.com` nếu dùng), `COOKIE_SECURE=true`.
+- **`TRUSTED_PROXY_HOPS`** phải khớp số proxy phía trước (Firebase Hosting và Google Front End; module Terraform đặt 2). Đây là ước đoán, **phải đo thực tế** sau khi deploy (cách đo ở `infra/README.md`, mục 5), nếu không rate limit theo IP sẽ sai.
+- **Rủi ro chấp nhận ở bản MVP: gọi thẳng URL `*.run.app` của `interviewer`** (chốt 2026-12-13). `interviewer` mở công khai để Firebase Hosting gọi được, nên ai biết URL `run.app` cũng gọi được mà không qua Hosting. Đường này ít proxy hơn `TRUSTED_PROXY_HOPS`, nên client giả được `X-Forwarded-For` và né giới hạn tần suất theo IP.
+  - Hậu quả còn lại: tạo được nhiều phiên rác, làm đầy phòng chờ (người dùng thật nhận `503`) và tốn tài nguyên Cloud Run, Cloud SQL. Đường này không mở thêm quyền đọc rubric hay phiên của người khác.
+  - Vì sao chấp nhận: `BYOK_ENABLED=true` và server không giữ khóa LLM/STT nên không ai tiêu được tiền API của dự án; `interviewer_max_instances` và `evaluator_max_instances` chặn trần số bản sao Cloud Run.
+  - **Điều kiện phải giữ:** `enable_llm_api_key_secret = false` và `enable_stt_api_key_secret = false`. Muốn tắt BYOK hoặc cấp khóa server thì phải bịt đường này trước.
+  - Hướng xử lý: thử `default_uri_disabled = true` trước khi gửi link cho người dùng (`infra/README.md`, mục 9); khi có nhiều người dùng thật thì dùng load balancer + Cloud Armor (13.5).
+- Chống bot (reCAPTCHA Enterprise qua Firebase App Check) **chưa làm**: `BOT_CHECK_ENABLED=false`.
+
+**Cloud SQL for PostgreSQL 17.** Private IP (qua Private Service Access), `ssl_mode = ENCRYPTED_ONLY`, không sao lưu, cờ `log_statement=none` và tắt log câu lệnh chậm (tham số có thể chứa nội dung), `deletion_protection` bật ở prod. Kết nối bằng TCP + TLS (`sslmode=require`) và mật khẩu role, không dùng Auth Proxy nên không cấp `roles/cloudsql.client`. Laptop không vào được Private IP, nên role và migration chạy bằng hai Cloud Run Job nằm trong VPC: `db-init` (tạo role, phân quyền CONNECT, kiểm lại ma trận quyền; chạy một lần rồi tắt) và `migrate` (`scripts.migrate`, role `postgres`).
+
+**Index RAG và cache model trên GCS (mount vào `evaluator`).** Bucket `vector_db` (đọc, mount `/app/data/vector_db`, kèm `project_probing_patterns.json` ở gốc, `PROBING_PATTERNS_FILE` trỏ vào đó) và bucket `fastembed-cache` (đọc ghi, mount `/app/data/cache/fastembed`, khớp `EMBEDDING_CACHE_DIR`). Cả hai private, uniform access, chặn public. `interviewer-sa` không có quyền gì trên hai bucket.
+
+**IAM và secret theo từng dịch vụ.** Không service account nào có owner/editor hay khóa JSON; quyền đọc secret cấp ở mức từng secret, không ở mức project.
+
+| Service account | Secret được đọc | Quyền khác |
+| --- | --- | --- |
+| `interviewer-sa` | `interviewer-session-database-url`, `rate-limit-ip-salt`, `byok-encryption-key` (+ `llm-api-key`, `stt-api-key` nếu bật). **Không** có `sealed-database-url` | `cloudtasks.enqueuer` trên queue; `iam.serviceAccountUser` trên `tasks-invoker-sa` |
+| `evaluator-sa` | `evaluator-session-database-url`, `sealed-database-url`, `byok-encryption-key` (+ `llm-api-key` nếu bật; + `rate-limit-ip-salt` khi `APP_ENV=production`, vì `Settings` đòi biến này cho mọi dịch vụ) | `storage.objectViewer` trên bucket index, `storage.objectUser` trên bucket cache; `cloudtasks.enqueuer` trên queue; `iam.serviceAccountUser` trên `tasks-invoker-sa` |
+| `tasks-invoker-sa`, `scheduler-invoker-sa` | không | `run.invoker` chỉ trên service `evaluator` |
+| `migrate-sa` | `migrate-interview-database-url`, `migrate-sealed-database-url` (role chủ sở hữu) | không |
+| `db-init-sa` (chỉ khi bật job) | `db-admin-password`, `db-interviewer-password`, `db-evaluator-password` | không |
+
+`session-database-url` được tách thành `interviewer-session-database-url` và `evaluator-session-database-url` vì hai dịch vụ dùng hai role database khác nhau.
+
+**Terraform và quy trình.** `infra/bootstrap/` (chạy tay một lần, backend local: bucket state, Artifact Registry, Workload Identity Federation cho GitHub Actions với service account CI chỉ đẩy image), `infra/modules/app_stack/` (toàn bộ hạ tầng một môi trường), `infra/envs/{staging,prod}/` (backend GCS, `terraform.tfvars.example`). Mỗi môi trường apply hai pha (`deploy_workloads`): pha 1 dựng nền và vỏ secret, rồi bạn thêm secret version, pha 2 mới tạo Cloud Run vì Cloud Run từ chối secret chưa có phiên bản. Thứ tự đầy đủ: bootstrap, build và đẩy hai image, apply pha 1, upload index và cache lên GCS, đặt mật khẩu `postgres`, thêm secret, apply pha 2, chạy `db-init`, chạy `migrate`, `firebase deploy --only hosting`, kiểm tra. Mỗi PR sửa `infra/` chạy `terraform fmt -check`, `validate`; **người dùng tự chạy `terraform apply`**, dựng thẳng prod rồi tự kiểm trước khi gửi link.
+
+**CD (chưa làm, chốt 2026-12-13: deploy bằng tay).** Bootstrap đã dựng sẵn Workload Identity Federation (không có file khóa dài hạn) và service account CI mới chỉ có quyền đẩy image. Nếu sau này làm CD thì thêm service account deploy cho staging (nhánh `develop`) và prod (tag `v*`), build ảnh, đẩy Artifact Registry theo digest, `gcloud run deploy` rồi `firebase deploy --only hosting`. Rollback: `gcloud run services update-traffic interviewer --to-revisions=<revision-cũ>=100` (tương tự `evaluator`); frontend rollback trong console Firebase Hosting. Migration schema phải tương thích ngược một phiên bản (11.3).
 
 ### 13.5. Biên mạng giai đoạn 2: load balancer + WAF
 
-**Lỗ hổng của giai đoạn 1:** để CDN của cloud chuyển được request tới `interviewer`, dịch vụ `interviewer` phải cho truy cập ẩn danh. Ai biết địa chỉ trực tiếp của dịch vụ thì gọi thẳng được, bỏ qua tầng CDN. Lúc này chỉ còn chống bot và rate limit trong ứng dụng chặn kiểu gọi đó.
+**Lỗ hổng của giai đoạn 1:** để Firebase Hosting chuyển được request tới `interviewer`, dịch vụ này phải cho truy cập ẩn danh (`allUsers` có `run.invoker`). Ai biết địa chỉ trực tiếp của Cloud Run thì gọi thẳng được, bỏ qua tầng Hosting. Lúc này chỉ còn chống bot (chưa làm) và rate limit trong ứng dụng chặn kiểu gọi đó.
 
-**Giai đoạn 2 thay đổi (GCP, tương tự trên AWS):**
-- API chạy qua tên miền riêng `api.<domain>` → load balancer → dịch vụ chạy container. GCP: External Application Load Balancer + serverless NEG → Cloud Run; ingress của Cloud Run đổi thành `internal-and-cloud-load-balancing`. AWS: ALB hoặc CloudFront trước ECS, security group chỉ nhận từ đó.
-- WAF gắn vào load balancer: luật rate-based ban theo IP, bộ luật dựng sẵn (SQL injection, XSS, LFI…), quản lý bot, chặn theo quốc gia nếu cần. GCP: Cloud Armor (kèm reCAPTCHA Enterprise). AWS: AWS WAF.
-- Frontend vẫn ở CDN (`app.<domain>`). CORS của API chỉ cho phép đúng `app.<domain>` kèm credentials. Cookie đổi sang `Domain=api.<domain>`.
+**Giai đoạn 2 thay đổi:**
+- API chạy qua tên miền riêng `api.<domain>` → External Application Load Balancer + serverless NEG → Cloud Run; ingress của Cloud Run đổi thành `internal-and-cloud-load-balancing`.
+- Cloud Armor gắn vào load balancer: luật rate-based ban theo IP, bộ luật dựng sẵn (SQL injection, XSS, LFI…), quản lý bot (kèm reCAPTCHA Enterprise).
+- Frontend vẫn ở Firebase Hosting (`app.<domain>`). CORS của API chỉ cho phép đúng `app.<domain>` kèm credentials. Cookie đổi sang `Domain=api.<domain>` (hết lý do giữ tên `__session`).
 - Hết luôn giới hạn 60 giây và chuyện response bị gom của rewrite.
 
-Chi phí thêm đáng kể (cũ ước "vài chục USD mỗi tháng", chỉ là ước tính, phải kiểm giá). Module Terraform viết sẵn từ đầu, bật bằng một biến.
+Chi phí thêm đáng kể (ước vài chục USD mỗi tháng, chỉ là ước tính, phải kiểm giá). Chưa có trong `infra/`; viết thêm module khi có người dùng thật.
 
 ### 13.6. Giám sát và cảnh báo trên cloud
 
-- Log: container ghi JSON ra stdout, dịch vụ log của cloud tự đọc (Cloud Logging hoặc CloudWatch Logs), giữ 30 ngày theo mặc định; log request của nền tảng (IP, user agent) ghi rõ trong chính sách quyền riêng tư (5.2).
-- Chỉ số và cảnh báo email theo bảng 12.3, dựng bằng log-based metrics và chỉ số có sẵn của dịch vụ chạy container và của PostgreSQL managed (CPU, kết nối, dung lượng đĩa). Có uptime check cho `/healthz` và trang chủ.
+- Log: container ghi JSON ra stdout, Cloud Logging tự đọc, giữ 30 ngày theo mặc định; log request của nền tảng (IP, user agent) ghi rõ trong chính sách quyền riêng tư (5.2).
+- Chỉ số và cảnh báo email theo bảng 12.3, dựng bằng log-based metrics và chỉ số có sẵn của Cloud Run, Cloud Tasks và Cloud SQL (CPU, kết nối, dung lượng đĩa). Có uptime check cho `/healthz` và trang chủ. Chưa có trong `infra/`.
 - Dashboard: tỉ lệ hoàn thành, CSAT, độ trễ, token và chi phí mỗi phiên, tuổi job `queued`.
-- Ngân sách: ngưỡng cảnh báo 50%, 90%, 100%, và giới hạn chi tiêu bên provider LLM/STT.
-- Audit log quản trị của cloud (bật sẵn trên GCP qua Cloud Audit Logs; trên AWS bật CloudTrail).
+- Ngân sách: Cloud Billing Budgets ngưỡng 50%, 90%, 100% (chưa có trong `infra/`, đặt tay trong console), và giới hạn chi tiêu bên provider LLM/STT.
+- Audit log quản trị: Cloud Audit Logs bật sẵn.
 
 ### 13.7. Chi phí
 
-Các con số dưới đây chỉ là hướng ước tính; **phải kiểm giá hiện hành của từng cloud trước khi chốt**, tài liệu này không đưa con số chính xác.
+Giá niêm yết ở `asia-east1`, tra ngày 2026-12-13, chưa gồm thuế; **phải kiểm giá hiện hành trước khi apply**. Bảng chi tiết hơn ở `infra/README.md`, mục 8.
 
 | Hạng mục | Ước tính | Ghi chú |
 | --- | --- | --- |
 | Chạy local | Không tốn tiền hạ tầng | Chỉ tốn chi phí LLM và STT |
-| LLM + STT | **Phần lớn chi phí** | TECHNICAL_DESIGN ước tính khoảng 1–2 USD mỗi buổi với phương án Claude. Đo lại bằng log token khi đã chọn provider |
-| PostgreSQL managed (Cloud SQL hoặc RDS) | **Phí cố định hàng tháng**, tính cả khi không có người dùng | Khác Firestore (chỉ tính theo lượng dùng, có hạn mức miễn phí). Chọn cỡ instance nhỏ nhất cho MVP; staging có thể dừng ngoài giờ nếu dịch vụ cho phép |
-| Container `interviewer` | Có thể scale về 0, trả theo dùng | Có khởi động lạnh vài giây |
-| Container `evaluator` | Phí cố định nếu giữ hàng đợi PostgreSQL (chạy liên tục, từ 4 GiB RAM) | Phương án B (13.3) cho phép scale về 0 |
-| Hosting frontend, secrets, registry, log | Thường nhỏ | Kiểm hạn mức miễn phí hiện hành |
-| Load balancer + WAF (giai đoạn 2) | Đáng kể (cũ ước vài chục USD mỗi tháng) | Chỉ bật khi có người dùng thật |
+| LLM + STT | **Phần lớn chi phí vận hành** | Với BYOK, người dùng tự trả |
+| Cloud SQL | **Khoản cố định chính**, tính theo giờ máy bật | Prod `db-f1-micro` mở 8h–24h khoảng 7 USD/tháng, gồm đĩa SSD 10 GB (mở cả ngày 9,4 USD). Máy chỉ nhận 25 kết nối; `DB_POOL_MAX_SIZE=5` nên tối đa dùng 20 |
+| Cloud Run `interviewer`, `evaluator` | Gần 0 khi không có lưu lượng | `min_instance_count = 0`; có khởi động lạnh (vài giây với `interviewer`, lâu hơn với `evaluator` vì nạp model) |
+| Cloud Tasks, Cloud Scheduler, Secret Manager, GCS, Artifact Registry, Firebase Hosting | Nhỏ, thường trong hạn mức miễn phí | Kiểm hạn mức hiện hành |
+| Load balancer + Cloud Armor (giai đoạn 2) | Đáng kể (ước vài chục USD mỗi tháng) | Chỉ bật khi có người dùng thật |
 
 Đặt budget alert ngay từ ngày đầu và đặt giới hạn chi tiêu bên provider LLM/STT.
 
-### 13.8. Phương án AWS (phác, chưa thiết kế chi tiết)
+### 13.8. Bảng đối chiếu AWS (tham khảo)
 
-Giữ nguyên kiến trúc ở mục 3 và nguyên tắc ở 13.1. Thành phần đề xuất theo bảng 13.2: ECS Fargate cho `interviewer` và `evaluator` (hai service, `evaluator` không có load balancer), RDS for PostgreSQL trong subnet riêng (security group chỉ nhận từ hai service), AWS Secrets Manager (`SEALED_DATABASE_URL` chỉ có trong task role của `evaluator`), S3 + CloudFront cho frontend với đường `/api/**` chuyển tới ALB của `interviewer`, AWS WAF, ECR, GitHub OIDC + IAM role cho CD, CloudWatch cho log và cảnh báo, region `ap-southeast-1`. Việc cần làm khi chọn AWS: viết `infra/` Terraform cho AWS, cấu hình CD (staging, production, rollback bằng cách đổi task definition), quyết định hàng đợi (13.3), và kiểm lại chi tiết từng dịch vụ.
+GCP là cloud đã chọn. Bảng dưới chỉ để tham khảo nếu sau này cần chuyển; chưa có Terraform hay adapter cho AWS.
+
+| Thành phần | GCP (đang dùng) | AWS tương đương |
+| --- | --- | --- |
+| Chạy container | Cloud Run (`interviewer`, `evaluator`) | ECS Fargate (`evaluator` không có cổng công khai) hoặc App Runner |
+| PostgreSQL | Cloud SQL, Private IP | RDS for PostgreSQL trong subnet riêng |
+| Hàng đợi, lịch | Cloud Tasks + Cloud Scheduler (outbox `jobs`) | SQS hoặc EventBridge Scheduler (SQS thì `evaluator` phải poll) |
+| Secrets | Secret Manager | AWS Secrets Manager |
+| Hosting frontend | Firebase Hosting | S3 + CloudFront |
+| WAF, biên mạng | Cloud Armor + External ALB | AWS WAF (CloudFront hoặc ALB) |
+| Chống bot | reCAPTCHA Enterprise (App Check) | WAF CAPTCHA hoặc Bot Control |
+| Registry | Artifact Registry | ECR |
+| CI đăng nhập không khóa | Workload Identity Federation | GitHub OIDC + IAM role |
+| Log, cảnh báo | Cloud Logging, Monitoring | CloudWatch |
+| State Terraform | Bucket GCS | Bucket S3 |
+| Region | `asia-east1` | `ap-east-2` |
 
 ## 14. Điểm còn mở
 
 | Việc | Ảnh hưởng tới |
 | --- | --- |
-| **Chọn cloud: AWS hay GCP** | Toàn bộ mục 13, adapter, Terraform, chi phí |
-| **Chọn hàng đợi trên cloud:** giữ bảng PostgreSQL hay Cloud Tasks / SQS | 13.3; `evaluator` chạy liên tục hay scale về 0, chi phí cố định |
-| **Terraform cho cloud được chọn** (chưa có thư mục `infra/`) | 13.4 hoặc 13.8, CI job `infra` |
-| Kiểm lại lựa chọn LLM (Gemini) và STT (Groq Whisper) bằng mini-eval và STT benchmark (embedding đã chốt: `Xenova/bge-m3` INT8 qua `fastembed` local) | Adapter trong `adapters/`, chi phí, hạn mức (9.2), điều khoản dữ liệu (8.4) |
-| Kích thước ảnh `evaluator` và nơi lưu index, model cho CI và cloud (model embedding `Xenova/bge-m3` INT8 ~570 MB, `evaluator` cần ~2–3 GiB RAM, nạp model mất ~5–6 giây trên CPU; `data/vector_db/` và `ocr_markdown/` bị gitignore nên CI không dựng được index, local dùng volume, cloud đóng gói vào image private hoặc bucket private); tách nhóm dependency theo dịch vụ để ảnh `interviewer` không kéo `fastembed` | Giai đoạn 4, mục 10.4 và 11.2 |
-| Công cụ migration schema PostgreSQL (ví dụ Alembic hay file SQL đánh số) và ai chạy migration trên cloud (role chủ sở hữu, không phải `interviewer_app` hay `evaluator_app`) | 10.5, 11.3 |
-| Dịch vụ chống bot khi tạo phiên (reCAPTCHA, App Check, WAF CAPTCHA…); local tắt | 7.4, 13.2 |
-| Sao lưu của PostgreSQL managed: tắt được hay phải giữ ngắn hơn 24 giờ, và cách ghi vào chính sách quyền riêng tư | 5.2, 13.1 |
-| Cách chạy `evaluator` liên tục trên cloud (có cần cổng `/healthz` cho nền tảng không) | 13.2 |
-| Connection pooler cho PostgreSQL (PgBouncer hoặc proxy của cloud) khi chạy nhiều bản sao | 9.1 |
+| **Chống bot khi tạo phiên** (reCAPTCHA Enterprise qua Firebase App Check, hoặc Cloud Armor); hiện `BOT_CHECK_ENABLED=false` | 7.4, 13.4, 13.5 |
+| **Đo `TRUSTED_PROXY_HOPS` thực tế** sau lần deploy đầu (Terraform đặt 2 là ước đoán) | Rate limit theo IP (7.4), `infra/README.md` mục 5 |
+| **Gọi thẳng `*.run.app` né được rate limit theo IP**: đã chấp nhận cho MVP vì chạy BYOK; thử `default_uri_disabled` trước khi gửi link cho người dùng, bắt buộc xử lý trước khi tắt BYOK | 7.4, 13.4, 13.5 |
+| **Kiểm khi apply thật** (danh sách ở `infra/README.md`, mục 9): ingress nội bộ của `evaluator` cho Cloud Tasks và Scheduler gọi, mount GCS FUSE (uid, symlink của HF cache), thời gian khởi động lạnh của `evaluator`, org policy chặn `allUsers`, cờ database của Cloud SQL, region `asia-east1` cho Firebase rewrite | 13.2, 13.3, 13.4 |
+| Ngân sách (Budgets) và cảnh báo giám sát chưa có trong `infra/`; CD bằng GitHub Actions chưa làm | 13.6, 13.4, 11.3 |
+| Biên mạng giai đoạn 2 (load balancer + Cloud Armor) khi có người dùng thật | 13.5 |
+| Sao lưu Cloud SQL **đã tắt** để giữ cam kết 24 giờ; cần ghi vào chính sách quyền riêng tư cùng log hạ tầng | 5.2, 13.4 |
+| Kiểm lại lựa chọn LLM (Gemini) và STT (Groq Whisper) bằng mini-eval và STT benchmark | Adapter trong `adapters/`, chi phí, hạn mức (9.2), điều khoản dữ liệu (8.4) |
+| Cache model embedding trên GCS FUSE vs đóng gói model vào image `evaluator` (tùy thời gian khởi động lạnh đo được) | 13.2, 13.4 |
+| Connection pooler cho PostgreSQL khi chạy nhiều bản sao (trần kết nối của tier nhỏ) | 9.1 |
 | Bản quyền nguồn thứ 4 ("All rights reserved"): nội dung trích nằm trong index private, không public | Giai đoạn 4 |
 | Giấy phép `python-docx` và `pylatexenc` đều là MIT (python-docx kéo thêm `lxml`, BSD) | Giai đoạn 3 (CV parser) |
 | Giấy phép PyMuPDF là AGPL-3.0; người dùng đã chấp nhận. Dịch vụ web đọc CV trong `interviewer` có thể chịu điều khoản mạng của AGPL; phương án thay là `pypdf` (BSD) | Giai đoạn 3 (CV parser) |
 | Kết quả STT benchmark: có cần bật `term_corrections` không | 7.7, TECHNICAL_DESIGN Bước 5 |
 | Nội dung 5–10 JD mẫu | Form nhập liệu, bộ eval |
-| Tên miền (chỉ khi deploy) | 13.2, 13.5 |
-| Nếu chọn GCP + Firebase Hosting: kiểm tra region `asia-southeast1` có hỗ trợ rewrite sang Cloud Run | 13.4 |
-| Số liệu thật cho các giới hạn (độ dài, rate limit, phòng chờ, số bản sao tối đa) | 7.3, 7.4, 13.4; chỉnh sau load test |
+| Tên miền (chỉ khi dùng domain riêng hoặc giai đoạn 2) | 13.5 |
+| Số liệu thật cho các giới hạn (độ dài, rate limit, phòng chờ, số bản sao tối đa) | 7.3, 7.4, 13.2; chỉnh sau load test |
 | Trọng số 15% của JD-gap đi đâu khi giai đoạn 5 bị bỏ qua (câu hỏi mở trong TECHNICAL_DESIGN) | `scoring.py` |
 | Ngưỡng cho eval đồng thuận (kappa), công bằng và chất lượng phản hồi | Blueprint mục 8; đặt sau lần đo đầu |
