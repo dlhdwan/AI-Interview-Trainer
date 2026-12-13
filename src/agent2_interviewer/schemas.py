@@ -32,7 +32,10 @@ class InterviewerDecision(BaseModel):
     jd_requirements_answered: list[str] = Field(
         default_factory=list,
         max_length=30,
-        description="Id yêu cầu JD mà câu trả lời thực sự đề cập (ví dụ R1); không có thì để rỗng.",
+        description=(
+            "Id yêu cầu JD mà câu trả lời thực sự đề cập (ví dụ R1), kể cả khi ứng viên nói rõ "
+            "là không biết; không có thì để rỗng."
+        ),
     )
     action: ProposedAction = Field(
         description="probe: hỏi vặn; next_main: câu chính mới; end_stage: kết thúc giai đoạn."

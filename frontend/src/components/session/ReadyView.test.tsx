@@ -22,6 +22,13 @@ function makeReadySession(overrides?: Partial<SessionView>): SessionView {
 }
 
 describe("ReadyView", () => {
+  it("báo độ dài buổi theo số chủ đề, không dùng chữ câu chính", () => {
+    render(<ReadyView session={makeReadySession({ max_main_questions: 8 })} />);
+
+    expect(screen.getByText("Tối đa 8 chủ đề")).toBeInTheDocument();
+    expect(screen.queryByText(/câu chính/i)).not.toBeInTheDocument();
+  });
+
   it("hiển thị đúng hai ngôn ngữ mặc định (HR Tiếng Anh, kỹ thuật Tiếng Việt)", () => {
     render(<ReadyView session={makeReadySession({ hr_language: "en", technical_language: "vi" })} />);
 

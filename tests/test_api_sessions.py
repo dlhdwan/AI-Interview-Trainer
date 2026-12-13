@@ -1223,7 +1223,10 @@ def test_question_view_language_follows_hr_and_technical_stages() -> None:
                 _end_decision(jd_ids=["R1"]),
             ],
             ForcedQuestion: [
-                ForcedQuestion(question="How did you avoid data leakage in your pipeline?")
+                ForcedQuestion(question="How did you avoid data leakage in your pipeline?"),
+                ForcedQuestion(question="How do you debug a PyTorch training run?"),
+                ForcedQuestion(question="How do you evaluate that model?"),
+                ForcedQuestion(question="Nếu mô hình kém dần trên production, bạn làm gì trước?"),
             ],
         }
     )

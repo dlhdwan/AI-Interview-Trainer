@@ -1,9 +1,10 @@
 """Bộ điều phối từng lượt của Agent 2: gọi LLM, để luật ép quyết định, trả câu hỏi kế tiếp.
 
 Mỗi lượt `respond` gọi LLM một lần để đánh giá sơ bộ và đề xuất câu hỏi, rồi `src/interview_flow.py`
-quyết định thật (hỏi vặn, câu chính, chuyển giai đoạn hoặc kết thúc). Khi luật ép khác đề xuất,
-câu hỏi lấy từ câu seed dùng được, nếu không có thì gọi LLM lần hai để viết câu cho đúng quyết định.
-Khi sang chủ đề chính mới, câu seed của chủ đề (nếu dùng được) thay câu LLM đề xuất.
+quyết định thật (hỏi vặn, câu chính, chuyển giai đoạn hoặc kết thúc). Khi quyết định khớp đề xuất,
+câu hỏi là câu LLM vừa viết. Khi chuyển giai đoạn hoặc luật ép khác đề xuất, gọi LLM lần hai để
+viết câu cho đúng quyết định. Câu seed chỉ là hướng hỏi tham khảo trong prompt, để câu mới nối mạch
+với câu trả lời trước; riêng câu mở đầu buổi (`start`) dùng nguyên văn seed và không gọi LLM.
 
 Hàm của module này không sửa state đầu vào. Lỗi ở bất kỳ bước nào thì raise và người gọi giữ state
 cũ (lượt vẫn đang chờ). Không có câu hỏi dự phòng cứng.
@@ -50,6 +51,7 @@ from src.interview_flow import (
     language_for_stage,
     record_answer,
     start_interview,
+    uncovered_jd_requirement_ids,
 )
 from src.ports.llm import LLMClient, LLMMessage
 from src.schemas.public import (
@@ -113,11 +115,20 @@ class _Chosen:
 def pick_next_topic(
     state: IsolatedInterviewSessionState, plan: PublicInterviewPlan, stage: Stage
 ) -> TopicPublic | None:
-    """Chủ đề đầu tiên của `stage` (theo thứ tự kế hoạch) chưa có câu chính nào; hết thì None."""
+    """Chủ đề đầu tiên của `stage` (theo thứ tự kế hoạch) chưa có câu chính nào; hết thì None.
+
+    Giai đoạn `jd_gap` chỉ hỏi bù nên bỏ qua chủ đề mà mọi yêu cầu JD của nó đã có câu trả lời (kể
+    cả khi ứng viên nói không biết), để không hỏi lại điều vừa hỏi ở giai đoạn trước.
+    """
     asked = {turn.topic_id for turn in state.turns if turn.kind == "main"}
+    uncovered = set(uncovered_jd_requirement_ids(state))
     for topic in plan.topics:
-        if topic.stage == stage and topic.topic_id not in asked:
-            return topic
+        if topic.stage != stage or topic.topic_id in asked:
+            continue
+        required = topic.jd_requirement_ids
+        if stage == "jd_gap" and required and uncovered.isdisjoint(required):
+            continue
+        return topic
     return None
 
 
@@ -137,7 +148,7 @@ def _seed_is_usable(
     technical_language: Language,
     hr_language: Language,
 ) -> bool:
-    """Seed dùng được khi ngôn ngữ nó được viết khớp ngôn ngữ của giai đoạn đích.
+    """Seed dùng làm hướng hỏi được khi ngôn ngữ nó được viết khớp ngôn ngữ của giai đoạn đích.
 
     Agent 1 viết mọi seed theo `language_for_stage` của giai đoạn mà seed thuộc về (phần HR theo
     `hr_language`, còn lại theo `technical_language`). Seed của một chủ đề hay của một giai đoạn
@@ -326,33 +337,22 @@ class Interviewer:
         if isinstance(flow, ProbeDecision):
             return _Chosen(decision.question, None, forced=False)
         if isinstance(flow, NextMainDecision) and decision.action == "next_main":
-            # Sang chủ đề mới: ưu tiên nguyên văn seed của chủ đề, câu LLM chỉ để dự phòng.
-            seed = next_topic.seed_question if next_topic else None
-            if (
-                next_topic is not None
-                and seed is not None
-                and seed.strip()
-                and _seed_is_usable(
-                    next_topic.stage,
-                    flow.stage,
-                    recorded.technical_language,
-                    recorded.hr_language,
-                )
-            ):
-                return _Chosen(seed, next_topic.topic_id, forced=True)
-            return _Chosen(decision.question, next_topic.topic_id if next_topic else None, False)
-        # Bị ép: tìm câu seed dùng được, không có thì nhờ LLM viết câu theo quyết định đã ép.
+            # Prompt của lời gọi 1 đã có chủ đề gợi ý và hướng hỏi nên dùng thẳng câu LLM viết.
+            return _Chosen(
+                decision.question, next_topic.topic_id if next_topic else None, forced=False
+            )
+        # Bị ép: nhờ LLM viết câu theo quyết định đã ép, kèm câu seed dùng được làm hướng hỏi.
         if isinstance(flow, StageChangeDecision):
             stage, from_stage = flow.to_stage, flow.from_stage
-            topic = pick_next_topic(recorded, plan, stage)
         else:
-            stage, from_stage, topic = flow.stage, None, next_topic
-        topic_id = topic.topic_id if topic else None
-        # `flow.seed_question` là seed của giai đoạn đích; seed chủ đề thuộc giai đoạn của chủ đề.
+            stage, from_stage = flow.stage, None
+        topic = pick_next_topic(recorded, plan, stage)
+        # Seed chủ đề cụ thể hơn nên đi trước; `flow.seed_question` là seed chung của giai đoạn.
         candidates = (
-            (flow.seed_question, stage),
             (topic.seed_question if topic else None, topic.stage if topic else stage),
+            (flow.seed_question, stage),
         )
+        reference_seed: str | None = None
         for seed, seed_stage in candidates:
             if (
                 seed
@@ -361,13 +361,15 @@ class Interviewer:
                     seed_stage, stage, recorded.technical_language, recorded.hr_language
                 )
             ):
-                return _Chosen(seed, topic_id, forced=True)
+                reference_seed = seed.strip()
+                break
         spec = ForcedQuestionSpec(
             stage=stage,
             language=flow.language,
             from_stage=from_stage,
             topic=topic,
             target_jd_requirement_ids=list(flow.target_jd_requirement_ids),
+            reference_seed=reference_seed,
         )
         system, messages = build_forced_question_prompt(plan, recorded, spec)
         tally.used_forced_prompt = True
@@ -379,7 +381,7 @@ class Interviewer:
             _FORCED_MAX_OUTPUT_TOKENS,
             tally,
         )
-        return _Chosen(forced.question, topic_id, forced=True)
+        return _Chosen(forced.question, topic.topic_id if topic else None, forced=True)
 
     def _log(
         self,

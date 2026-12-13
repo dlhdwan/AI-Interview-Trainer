@@ -10,13 +10,10 @@ interface AnswerHistoryProps {
 export function AnswerHistory({ id, entries }: AnswerHistoryProps) {
   return (
     <ol id={id} className="w-full max-w-[820px] text-left">
-      {entries.map((entry) => (
+      {entries.map((entry, index) => (
         <li key={entry.turnId} className="space-y-2 border-t border-night-line py-5">
           <p className="text-base text-night-muted">
-            {STAGE_LABELS[entry.stage]} ·{" "}
-            {entry.kind === "probe"
-              ? `hỏi thêm cho câu ${entry.mainQuestionIndex}`
-              : `câu chính ${entry.mainQuestionIndex}`}
+            Lượt {index + 1} · {STAGE_LABELS[entry.stage]}
           </p>
           <p className="whitespace-pre-wrap break-words font-semibold">{entry.question}</p>
           <p className="whitespace-pre-wrap break-words text-night-muted">{entry.transcript}</p>

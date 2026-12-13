@@ -66,7 +66,7 @@ export function ReadyView({ session }: ReadyViewProps) {
     session.time_limit_seconds !== null ? Math.round(session.time_limit_seconds / 60) : null;
 
   const facts = [
-    { term: "Câu chính", value: `Tối đa ${session.max_main_questions}` },
+    { term: "Độ dài", value: `Tối đa ${session.max_main_questions} chủ đề` },
     { term: "Thời gian", value: limitMinutes !== null ? `${limitMinutes} phút` : "Không giới hạn" },
     { term: "Mỗi lần nói", value: `Tối đa ${STT_MAX_DURATION_SECONDS} giây` },
   ];

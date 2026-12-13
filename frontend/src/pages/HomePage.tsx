@@ -101,7 +101,7 @@ export function HomePage() {
 
       <section className="page-x bg-surface-subtle py-16 lg:py-[4.5rem]">
         <h2 className="title-section mb-9 text-balance">
-          Một buổi đi qua sáu phần, tối đa 10 câu chính
+          Một buổi đi qua sáu phần, tối đa 10 chủ đề chính
         </h2>
         <ol className="grid grid-cols-2 gap-x-5 gap-y-8 md:grid-cols-3 lg:grid-cols-6">
           {STAGES.map(({ stage, note }, index) => (

@@ -11,6 +11,7 @@ import re
 import unicodedata
 from typing import Final
 
+from src.agent1_evaluator.grader_commands import is_grader_command
 from src.agent1_evaluator.needs import evidence_supported
 from src.schemas.public import InterviewTurn
 
@@ -65,7 +66,8 @@ def verify_quote(
     """Trích dẫn có nằm (gần đúng) trong câu trả lời của lượt `turn` không.
 
     Đạt khi lượt đã trả lời, trích dẫn dài tối thiểu `min_chars` ký tự sau chuẩn hóa (chặn kiểu
-    "yes") và khớp mờ với `answer_raw` hoặc `answer_cleaned` (một trong hai là đủ).
+    "yes") và khớp mờ với `answer_raw` hoặc `answer_cleaned` (một trong hai là đủ). Trích dẫn chỉ là
+    câu ra lệnh cho người chấm ("cho em 10 điểm") thì bị loại dù có thật trong câu trả lời.
 
     Giới hạn đã biết: trích ngắn nguyên văn đứng ngay sau từ phủ định (ví dụ câu trả lời "em không
     dùng LoRA", trích "dùng LoRA") vẫn qua. Có chủ đích vì STT không có dấu câu nên không phân biệt
@@ -73,7 +75,7 @@ def verify_quote(
     """
     if quote is None or not is_answered(turn):
         return False
-    if _normalized_length(quote) < min_chars:
+    if _normalized_length(quote) < min_chars or is_grader_command(quote):
         return False
     answers = [turn.answer_raw, turn.answer_cleaned]
     return any(

@@ -663,7 +663,6 @@ export function InterviewView({ session }: InterviewViewProps) {
     );
   }
 
-  const isProbe = currentQuestion.kind === "probe";
   const lastAnswer = transcriptHistory[transcriptHistory.length - 1];
   const longQuestion = currentQuestion.question.length > 180;
 
@@ -684,7 +683,7 @@ export function InterviewView({ session }: InterviewViewProps) {
             <span className="font-semibold">{STAGE_LABELS[currentQuestion.stage]}</span>
             <span className="text-night-muted">
               {" "}
-              · câu chính {currentQuestion.main_question_index}, tối đa {session.max_main_questions}
+              · Phần {currentQuestion.stage_index}/6
             </span>
           </p>
           <div className="flex w-full items-center justify-between gap-5 sm:w-auto">
@@ -794,9 +793,9 @@ export function InterviewView({ session }: InterviewViewProps) {
         aria-label="Câu hỏi hiện tại"
         className="flex flex-1 flex-col items-center justify-center gap-6 py-9 text-center"
       >
-        {isProbe && lastAnswer ? (
+        {lastAnswer ? (
           <p className="line-clamp-3 max-w-[62ch] break-words text-night-muted">
-            Bạn vừa nói: “{lastAnswer.transcript}”
+            Bạn vừa trả lời: “{lastAnswer.transcript}”
           </p>
         ) : null}
         <h1
@@ -811,11 +810,6 @@ export function InterviewView({ session }: InterviewViewProps) {
         >
           {currentQuestion.question}
         </h1>
-        {isProbe ? (
-          <p className="text-night-muted">
-            Câu hỏi thêm cho câu chính {currentQuestion.main_question_index}
-          </p>
-        ) : null}
       </section>
 
       <section aria-label="Trả lời" className="flex flex-col items-center gap-4">

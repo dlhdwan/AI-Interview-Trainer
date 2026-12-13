@@ -25,8 +25,8 @@ from src.schemas.sealed import TopicRubric
 
 PROMPT_VERSIONS: Final[Mapping[str, str]] = {
     "needs": "needs-v1",
-    "planning": "planning-v2",
-    "coverage_patch": "coverage_patch-v1",
+    "planning": "planning-v3",
+    "coverage_patch": "coverage_patch-v2",
     "rubric": "rubric-v1",
     "product_thinking": "product_thinking-v1",
     "public_rewrite": "public_rewrite-v1",
@@ -151,8 +151,19 @@ gần nhau vào một chủ đề.
 viên của chính các nhu cầu chủ đề này phủ, và câu đó thực sự phù hợp để hỏi. Nếu không, để null.
 - `seed_question` (10-500 ký tự): LUÔN viết, kể cả khi đã điền `reuse_question_id`, theo ngôn \
 ngữ của giai đoạn chủ đề đó: chủ đề scenario viết bằng ngôn ngữ phần HR, chủ đề project_deep_dive, \
-skills, technical, jd_gap viết bằng ngôn ngữ kỹ thuật. Khi dùng lại câu kho, viết câu cùng ý với \
-câu kho đó (dịch nếu khác ngôn ngữ).
+skills, technical, jd_gap viết bằng ngôn ngữ kỹ thuật.
+- Văn phong `seed_question`: như một Senior Engineer đang phỏng vấn thật, ngắn gọn, đúng MỘT ý \
+trọng tâm. Tránh kiểu đề kiểm tra sách giáo khoa ("X là gì? Làm sao nhận ra và kể 3 cách khắc \
+phục?").
+- Với project_deep_dive, skills, technical, jd_gap: neo câu hỏi vào một dự án cụ thể trong \
+<cv_projects> hoặc bài toán thực tế của <job_description> khi có liên quan tự nhiên. Ví dụ thay vì \
+"Overfitting là gì?", hỏi "Trong dự án [tên dự án trong CV] của bạn, bạn kiểm tra dấu hiệu mô hình \
+bị overfit bằng cách nào?". Không gán cho ứng viên việc hay công nghệ mà hồ sơ không nêu; không có \
+liên quan tự nhiên thì đặt một bối cảnh thực tế ngắn.
+- Khi điền `reuse_question_id`: `seed_question` phải kiểm tra đúng bản chất kỹ thuật cốt lõi của \
+câu kho đó, nhưng nên diễn đạt lại tự nhiên theo bối cảnh dự án hoặc JD của ứng viên (dịch nếu \
+khác ngôn ngữ), không sao chép nguyên văn câu định nghĩa khô cứng.
+- `seed_question` không được chứa đáp án, danh sách ý cần nói hay tên lỗi sai thường gặp.
 - `probe_hints`: 0-5 gợi ý hỏi xoáy, mỗi gợi ý 5-200 ký tự, chỉ nêu KHÍA CẠNH cần đào sâu (ví dụ \
 "cách chia tập dữ liệu", "lựa chọn metric"). Tuyệt đối không nêu đáp án, không viết kiểu "câu trả \
 lời đúng là...", không liệt kê ý mà ứng viên phải nói. Với project_deep_dive, có thể dựa vào ý \
@@ -239,6 +250,10 @@ Mỗi chủ đề có `name` ngắn gọn trung tính, `stage` (hệ thống s�
 `reuse_question_id` (để null, trừ khi câu trong kho có reusable=true và thuộc đúng nhu cầu đó), \
 `seed_question` (10-500 ký tự) và `probe_hints` (0-5 gợi ý, mỗi gợi ý 5-200 ký tự, chỉ nêu \
 KHÍA CẠNH cần đào sâu, tuyệt đối không nêu đáp án).
+
+Viết `seed_question` ngắn gọn, đúng một ý trọng tâm, tự nhiên như người phỏng vấn thật và gắn với \
+bối cảnh công việc mà yêu cầu JD nêu; tránh câu hỏi định nghĩa kiểu sách giáo khoa và không để lộ \
+đáp án. Khi dùng lại câu kho, giữ đúng bản chất kỹ thuật của câu đó nhưng diễn đạt lại cho tự nhiên.
 """
 
 

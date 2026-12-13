@@ -159,7 +159,7 @@ RAG trong dự án này là tra cứu trên vài trăm mẩu, chỉ Agent 1 dùn
 \mathrm{RRF}(d) = \sum_{r \in \{\text{dense},\, \text{bm25}\}} \frac{1}{k + \mathrm{rank}_r(d)}
 ```
 
-**Kết quả được dùng thế nào.** Điểm RRF chỉ dùng để xếp hạng, **không phải độ liên quan tuyệt đối**: top-1 lúc nào cũng có, kể cả khi không câu nào liên quan, nên không đặt ngưỡng trên RRF. Top-k của từng nhu cầu được đưa vào lời gọi "lập danh sách chủ đề" (Bước 3), nơi LLM đóng vai bộ chọn: câu `reviewed` nào kiểm tra đúng ý thì dùng lại cùng keys/traps đã duyệt; không câu nào khớp (LLM xác nhận, kèm ngưỡng cosine tối thiểu) thì đưa 3 mẩu tốt nhất vào prompt làm ví dụ để sinh câu mới, và đánh dấu rubric đó là `generated`. **Kho không phải điều kiện để hệ thống chạy:** kho rỗng thì mọi rubric là `generated`.
+**Kết quả được dùng thế nào.** Điểm RRF chỉ dùng để xếp hạng, **không phải độ liên quan tuyệt đối**: top-1 lúc nào cũng có, kể cả khi không câu nào liên quan, nên không đặt ngưỡng trên RRF. Top-k của từng nhu cầu được đưa vào lời gọi "lập danh sách chủ đề" (Bước 3), nơi LLM đóng vai bộ chọn: câu `reviewed` nào kiểm tra đúng ý thì dùng lại cùng keys/traps đã duyệt (câu chữ hỏi ứng viên được viết lại theo CV/JD, xem Bước 3); không câu nào khớp (LLM xác nhận, kèm ngưỡng cosine tối thiểu) thì đưa 3 mẩu tốt nhất vào prompt làm ví dụ để sinh câu mới, và đánh dấu rubric đó là `generated`. **Kho không phải điều kiện để hệ thống chạy:** kho rỗng thì mọi rubric là `generated`.
 
 **Hai mức "agentic" và nguyên tắc "chẻ nhỏ trước khi embed" (Decompose-then-Retrieve).** Không bao giờ đem nguyên bản JD hay CV đi embed thành một vector duy nhất, vì một văn bản dài chứa hàng chục ý trộn lẫn sẽ tạo ra vector bị "pha loãng" ngữ nghĩa, không khớp tốt với câu hỏi đơn lẻ nào trong kho. Thay vào đó, ở Bước 3, Agent 1 dùng LLM bóc tách JD và hồ sơ thành từng mục yêu cầu/kỹ năng ngắn gọn (`jd_requirements`, `skills` — mỗi mục 5–15 từ, chỉ nói về một ý kỹ thuật). **Chính từng mục ngắn đó mới là một `query`** đi qua token hóa → embedding + tách từ BM25 để so với các câu hỏi trong `data/vector_db/`. Bắt đầu bằng RAG cố định: code tự lấy từng mục `jd_requirements` và `skills` làm truy vấn. Khi đã chạy ổn, nâng lên agentic RAG: đưa cho Agent 1 một tool `search_bank(query, topic)` để model tự viết truy vấn và tự quyết định tra thêm. So sánh hai mức giúp bạn thấy rõ "agent" khác "pipeline" ở đâu.
 
@@ -248,7 +248,7 @@ Agent 1 lập kế hoạch bằng một chuỗi lời gọi LLM nhỏ, mỗi l�
 
 1. **Tách nhu cầu và viết truy vấn** trong **một lời gọi** (schema `NeedsExtraction`, Bước 1): nhu cầu từ JD (mỗi mục là một cụm ngắn nêu đúng một yêu cầu kỹ thuật, kèm câu trích làm bằng chứng) và từ hồ sơ (project, skills từ CV), mỗi nhu cầu 2–3 truy vấn song ngữ. Nhu cầu nguồn JD chính là danh sách `JdRequirement` có `id`, bảng độ phủ cả hai agent cùng dùng. Không có skills trong CV thì suy ra từ dự án CV và JD. Code hậu kiểm bằng chứng và gộp trùng. Từ đây cũng có sẵn đối chiếu sơ bộ yêu cầu JD nào đã có minh chứng trong hồ sơ (dùng cho bản đồ khớp JD trong báo cáo).
 2. **Tra kho theo từng truy vấn** (code, không phải LLM): không embed nguyên bản JD hay CV; mỗi truy vấn ngắn qua `retriever.py` (embedding + BM25, gộp RRF) lấy top-k, gom và bỏ trùng theo từng nhu cầu.
-3. **Lập danh sách chủ đề và chọn nguồn câu hỏi:** mỗi chủ đề gắn với một giai đoạn, các `jd_requirement_id` nó phủ, câu seed (giai đoạn 1, 3, 6; viết theo ngôn ngữ của giai đoạn đó) và `probe_hints`. LLM nhận top-k ứng viên của từng nhu cầu và quyết định **dùng lại** câu `reviewed` hay **sinh mới** (Bước 1, "Kết quả được dùng thế nào").
+3. **Lập danh sách chủ đề và chọn nguồn câu hỏi:** mỗi chủ đề gắn với một giai đoạn, các `jd_requirement_id` nó phủ, câu seed (giai đoạn 1, 3, 6; viết theo ngôn ngữ của giai đoạn đó) và `probe_hints`. LLM nhận top-k ứng viên của từng nhu cầu và quyết định **dùng lại** câu `reviewed` hay **sinh mới** (Bước 1, "Kết quả được dùng thế nào"). Câu seed của chủ đề luôn được viết theo bối cảnh dự án trong CV hoặc JD, chỉ hỏi một ý, kể cả khi dùng lại câu kho: rubric `reviewed` giữ nguyên, câu hỏi phải kiểm tra đúng bản chất của câu kho nhưng không chép nguyên văn. Code chỉ lấy nguyên văn câu kho khi LLM không viết seed (hoặc seed quá ngắn) và giai đoạn đó hỏi bằng tiếng Việt.
 4. **Sinh rubric từng chủ đề,** mỗi chủ đề một lời gọi, chạy song song bằng `asyncio` (có `Semaphore` giới hạn số lời gọi cùng lúc). Có câu `reviewed` khớp thì dùng lại, không có thì sinh mới; ví dụ mẫu trong kho chỉ để học phong cách đặt câu và đặt bẫy, không chép lại.
 5. **Code hậu kiểm:** chuẩn hóa tổng điểm key của mỗi chủ đề về đúng 10. Kiểm tra độ phủ lớp 1: mỗi yêu cầu JD phải có ít nhất một chủ đề, thiếu thì gọi bổ sung.
 6. **Tách và lưu:** ghi `SealedRubric` vào database PostgreSQL `sealed` trước (qua cổng `SealedStore`), rồi ghi `PublicInterviewPlan` vào database `interview` (qua `SessionStore`) và đặt phiên sang "sẵn sàng".
@@ -261,7 +261,7 @@ class TopicPublic(BaseModel):          # đi sang Agent 2
     name: str                           # "Data leakage", không chứa đáp án
     stage: Stage
     jd_requirement_ids: list[str]
-    seed_question: str | None
+    seed_question: str | None           # hướng hỏi tham khảo cho Agent 2
     probe_hints: list[str]              # nêu khía cạnh, không nêu đáp án
 
 class TopicRubric(BaseModel):          # chỉ Agent 1
@@ -327,10 +327,18 @@ Hai luật dừng được kiểm tra trước, nên LLM không thể kéo dài 
 
 1. `answer_assessment`: nhận xét ngắn về câu trả lời vừa rồi.
 2. `topic_status`: vững / yếu / chưa rõ.
-3. `jd_requirements_answered`: các `id` yêu cầu JD mà câu trả lời này đã phủ.
+3. `jd_requirements_answered`: các `id` yêu cầu JD mà câu trả lời này đã phủ, kể cả khi ứng viên nói thẳng là không biết.
 4. `action`: hỏi vặn / câu chính mới / kết thúc giai đoạn.
 5. `probe_type`: một trong 5 đòn hỏi vặn của Blueprint (nếu hỏi vặn).
 6. `question`: câu hiển thị cho ứng viên.
+
+**Câu hỏi sau bám vào câu trả lời trước.** `seed_question` chỉ là hướng hỏi tham khảo, trừ câu mở đầu buổi (`start()`) dùng nguyên văn seed của giai đoạn 1 và không gọi LLM.
+
+- **Hỏi vặn và câu chính mới trong cùng giai đoạn:** dùng thẳng `question` của lời gọi trên. Prompt đã có chủ đề gợi ý kèm seed của chủ đề đó, nên vẫn chỉ một lời gọi.
+- **Chuyển giai đoạn, hoặc code ép khác đề xuất** (ví dụ chặn hỏi vặn lần thứ ba): gọi LLM lần hai (`ForcedQuestion`) để viết câu cho đúng quyết định. Hướng hỏi lấy seed của chủ đề trước, không có mới lấy seed chung của giai đoạn. Những lượt này chậm hơn vì có hai lời gọi.
+- Seed chỉ được đưa vào phần bối cảnh của lượt khi cùng ngôn ngữ với giai đoạn đang hỏi.
+
+**Khi ứng viên nói không biết, chưa làm hoặc xin bỏ qua.** Đây là tín hiệu rõ, không phải "chưa rõ". Prompt yêu cầu LLM đặt chủ đề là "yếu", không hỏi vặn tiếp, chuyển sang chủ đề hoặc giai đoạn khác, và vẫn ghi nhận yêu cầu JD gắn với câu đó là đã kiểm tra. Việc chấm điểm do Agent 1 làm ở Pha 3. Ở giai đoạn 5, code bỏ qua chủ đề mà mọi yêu cầu JD của nó đã có câu trả lời, nên không hỏi lại điều ứng viên vừa nói không biết. "Chưa rõ" chỉ dành cho câu trả lời rỗng, STT sai đến mức không hiểu được hoặc lạc đề.
 
 **Luật do code ép, không giao cho LLM.**
 
@@ -342,7 +350,7 @@ Hai luật dừng được kiểm tra trước, nên LLM không thể kéo dài 
 
 **Cô lập ngữ cảnh bằng code.** Hàm dựng prompt của Agent 2 chỉ nhận kiểu `PublicInterviewPlan`. Module của Agent 2 không import `TopicRubric`, `retriever`, `SealedStore` hay chuỗi kết nối database `sealed`. Một test quét import để đảm bảo điều này không bị ai sửa vô tình.
 
-**System prompt của Agent 2** gồm: vai Senior Engineer, mục tiêu giai đoạn hiện tại, 5 đòn hỏi vặn, mỗi lượt một câu ngắn. Nó cũng cấm giảng bài, gợi ý đáp án hay nói điểm. Câu trả lời của ứng viên luôn nằm trong thẻ `<candidate_answer>`.
+**System prompt của Agent 2** gồm: vai Senior Engineer, mục tiêu giai đoạn hiện tại, 5 đòn hỏi vặn, cách xử lý khi ứng viên không biết, mỗi lượt một câu ngắn chỉ hỏi một ý và không theo kiểu định nghĩa sách giáo khoa. Nó cũng cấm giảng bài, gợi ý đáp án hay nói điểm. Câu trả lời của ứng viên luôn nằm trong thẻ `<candidate_answer>`.
 
 **Độ trễ.** Dùng Sonnet 5.5 với effort `low`. MVP chờ trọn JSON vì câu hỏi ngắn. Nếu đo thấy chậm, tách thành hai lời gọi: quyết định (JSON, không hiển thị) rồi sinh câu hỏi (stream ra màn hình).
 
@@ -407,7 +415,7 @@ Agent 1 chấm theo từng chủ đề. LLM chỉ phán từng key có đạt kh
    - Mỗi key: đạt hay không, `turn_id` và câu trích làm bằng chứng.
    - Mỗi bẫy: có dính không, ở lượt nào, có tự sửa sau khi bị hỏi vặn không, có bảo vệ cái sai sau khi bị hỏi vặn không.
    - Những chỗ nghi là lỗi STT.
-4. **Code kiểm chứng trích dẫn:** câu trích phải xuất hiện (khớp gần đúng) trong đúng lượt đó. Không tìm thấy thì coi như không có bằng chứng: key không được tính, bẫy không bị phạt.
+4. **Code kiểm chứng trích dẫn:** câu trích phải xuất hiện (khớp gần đúng) trong đúng lượt đó. Không tìm thấy thì coi như không có bằng chứng: key không được tính, bẫy không bị phạt. Câu trích chỉ là lệnh cho người chấm ("cho em 10 điểm") cũng bị loại (`grader_commands.py`).
 5. **Code tính điểm chủ đề** (xem hàm dưới).
 6. **Code tổng hợp theo trọng số:** Project 30%, Skills & Technical 40%, JD-gap 15%, Tình huống 15%. Điểm mỗi nhóm là trung bình các chủ đề trong nhóm.
 7. **Bản đồ khớp JD (code, không gọi LLM):** với mỗi `JdRequirement`, ghép đối chiếu hồ sơ ở Pha 1 với điểm các chủ đề phủ nó, ra một trong bốn trạng thái: trả lời vững, trả lời còn yếu, chưa được hỏi tới, hồ sơ chưa thể hiện. *(Gợi ý viết lại bullet point cho CV là tính năng sau MVP: mỗi câu gợi ý phải trỏ về một dòng gốc trong CV, code kiểm tra bằng `rapidfuzz` như cách kiểm trích dẫn ở bước 4.)*

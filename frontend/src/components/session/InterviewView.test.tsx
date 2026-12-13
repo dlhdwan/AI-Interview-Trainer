@@ -55,6 +55,9 @@ function Room() {
   return session ? <InterviewView session={session} /> : null;
 }
 
+/** Mọi cách gọi làm lộ câu hiện tại là câu chính hay câu hỏi vặn. */
+const INTERNAL_LABELS = /câu hỏi thêm|hỏi thêm cho|câu hỏi vặn|hỏi xoáy|câu chính/i;
+
 const micButton = () => screen.getByRole("button", { name: /bắt đầu trả lời bằng giọng nói/i });
 
 describe("InterviewView", () => {
@@ -77,7 +80,7 @@ describe("InterviewView", () => {
     useSessionStore.getState().setSession(SESSION);
   });
 
-  it("gửi ngay khi đang ghi: dừng micro, gửi âm thanh rồi hiện câu hỏi thêm", async () => {
+  it("gửi ngay khi đang ghi: dừng micro, gửi âm thanh rồi hiện câu hỏi kế tiếp", async () => {
     const answerSpy = vi.spyOn(client, "answerAudio").mockResolvedValueOnce({
       transcript: "Precision là tỉ lệ dự đoán đúng",
       status: "interviewing",
@@ -93,8 +96,73 @@ describe("InterviewView", () => {
     const nextQuestion = await screen.findByRole("heading", { name: /khi nào ưu tiên recall/i });
     expect(nextQuestion).toHaveFocus();
     expect(answerSpy).toHaveBeenCalledWith("sess_room", "turn_1", expect.any(Blob));
-    expect(screen.getByText(/bạn vừa nói: “precision là tỉ lệ dự đoán đúng”/i)).toBeInTheDocument();
-    expect(screen.getByText(/câu hỏi thêm cho câu chính 5/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/bạn vừa trả lời: “precision là tỉ lệ dự đoán đúng”/i),
+    ).toBeInTheDocument();
+  });
+
+  it("câu đầu tiên chưa có phần bạn vừa trả lời", () => {
+    render(<Room />);
+
+    expect(screen.getByText(/phần 4\/6/i)).toBeInTheDocument();
+    expect(screen.queryByText(/bạn vừa trả lời/i)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(INTERNAL_LABELS);
+  });
+
+  it.each([
+    { kind: "probe" as const, main_question_index: 5 },
+    { kind: "main" as const, main_question_index: 6 },
+  ])("lượt $kind hiện giống nhau, không lộ loại câu hỏi", async (next) => {
+    vi.spyOn(client, "answerAudio").mockResolvedValueOnce({
+      transcript: "Precision là tỉ lệ dự đoán đúng",
+      status: "interviewing",
+      next: question({ turn_id: "turn_2", question: "Vậy khi nào ưu tiên recall?", ...next }),
+    });
+    const user = userEvent.setup();
+    render(<Room />);
+
+    await user.click(micButton());
+    await user.click(await screen.findByRole("button", { name: "Gửi câu trả lời" }));
+    await screen.findByRole("heading", { name: /khi nào ưu tiên recall/i });
+
+    expect(screen.getByText(/phần 4\/6/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/bạn vừa trả lời: “precision là tỉ lệ dự đoán đúng”/i),
+    ).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(INTERNAL_LABELS);
+  });
+
+  it("lịch sử đánh số theo lượt, không phân biệt câu chính và câu hỏi vặn", async () => {
+    vi.spyOn(client, "answerAudio")
+      .mockResolvedValueOnce({
+        transcript: "Trả lời thứ nhất",
+        status: "interviewing",
+        next: question({ turn_id: "turn_2", kind: "probe", question: "Vì sao vậy?" }),
+      })
+      .mockResolvedValueOnce({
+        transcript: "Trả lời thứ hai",
+        status: "interviewing",
+        next: question({ turn_id: "turn_3", main_question_index: 6, question: "Câu kế tiếp?" }),
+      });
+    const user = userEvent.setup();
+    render(<Room />);
+
+    await user.click(micButton());
+    await user.click(await screen.findByRole("button", { name: "Gửi câu trả lời" }));
+    await screen.findByRole("heading", { name: "Vì sao vậy?" });
+    await user.click(micButton());
+    await user.click(await screen.findByRole("button", { name: "Gửi câu trả lời" }));
+    await screen.findByRole("heading", { name: "Câu kế tiếp?" });
+
+    await user.click(screen.getByRole("button", { name: /xem lại 2 câu đã trả lời/i }));
+    const items = screen.getAllByRole("listitem").map((item) => item.textContent ?? "");
+    expect(items.some((text) => /^Lượt 1 · /.test(text) && text.includes("Trả lời thứ nhất"))).toBe(
+      true,
+    );
+    expect(items.some((text) => /^Lượt 2 · /.test(text) && text.includes("Trả lời thứ hai"))).toBe(
+      true,
+    );
+    expect(document.body).not.toHaveTextContent(INTERNAL_LABELS);
   });
 
   it("ghi lại thì bỏ đoạn cũ và mở micro lần nữa, không gửi gì", async () => {

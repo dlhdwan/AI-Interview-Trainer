@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from src.adapters.fake_llm import FakeLLM
+from src.adapters.fake_llm import FakeLLM, FakeLLMCall
 from src.agent2_interviewer.interviewer import (
     Interviewer,
     InterviewStep,
@@ -46,6 +46,7 @@ from src.schemas.public import (
 NOW0 = datetime(2026, 11, 28, 9, 0, tzinfo=UTC)
 _EVIDENCE_R1 = "EVIDENCE_GUARD_R1_SECRET_MARKER"
 _EVIDENCE_R2 = "EVIDENCE_GUARD_R2_SECRET_MARKER"
+_T3_FORCED_Q = "Với chatbot RAG của bạn, bạn biết bước truy xuất đang tốt hay tệ bằng cách nào?"
 
 
 def _make_limits(
@@ -220,6 +221,11 @@ def _decision(
     )
 
 
+def _last_context(call: FakeLLMCall) -> str:
+    """Khối bối cảnh ở message cuối (phần sau câu trả lời của ứng viên)."""
+    return call.messages[-1].content.split("</candidate_answer>", maxsplit=1)[1]
+
+
 def _advance_to_technical_t3(
     plan: PublicInterviewPlan,
     limits: FlowLimits,
@@ -232,7 +238,12 @@ def _advance_to_technical_t3(
         _decision(action="end_stage", jd_ids=["R1"] if cover_r1 else [], question=""),
         _decision(action="end_stage", question=""),
     ]
-    forced = [ForcedQuestion(question="How did you split data and avoid leakage in your project?")]
+    # Mỗi lần chuyển giai đoạn đều gọi LLM lần 2 để viết câu nối mạch.
+    forced = [
+        ForcedQuestion(question="How did you split data and avoid leakage in your project?"),
+        ForcedQuestion(question="Bạn xử lý lệch lớp trong chatbot đó bằng PyTorch ra sao?"),
+        ForcedQuestion(question=_T3_FORCED_Q),
+    ]
     fake = FakeLLM(structured_responses={InterviewerDecision: decisions, ForcedQuestion: forced})
     interviewer = Interviewer(
         fake,
@@ -377,8 +388,8 @@ def test_respond_probe_creates_probe_turn_on_same_topic_and_index() -> None:
     assert step.question_turn.question == probe_q
 
 
-def test_third_probe_forced_to_next_main_uses_usable_seed() -> None:
-    """Ca 20a: đòi probe lần 3 bị ép sang next_main, chủ đề kế có seed phù hợp -> 1 lời gọi."""
+def test_third_probe_forced_to_next_main_passes_topic_seed_as_reference() -> None:
+    """Ca 20a: đòi probe lần 3 bị ép sang next_main, seed của chủ đề kế vào prompt lời gọi 2."""
     t4_seed = "Bạn kiểm soát overfitting trong mạng nơ-ron sâu bằng cách nào?"
     plan = _make_plan(t4_seed=t4_seed)
     limits = _make_limits()
@@ -415,6 +426,7 @@ def test_third_probe_forced_to_next_main_uses_usable_seed() -> None:
         )
 
     probe3_q = "Câu hỏi vặn lần 3 không được phép dùng?"
+    forced_q = "Khi huấn luyện mô hình đó, dấu hiệu nào cho bạn biết nó đang học vẹt?"
     fake = FakeLLM(
         structured_responses={
             InterviewerDecision: [
@@ -424,7 +436,8 @@ def test_third_probe_forced_to_next_main_uses_usable_seed() -> None:
                     topic_status="weak",
                     question=probe3_q,
                 )
-            ]
+            ],
+            ForcedQuestion: [ForcedQuestion(question=forced_q)],
         }
     )
     interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
@@ -439,13 +452,14 @@ def test_third_probe_forced_to_next_main_uses_usable_seed() -> None:
         )
     )
 
-    assert forced_step.llm_calls == 1
+    assert forced_step.llm_calls == 2
+    assert fake.calls[1].output_type is ForcedQuestion
+    assert t4_seed in _last_context(fake.calls[1])
     assert forced_step.forced is True
     assert forced_step.question_turn is not None
     assert forced_step.question_turn.kind == "main"
     assert forced_step.question_turn.topic_id == "T4"
-    assert forced_step.question_turn.question == t4_seed
-    assert forced_step.question_turn.question != probe3_q
+    assert forced_step.question_turn.question == forced_q
 
 
 def test_third_probe_forced_to_next_main_calls_forced_llm_when_no_seed() -> None:
@@ -525,31 +539,37 @@ def test_third_probe_forced_to_next_main_calls_forced_llm_when_no_seed() -> None
     assert forced_step.question_turn.question != probe3_q
 
 
-def test_end_stage_skills_to_technical_uses_t3_seed_without_second_call() -> None:
-    """Ca 21: rời skills sang technical dùng luôn seed tiếng Việt của T3, chỉ 1 lời gọi LLM."""
+def test_end_stage_skills_to_technical_passes_t3_seed_as_reference() -> None:
+    """Ca 21: rời skills sang technical gọi LLM lần 2, seed của T3 chỉ là hướng hỏi tham khảo."""
     plan = _make_plan()
     limits = _make_limits()
     _, fake, step_t3, _ = _advance_to_technical_t3(plan, limits)
 
     # Lời gọi cuối cùng trong _advance_to_technical_t3 chính là chuyển từ skills -> technical.
-    assert len(fake.calls) == 4  # 3 InterviewerDecision + 1 ForcedQuestion (T1 không có seed)
-    assert step_t3.llm_calls == 1
+    assert len(fake.calls) == 6  # 3 InterviewerDecision + 3 ForcedQuestion
+    assert step_t3.llm_calls == 2
     assert step_t3.forced is True
     assert step_t3.language == "vi"
     assert step_t3.question_turn is not None
     assert step_t3.question_turn.stage == "technical"
     assert step_t3.question_turn.topic_id == "T3"
     t3_seed = next(topic.seed_question for topic in plan.topics if topic.topic_id == "T3")
-    assert step_t3.question_turn.question == t3_seed
+    assert t3_seed is not None
+    assert t3_seed in _last_context(fake.calls[-1])
+    assert step_t3.question_turn.question == _T3_FORCED_Q
 
 
-def test_stage_change_to_project_deep_dive_uses_vi_seed_without_second_call() -> None:
-    """Ca 22: project_deep_dive theo công tắc ngôn ngữ, dùng luôn seed T1 tiếng Việt, 1 lời gọi."""
+def test_stage_change_to_project_deep_dive_passes_vi_seed_as_reference() -> None:
+    """Ca 22: sang project_deep_dive gọi LLM lần 2, prompt có seed T1 và câu trả lời vừa rồi."""
     t1_seed = "Trong dự án chính, bạn đã chia tập dữ liệu và xử lý rò rỉ như thế nào?"
     plan = _make_plan(t1_seed=t1_seed)
     limits = _make_limits()
+    forced_q = "Với chatbot RAG bạn vừa kể, bạn tách dữ liệu đánh giá ra như thế nào?"
     fake = FakeLLM(
-        structured_responses={InterviewerDecision: [_decision(action="end_stage", question="")]}
+        structured_responses={
+            InterviewerDecision: [_decision(action="end_stage", question="")],
+            ForcedQuestion: [ForcedQuestion(question=forced_q)],
+        }
     )
     interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
     init_state = IsolatedInterviewSessionState.from_plan("sess_22", plan)
@@ -566,14 +586,16 @@ def test_stage_change_to_project_deep_dive_uses_vi_seed_without_second_call() ->
         )
     )
 
-    assert s1.llm_calls == 1
-    assert len(fake.calls) == 1
+    assert s1.llm_calls == 2
+    assert len(fake.calls) == 2
+    assert t1_seed in _last_context(fake.calls[1])
+    assert "building a RAG chatbot" in fake.calls[1].messages[-1].content
     assert s1.forced is True
     assert s1.language == "vi"
     assert s1.question_turn is not None
     assert s1.question_turn.stage == "project_deep_dive"
     assert s1.question_turn.topic_id == "T1"
-    assert s1.question_turn.question == t1_seed
+    assert s1.question_turn.question == forced_q
 
 
 def test_stage_change_to_project_deep_dive_without_seed_calls_forced_llm() -> None:
@@ -613,16 +635,18 @@ def test_stage_change_to_project_deep_dive_without_seed_calls_forced_llm() -> No
     assert s1.question_turn.question == vi_forced
 
 
-def test_stage_change_to_scenario_uses_stage_seed_and_attaches_t5_topic_id() -> None:
-    """Ca 23: chuyển sang scenario dùng seed của StageGoal scenario và gắn topic_id='T5'."""
+def test_stage_change_to_scenario_passes_stage_seed_and_attaches_t5_topic_id() -> None:
+    """Ca 23: T5 không có seed nên hướng hỏi lấy từ StageGoal scenario, vẫn gắn topic_id='T5'."""
     plan = _make_plan()
     limits = _make_limits()
     _, _, step_t3, t = _advance_to_technical_t3(plan, limits, cover_r1=True)
     assert step_t3.question_turn is not None
 
+    forced_q = "Say your RAG chatbot gets worse a month after launch, what do you check first?"
     fake = FakeLLM(
         structured_responses={
-            InterviewerDecision: [_decision(action="end_stage", jd_ids=["R2"], question="")]
+            InterviewerDecision: [_decision(action="end_stage", jd_ids=["R2"], question="")],
+            ForcedQuestion: [ForcedQuestion(question=forced_q)],
         }
     )
     interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
@@ -636,12 +660,15 @@ def test_stage_change_to_scenario_uses_stage_seed_and_attaches_t5_topic_id() -> 
         )
     )
 
-    assert step_scen.llm_calls == 1
+    assert step_scen.llm_calls == 2
     assert step_scen.forced is True
     assert step_scen.question_turn is not None
     assert step_scen.question_turn.stage == "scenario"
     assert step_scen.question_turn.topic_id == "T5"
-    assert step_scen.question_turn.question == plan.stage_plan.goal_for("scenario").seed_question
+    stage_seed = plan.stage_plan.goal_for("scenario").seed_question
+    assert stage_seed is not None
+    assert stage_seed in _last_context(fake.calls[1])
+    assert step_scen.question_turn.question == forced_q
 
 
 def test_skips_jd_gap_when_all_jd_requirements_covered() -> None:
@@ -653,7 +680,8 @@ def test_skips_jd_gap_when_all_jd_requirements_covered() -> None:
 
     fake = FakeLLM(
         structured_responses={
-            InterviewerDecision: [_decision(action="end_stage", jd_ids=["R2"], question="")]
+            InterviewerDecision: [_decision(action="end_stage", jd_ids=["R2"], question="")],
+            ForcedQuestion: [ForcedQuestion(question="What would you check first in production?")],
         }
     )
     interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
@@ -762,7 +790,8 @@ def test_scenario_end_reasons_enough_signal_and_all_stages_done() -> None:
         structured_responses={
             InterviewerDecision: decisions_enough,
             ForcedQuestion: [
-                ForcedQuestion(question="How did you split data to avoid leakage?"),
+                ForcedQuestion(question=f"Câu nối mạch khi chuyển giai đoạn {idx}?")
+                for idx in range(1, 5)
             ],
         }
     )
@@ -792,7 +821,8 @@ def test_scenario_end_reasons_enough_signal_and_all_stages_done() -> None:
             InterviewerDecision: [
                 _decision(action="end_stage", jd_ids=["R2"], question=""),
                 _decision(action="end_stage", topic_status="solid", question=""),
-            ]
+            ],
+            ForcedQuestion: [ForcedQuestion(question="What would you check first?")],
         }
     )
     iv2 = Interviewer(fake2, limits=limits, new_turn_id=_turn_id_gen())
@@ -1221,7 +1251,7 @@ def test_full_interview_simulation_all_six_stages() -> None:
     fake = FakeLLM(
         structured_responses={
             InterviewerDecision: [
-                # 1. intro_project -> project_deep_dive (T1 không có seed -> buộc LLM lần 2)
+                # 1. intro_project -> project_deep_dive (chuyển giai đoạn luôn gọi LLM lần 2)
                 _decision(action="end_stage", question=""),
                 # 2. project_deep_dive (T1): hỏi xoáy lần 1
                 _decision(
@@ -1238,26 +1268,26 @@ def test_full_interview_simulation_all_six_stages() -> None:
                     topic_status="weak",
                     question="What happens if you fit StandardScaler before splitting?",
                 ),
-                # 4. probe 2 -> đòi probe lần 3 (bị ép sang next_main trong project_deep_dive, không
-                # có chủ đề/seed -> buộc LLM lần 2)
+                # 4. probe 2 -> đòi probe lần 3 (bị ép sang next_main trong project_deep_dive ->
+                # LLM lần 2)
                 _decision(
                     action="probe",
                     probe_type="ablation_probe",
                     topic_status="solid",
                     question="Câu probe lần 3 bị ép bỏ?",
                 ),
-                # 5. câu chính 2 của project_deep_dive -> chuyển sang skills (dùng seed skills)
+                # 5. câu chính 2 của project_deep_dive -> chuyển sang skills (LLM lần 2)
                 _decision(action="end_stage", question=""),
-                # 6. skills (T2) -> chuyển sang technical (dùng seed T3)
+                # 6. skills (T2) -> chuyển sang technical (LLM lần 2)
                 _decision(action="end_stage", question=""),
                 # 7. technical (T3) -> câu chính tiếp T4
                 _decision(
                     action="next_main",
                     question="Bạn phân biệt dropout khi train và inference như thế nào?",
                 ),
-                # 8. technical (T4) -> sang jd_gap vì R2 chưa phủ (buộc LLM lần 2)
+                # 8. technical (T4) -> sang jd_gap vì R2 chưa phủ (LLM lần 2)
                 _decision(action="end_stage", question=""),
-                # 9. jd_gap (phủ R2) -> sang scenario (dùng seed scenario)
+                # 9. jd_gap (phủ R2) -> sang scenario (LLM lần 2)
                 _decision(action="end_stage", jd_ids=["R2"], question=""),
                 # 10. scenario (T5) -> đủ tín hiệu kết thúc
                 _decision(action="end_stage", topic_status="solid", question=""),
@@ -1265,7 +1295,10 @@ def test_full_interview_simulation_all_six_stages() -> None:
             ForcedQuestion: [
                 ForcedQuestion(question="How did you split data in your main project?"),
                 ForcedQuestion(question="What trade-off did you face when choosing chunk size?"),
+                ForcedQuestion(question="Bạn xử lý lệch lớp khi huấn luyện bằng PyTorch ra sao?"),
+                ForcedQuestion(question="Bạn kiểm tra riêng bước truy xuất bằng cách nào?"),
                 ForcedQuestion(question="Bạn đánh giá chất lượng hệ thống RAG bằng tiêu chí gì?"),
+                ForcedQuestion(question="What would you do first if quality drops in production?"),
             ],
         }
     )
@@ -1413,15 +1446,15 @@ def test_interview_step_invariants() -> None:
         )
 
 
-def test_respond_next_main_uses_next_topic_seed_without_second_call() -> None:
-    """T1.1+6: next_main dùng nguyên văn seed của chủ đề mới (forced=True, 1 lần LLM, không rò)."""
+def test_respond_next_main_uses_llm_question_even_when_next_topic_has_seed() -> None:
+    """T1.1+6: next_main dùng câu LLM của lời gọi 1 dù chủ đề mới có seed (1 lời gọi, không rò)."""
     t4_seed = "Bạn kiểm soát overfitting trong mạng nơ-ron sâu bằng cách nào?"
     plan = _make_plan(t4_seed=t4_seed)
     limits = _make_limits()
     _, _, step_t3, t = _advance_to_technical_t3(plan, limits)
     assert step_t3.question_turn is not None
 
-    llm_q = "Câu LLM tự nghĩ ra?"
+    llm_q = "Bạn đo faithfulness khá kỹ, vậy lúc huấn luyện bạn phát hiện overfit ra sao?"
     fake = FakeLLM(
         structured_responses={InterviewerDecision: [_decision(action="next_main", question=llm_q)]}
     )
@@ -1439,23 +1472,21 @@ def test_respond_next_main_uses_next_topic_seed_without_second_call() -> None:
     assert step.llm_calls == 1
     assert len(fake.calls) == 1
     assert all(call.output_type is not ForcedQuestion for call in fake.calls)
-    assert step.forced is True
+    assert step.forced is False
+    assert t4_seed in _last_context(fake.calls[0])
     assert step.question_turn is not None
-    assert step.question_turn.question == t4_seed
-    assert step.question_turn.question != llm_q
+    assert step.question_turn.question == llm_q
     assert step.question_turn.topic_id == "T4"
     assert step.question_turn.kind == "main"
     assert step.question_turn.stage == "technical"
 
-    plan_seeds = {topic.seed_question for topic in plan.topics if topic.seed_question is not None}
-    assert step.question_turn.question in plan_seeds
     state_json = step.state.model_dump_json()
     assert _EVIDENCE_R1 not in state_json
     assert _EVIDENCE_R2 not in state_json
 
 
-def test_respond_next_main_uses_vi_seed_in_project_deep_dive() -> None:
-    """T1.3: project_deep_dive theo công tắc 'vi' nên next_main dùng seed tiếng Việt của T6."""
+def test_respond_next_main_keeps_llm_question_in_project_deep_dive() -> None:
+    """T1.3: next_main trong project_deep_dive giữ câu LLM, seed T6 chỉ là hướng hỏi."""
     base = _make_plan()
     t6_seed = "Bạn tối ưu độ trễ suy luận cho mô hình trong dự án như thế nào?"
     extra_topic = TopicPublic(
@@ -1494,7 +1525,7 @@ def test_respond_next_main_uses_vi_seed_in_project_deep_dive() -> None:
     assert s1.question_turn.stage == "project_deep_dive"
     assert s1.question_turn.topic_id == "T1"
 
-    llm_q = "How did you optimize inference latency in your main project?"
+    llm_q = "Chatbot đó trả lời mất bao lâu và bạn đã làm gì để giảm?"
     fake = FakeLLM(
         structured_responses={InterviewerDecision: [_decision(action="next_main", question=llm_q)]}
     )
@@ -1511,9 +1542,11 @@ def test_respond_next_main_uses_vi_seed_in_project_deep_dive() -> None:
 
     assert s2.llm_calls == 1
     assert len(fake.calls) == 1
+    assert s2.forced is False
     assert s2.language == "vi"
+    assert t6_seed in _last_context(fake.calls[0])
     assert s2.question_turn is not None
-    assert s2.question_turn.question == t6_seed
+    assert s2.question_turn.question == llm_q
     assert s2.question_turn.topic_id == "T6"
     assert s2.question_turn.stage == "project_deep_dive"
     assert s2.question_turn.kind == "main"
@@ -1530,7 +1563,9 @@ def test_respond_next_main_keeps_llm_question_when_stage_topics_exhausted() -> N
     iv_t4 = Interviewer(
         FakeLLM(
             structured_responses={
-                InterviewerDecision: [_decision(action="next_main", question="Câu LLM bị thay?")]
+                InterviewerDecision: [
+                    _decision(action="next_main", question="Câu LLM cho chủ đề T4?")
+                ]
             }
         ),
         limits=limits,
@@ -1772,6 +1807,9 @@ def test_interviewer_languages_with_hr_vi_and_tech_en() -> None:
             ],
             ForcedQuestion: [
                 ForcedQuestion(question="How did you split data to avoid leakage?"),
+                ForcedQuestion(question="How do you debug a PyTorch training run?"),
+                ForcedQuestion(question="How do you tell whether retrieval is working?"),
+                ForcedQuestion(question="Nếu chatbot trả lời tệ dần, bạn kiểm tra gì trước?"),
             ],
         }
     )
@@ -1821,3 +1859,138 @@ def test_interviewer_languages_with_hr_vi_and_tech_en() -> None:
         lowered = blob.casefold()
         for term in forbidden_terms:
             assert term not in lowered
+
+
+def test_stage_change_prefers_topic_seed_over_stage_seed_as_reference() -> None:
+    """Chuyển sang skills: prompt lời gọi 2 lấy seed của T2 làm hướng hỏi, không lấy seed chung."""
+    plan = _make_plan()
+    _, fake, _, _ = _advance_to_technical_t3(plan, _make_limits())
+    t2_seed = next(topic.seed_question for topic in plan.topics if topic.topic_id == "T2")
+    stage_seed = plan.stage_plan.goal_for("skills").seed_question
+    assert t2_seed is not None
+    assert stage_seed is not None
+
+    skills_call = [call for call in fake.calls if call.output_type is ForcedQuestion][1]
+    context = _last_context(skills_call)
+    assert "skills" in context
+    assert t2_seed in context
+    assert stage_seed not in context
+
+
+def _plan_with_gap_topics(*gap_topics: TopicPublic) -> PublicInterviewPlan:
+    """Kế hoạch mẫu thêm các chủ đề `jd_gap`."""
+    base = _make_plan()
+    return base.model_copy(update={"topics": [*base.topics, *gap_topics]})
+
+
+def _gap_topic(topic_id: str, requirement_ids: list[str]) -> TopicPublic:
+    """Chủ đề `jd_gap` phủ các yêu cầu JD cho trước."""
+    return TopicPublic(
+        topic_id=topic_id,
+        name=f"Hỏi bù yêu cầu {topic_id}",
+        stage="jd_gap",
+        jd_requirement_ids=requirement_ids,
+        seed_question=f"Câu gợi ý hỏi bù cho chủ đề {topic_id}?",
+    )
+
+
+def test_dont_know_moves_to_next_topic_then_skips_jd_gap() -> None:
+    """Nói không biết về RAG: sang chủ đề khác, không probe, và jd_gap không hỏi lại RAG."""
+    plan = _plan_with_gap_topics(_gap_topic("T6", ["R2"]))
+    limits = _make_limits()
+    _, _, step_t3, t = _advance_to_technical_t3(plan, limits, cover_r1=True)
+    assert step_t3.question_turn is not None
+
+    next_q = "Không sao, mình chuyển sang phần huấn luyện: bạn nhận ra mô hình overfit nhờ đâu?"
+    fake = FakeLLM(
+        structured_responses={
+            InterviewerDecision: [
+                _decision(action="next_main", topic_status="weak", jd_ids=["R2"], question=next_q),
+                _decision(action="end_stage", question=""),
+            ],
+            ForcedQuestion: [ForcedQuestion(question="What would you check first?")],
+        }
+    )
+    interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
+    step_t4 = asyncio.run(
+        interviewer.respond(
+            step_t3.state,
+            plan,
+            turn_id=step_t3.question_turn.turn_id,
+            answer="Em không biết phần RAG này.",
+            now=t + timedelta(seconds=20),
+        )
+    )
+
+    assert step_t4.llm_calls == 1
+    assert step_t4.question_turn is not None
+    assert step_t4.question_turn.kind == "main"
+    assert step_t4.question_turn.topic_id == "T4"
+    assert step_t4.question_turn.question == next_q
+    status = {item.topic_id: item.status for item in step_t4.state.topic_progress}
+    assert status["T3"] == "weak"
+    assert all(entry.covered for entry in step_t4.state.jd_coverage)
+
+    step_scen = asyncio.run(
+        interviewer.respond(
+            step_t4.state,
+            plan,
+            turn_id=step_t4.question_turn.turn_id,
+            answer="Em nhìn loss trên tập validation.",
+            now=t + timedelta(seconds=40),
+        )
+    )
+    assert step_scen.question_turn is not None
+    assert step_scen.question_turn.stage == "scenario"
+
+
+def test_dont_know_end_stage_jd_gap_targets_only_unasked_requirement() -> None:
+    """Không biết R2 rồi hết giai đoạn: jd_gap bỏ chủ đề của R2, chỉ hỏi bù R1."""
+    plan = _plan_with_gap_topics(_gap_topic("T6", ["R2"]), _gap_topic("T7", ["R1"]))
+    limits = _make_limits()
+    _, _, step_t3, t = _advance_to_technical_t3(plan, limits)
+    assert step_t3.question_turn is not None
+
+    fake = FakeLLM(
+        structured_responses={
+            InterviewerDecision: [
+                _decision(action="end_stage", topic_status="weak", jd_ids=["R2"], question="")
+            ],
+            ForcedQuestion: [ForcedQuestion(question="Không sao, bạn chuẩn hóa dữ liệu khi nào?")],
+        }
+    )
+    interviewer = Interviewer(fake, limits=limits, new_turn_id=_turn_id_gen())
+    step_gap = asyncio.run(
+        interviewer.respond(
+            step_t3.state,
+            plan,
+            turn_id=step_t3.question_turn.turn_id,
+            answer="Em xin bỏ qua câu này.",
+            now=t + timedelta(seconds=20),
+        )
+    )
+
+    assert step_gap.llm_calls == 2
+    assert step_gap.forced is True
+    assert step_gap.question_turn is not None
+    assert step_gap.question_turn.stage == "jd_gap"
+    assert step_gap.question_turn.kind == "main"
+    assert step_gap.question_turn.topic_id == "T7"
+    context = _last_context(fake.calls[1])
+    assert "R1" in context
+    assert "R2" not in context
+    assert "T6" not in context
+
+
+def test_pick_next_topic_in_jd_gap_skips_only_fully_covered_topics() -> None:
+    """jd_gap giữ chủ đề còn ít nhất một yêu cầu chưa phủ, hoặc chủ đề không gắn yêu cầu nào."""
+    plan = _plan_with_gap_topics(_gap_topic("T6", ["R1"]), _gap_topic("T7", ["R1", "R2"]))
+    _, _, step_t3, _ = _advance_to_technical_t3(plan, _make_limits(), cover_r1=True)
+    picked = pick_next_topic(step_t3.state, plan, "jd_gap")
+    assert picked is not None
+    assert picked.topic_id == "T7"
+
+    plan_free = _plan_with_gap_topics(_gap_topic("T6", ["R1"]), _gap_topic("T7", []))
+    picked_free = pick_next_topic(step_t3.state, plan_free, "jd_gap")
+    assert picked_free is not None
+    assert picked_free.topic_id == "T7"

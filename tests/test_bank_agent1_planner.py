@@ -41,6 +41,8 @@ from src.agent1_evaluator.prompts import (
     EVALUATION_PROMPT_KEYS,
     PLANNING_PROMPT_KEYS,
     PROMPT_VERSIONS,
+    build_coverage_patch_prompt,
+    build_planning_prompt,
 )
 from src.agent1_evaluator.retriever import RetrievalHit, RetrievalRequest
 from src.core.config import Settings
@@ -1568,7 +1570,7 @@ def test_reuse_rejects_off_topic_reviewed_question_and_keeps_llm_seed() -> None:
 
 
 def test_reuse_accepts_same_topic_reviewed_question() -> None:
-    """T5b.b: câu reviewed cùng topic với nhu cầu được dùng lại làm seed và rubric reviewed."""
+    """T5b.b: câu reviewed cùng topic được dùng lại rubric, seed giữ câu LLM đã ngữ cảnh hóa."""
     bank_q = "Vì sao cần tách riêng tập kiểm thử trước bước tiền xử lý đặc trưng?"
     same_topic_hit = _make_concept_hit(
         concept_id="ml_split_01",
@@ -1601,7 +1603,8 @@ def test_reuse_accepts_same_topic_reviewed_question() -> None:
     assert result.meta.counts["reuse_rejected"] == 0
     assert result.meta.counts["rubrics_reviewed"] == 1
     tech_topic = next(t for t in result.plan.topics if t.stage == "technical")
-    assert tech_topic.seed_question == bank_q
+    assert tech_topic.seed_question == draft.topics[2].seed_question
+    assert tech_topic.seed_question != bank_q
     tech_rubric = result.rubric.rubric_for(tech_topic.topic_id)
     assert tech_rubric.provenance == "reviewed"
     assert tech_rubric.source_question_id == "ml_split_01"
@@ -1692,7 +1695,8 @@ def test_reuse_allows_any_topic_when_need_topic_is_other() -> None:
     assert result.meta.counts["reuse_rejected"] == 0
     assert result.meta.counts["rubrics_reviewed"] == 1
     r1_topic = next(t for t in result.plan.topics if t.jd_requirement_ids == ["R1"])
-    assert r1_topic.seed_question == bank_q
+    assert r1_topic.seed_question == "Câu seed do LLM viết cho nhu cầu chung không gắn topic?"
+    assert r1_topic.seed_question != bank_q
     r1_rubric = result.rubric.rubric_for(r1_topic.topic_id)
     assert r1_rubric.provenance == "reviewed"
     assert r1_rubric.source_question_id == "dl_autograd_01"
@@ -1876,7 +1880,8 @@ def test_reuse_allows_hit_from_other_need_when_merged_with_typed_need() -> None:
     assert result.meta.counts["reuse_rejected"] == 0
     assert result.meta.counts["rubrics_reviewed"] == 1
     merged_topic = next(t for t in result.plan.topics if t.jd_requirement_ids == ["R1", "R4"])
-    assert merged_topic.seed_question == bank_q
+    assert merged_topic.seed_question == "Câu seed dự phòng do LLM viết cho chủ đề gộp R1 và R4?"
+    assert merged_topic.seed_question != bank_q
     merged_rubric = result.rubric.rubric_for(merged_topic.topic_id)
     assert merged_rubric.provenance == "reviewed"
     assert merged_rubric.source_question_id == "dl_autograd_01"
@@ -1985,6 +1990,22 @@ def test_plan_topics_prompt_marks_off_topic_hit_non_reusable_and_keeps_other_nee
         assert secret_marker not in prompt_body
 
 
+def test_planning_prompts_ask_for_contextual_seed_questions() -> None:
+    """Prompt planning và coverage_patch yêu cầu seed một ý, gắn bối cảnh, giữ cấm lộ đáp án."""
+    assert PROMPT_VERSIONS["planning"] == "planning-v3"
+    assert PROMPT_VERSIONS["coverage_patch"] == "coverage_patch-v2"
+
+    planning_system, _ = build_planning_prompt(_make_candidate(), [], {}, {}, [], "vi", "en")
+    assert "đúng MỘT ý" in planning_system
+    assert "neo câu hỏi vào một dự án cụ thể" in planning_system
+    assert "đúng bản chất kỹ thuật cốt lõi" in planning_system
+    assert "`seed_question` không được chứa đáp án" in planning_system
+
+    patch_system, _ = build_coverage_patch_prompt([], [], {}, 1, "vi")
+    assert "sách giáo khoa" in patch_system
+    assert "không để lộ đáp án" in patch_system
+
+
 def test_reuse_english_session_uses_llm_seed_instead_of_vietnamese_bank_question() -> None:
     """B4: phiên technical_language='en' dùng lại rubric kho tiếng Việt nhưng seed lấy câu LLM."""
     bank_q_vi = "Vì sao cần tách riêng tập kiểm thử trước bước tiền xử lý đặc trưng?"
@@ -2035,8 +2056,8 @@ def test_reuse_english_session_uses_llm_seed_instead_of_vietnamese_bank_question
         assert secret_marker not in plan_json
 
 
-def test_reuse_vietnamese_session_uses_vietnamese_bank_question_as_seed() -> None:
-    """B4: phiên technical_language='vi' dùng lại câu kho tiếng Việt thì seed lấy nguyên văn kho."""
+def test_reuse_vietnamese_session_falls_back_to_bank_question_without_llm_seed() -> None:
+    """B4: LLM không viết seed thì phiên tiếng Việt mới lấy nguyên văn câu kho làm seed."""
     bank_q_vi = "Vì sao cần tách riêng tập kiểm thử trước bước tiền xử lý đặc trưng?"
     same_topic_hit = _make_concept_hit(
         concept_id="ml_split_01",
@@ -2046,7 +2067,7 @@ def test_reuse_vietnamese_session_uses_vietnamese_bank_question_as_seed() -> Non
         cosine=0.88,
     )
     draft = _valid_planning_draft(reuse_question_id="ml_split_01", cover_r3=True)
-    draft.topics[2].seed_question = "Câu hỏi dự phòng do LLM tự viết cho chủ đề kỹ thuật?"
+    draft.topics[2].seed_question = None
 
     llm = FakeLLM(
         structured_responses={
@@ -2076,7 +2097,7 @@ def test_reuse_vietnamese_session_uses_vietnamese_bank_question_as_seed() -> Non
 
 
 def test_seed_question_respects_stage_language_for_scenario_and_technical() -> None:
-    """_seed_question chỉ dùng câu kho tiếng Việt khi ngôn ngữ của giai đoạn chủ đề là 'vi'."""
+    """_seed_question ưu tiên seed LLM; thiếu hoặc quá ngắn mới lấy câu kho ở giai đoạn 'vi'."""
     bank_q = "Khi mô hình ngoài thực tế bị trôi phân phối dữ liệu thì bạn xử lý ra sao?"
     llm_seed = "How would you handle data drift after deploying a model?"
     reuse_hit = _make_concept_hit(
@@ -2102,17 +2123,26 @@ def test_seed_question_respects_stage_language_for_scenario_and_technical() -> N
         seed_question=llm_seed,
     )
 
-    assert _seed_question(draft_scen, reuse_hit, "vi", "en") == llm_seed
-    assert _seed_question(draft_scen, reuse_hit, "en", "vi") == bank_q
-    assert _seed_question(draft_tech, reuse_hit, "vi", "en") == bank_q
-    assert _seed_question(draft_tech, reuse_hit, "en", "vi") == llm_seed
-    assert _seed_question(draft_scen, None, "en", "vi") == llm_seed
+    for draft in (draft_scen, draft_tech):
+        for technical, hr in (("vi", "en"), ("en", "vi")):
+            assert _seed_question(draft, reuse_hit, technical, hr) == llm_seed
+            assert _seed_question(draft, None, technical, hr) == llm_seed
+
+    # Seed LLM thiếu, hoặc chỉ dài nhờ khoảng trắng: lấy câu kho khi giai đoạn hỏi bằng tiếng Việt.
+    for weak_seed in (None, "Drift?" + " " * 10):
+        scen = draft_scen.model_copy(update={"seed_question": weak_seed})
+        tech = draft_tech.model_copy(update={"seed_question": weak_seed})
+        assert _seed_question(scen, reuse_hit, "en", "vi") == bank_q
+        assert _seed_question(tech, reuse_hit, "vi", "en") == bank_q
+        assert _seed_question(scen, reuse_hit, "vi", "en") == weak_seed
+        assert _seed_question(tech, reuse_hit, "en", "vi") == weak_seed
 
 
 def test_build_interview_plan_scenario_reuse_follows_hr_language_and_prompt_mentions_both() -> None:
-    """Chủ đề scenario dùng lại câu kho theo hr_language và prompt nêu cả hai ngôn ngữ."""
+    """Scenario dùng lại rubric kho, giữ seed LLM theo hr_language, prompt nêu cả hai ngôn ngữ."""
     bank_q_vi = "Khi mô hình ngoài thực tế bị trôi phân phối dữ liệu thì bạn xử lý ra sao?"
     llm_seed_en = "How would you detect and mitigate data drift in production?"
+    llm_seed_vi = "Dịch vụ phân loại đánh giá của bạn chạy kém dần thì bạn kiểm tra gì trước?"
     same_topic_hit = _make_concept_hit(
         concept_id="ml_drift_01",
         topic="ML_Fundamentals",
@@ -2121,7 +2151,7 @@ def test_build_interview_plan_scenario_reuse_follows_hr_language_and_prompt_ment
         cosine=0.88,
     )
 
-    def _build_draft() -> PlanningDraft:
+    def _build_draft(scenario_seed: str) -> PlanningDraft:
         return PlanningDraft(
             stage_goals=_valid_stage_goals(),
             projects=["Hệ thống phân loại đánh giá khách hàng"],
@@ -2157,7 +2187,7 @@ def test_build_interview_plan_scenario_reuse_follows_hr_language_and_prompt_ment
                     stage="scenario",
                     difficulty_tier="advanced",
                     reuse_question_id="ml_drift_01",
-                    seed_question=llm_seed_en,
+                    seed_question=scenario_seed,
                     probe_hints=["Đổi ràng buộc sang dữ liệu nhiễu và tài nguyên hạn chế"],
                 ),
             ],
@@ -2166,7 +2196,7 @@ def test_build_interview_plan_scenario_reuse_follows_hr_language_and_prompt_ment
     llm_en_hr = FakeLLM(
         structured_responses={
             NeedsExtraction: [_build_extraction_for_e2e()],
-            PlanningDraft: [_build_draft()],
+            PlanningDraft: [_build_draft(llm_seed_en)],
             TopicRubricDraft: [_clean_rubric_draft(f"T{i}") for i in range(1, 4)],
             ProductThinkingRubric: [_clean_product_thinking()],
         }
@@ -2206,7 +2236,7 @@ def test_build_interview_plan_scenario_reuse_follows_hr_language_and_prompt_ment
     llm_vi_hr = FakeLLM(
         structured_responses={
             NeedsExtraction: [_build_extraction_for_e2e()],
-            PlanningDraft: [_build_draft()],
+            PlanningDraft: [_build_draft(llm_seed_vi)],
             TopicRubricDraft: [_clean_rubric_draft(f"T{i}") for i in range(1, 4)],
             ProductThinkingRubric: [_clean_product_thinking()],
         }
@@ -2223,7 +2253,8 @@ def test_build_interview_plan_scenario_reuse_follows_hr_language_and_prompt_ment
     assert res_vi_hr.plan.technical_language == "en"
     assert res_vi_hr.plan.hr_language == "vi"
     scen_vi = next(t for t in res_vi_hr.plan.topics if t.stage == "scenario")
-    assert scen_vi.seed_question == bank_q_vi
+    assert scen_vi.seed_question == llm_seed_vi
+    assert scen_vi.seed_question != bank_q_vi
     assert res_vi_hr.rubric.rubric_for(scen_vi.topic_id).provenance == "reviewed"
 
     plan_call_vi = next(c for c in llm_vi_hr.calls if c.output_type is PlanningDraft)

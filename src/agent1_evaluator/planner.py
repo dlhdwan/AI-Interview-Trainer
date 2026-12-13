@@ -495,19 +495,21 @@ def _seed_question(
     technical_language: Language,
     hr_language: Language,
 ) -> str | None:
-    """Câu hỏi kho (đã duyệt) làm seed khi dùng lại và đúng ngôn ngữ giai đoạn; ngược lại seed LLM.
+    """Ưu tiên seed LLM đã gắn ngữ cảnh CV/JD; thiếu hoặc quá ngắn mới lấy câu kho (đã duyệt).
 
-    Kho viết bằng tiếng Việt (concept không có trường ngôn ngữ nên coi là `vi`). Ngôn ngữ so sánh
-    là ngôn ngữ của GIAI ĐOẠN chủ đề (phần HR theo `hr_language`, còn lại theo
-    `technical_language`). Khác `vi` thì chỉ đổi câu hiển thị sang seed LLM, rubric kho vẫn dùng.
+    Rubric của câu kho vẫn dùng nguyên, chỉ câu chữ hiển thị là của LLM. Kho viết bằng tiếng Việt
+    (concept không có trường ngôn ngữ nên coi là `vi`), vì vậy chỉ lấy câu kho khi ngôn ngữ của
+    GIAI ĐOẠN chủ đề (phần HR theo `hr_language`, còn lại theo `technical_language`) là `vi`.
     """
+    if draft.seed_question is not None and len(draft.seed_question.strip()) >= _MIN_SEED_CHARS:
+        return draft.seed_question.strip()
     stage_language = language_for_stage(draft.stage, technical_language, hr_language)
     if (
         reuse_hit is not None
         and reuse_hit.chunk.concept is not None
         and stage_language == _BANK_LANGUAGE
     ):
-        question = reuse_hit.chunk.concept.question
+        question = reuse_hit.chunk.concept.question.strip()
         if len(question) >= _MIN_SEED_CHARS:
             return question
     return draft.seed_question
