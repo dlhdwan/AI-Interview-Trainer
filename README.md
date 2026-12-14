@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="frontend/public/favicon.svg" width="88" alt="Logo AI Interview Trainer">
+<img src="frontend/public/logo.svg" width="88" alt="Logo AI Interview Trainer">
 
 # AI Interview Trainer
 
